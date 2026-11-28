@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 const runFile = promisify(execFile);
 const toolPaths = new Map();
 
-function toolPath(name) {
+export function mediaToolPath(name) {
   if (toolPaths.has(name)) return toolPaths.get(name);
 
   const windows = process.platform === 'win32';
@@ -57,7 +57,7 @@ export async function probeMedia(path) {
   const file = resolve(path);
   let result;
   try {
-    const { stdout } = await runFile(toolPath('ffprobe'), [
+    const { stdout } = await runFile(mediaToolPath('ffprobe'), [
       '-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_format',
       '-of', 'json', file,
     ], { windowsHide: true });
@@ -70,7 +70,9 @@ export async function probeMedia(path) {
     throw new Error('No decodable video stream found in ' + file);
   }
   const duration = Number(result.format?.duration ?? stream.duration);
+  const frameCount = Number(stream.nb_frames);
   return {
+    frameCount: Number.isSafeInteger(frameCount) && frameCount > 0 ? frameCount : null,
     width: stream.width,
     height: stream.height,
     codec: stream.codec_name ?? null,
@@ -183,7 +185,7 @@ export async function* decodeVideo(path, options = {}) {
     filters.push('scale=' + width + ':' + height + ':flags=area');
   }
 
-  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info',
+  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-xerror',
     '-filter_threads', '1', '-copyts', '-start_at_zero', '-noautorotate'];
   if (endMs !== undefined) args.push('-t', String((endMs + 1) / 1000));
   args.push('-i', file, '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', filters.join(','));
@@ -191,7 +193,7 @@ export async function* decodeVideo(path, options = {}) {
   args.push('-fps_mode', 'passthrough', '-threads:v', '1', '-pix_fmt', 'rgb24',
     '-c:v', 'rawvideo', '-f', 'rawvideo', 'pipe:1');
 
-  const child = spawn(toolPath('ffmpeg'), args, {
+  const child = spawn(mediaToolPath('ffmpeg'), args, {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -204,6 +206,7 @@ export async function* decodeVideo(path, options = {}) {
   let frame;
   let used = 0;
   let pending = false;
+  let previousOrigin;
   try {
     for await (const chunk of child.stdout) {
       let offset = 0;
@@ -218,6 +221,11 @@ export async function* decodeVideo(path, options = {}) {
           pending = true;
           break;
         }
+        if (previousOrigin && (origin.timeMs < previousOrigin.timeMs
+            || origin.frameIndex <= previousOrigin.frameIndex)) {
+          throw new Error('FFmpeg reported source frames outside presentation order.');
+        }
+        previousOrigin = origin;
         yield { data: frame, width, height, timeMs: origin.timeMs, frameIndex: origin.frameIndex };
         frame = undefined;
         used = 0;

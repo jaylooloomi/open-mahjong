@@ -54,6 +54,23 @@
 辨識驗收會先保留一組獨立標註的樣本，量出基線後固定逐欄門檻，再用保留樣本驗收。報告列出每一欄的正確率、未知率、樣本數與漏報，並標明辨識抽查涵蓋哪些局和時間段。格式與時間軸檢查涵蓋全片；只有具備參考標註的位置才計入辨識準確率。開發與驗收由代理執行，使用者收到 JSON、來源定位與驗收報告。
 
 
+#### 本機執行與驗收
+
+需要 Node.js 22 以上及 FFmpeg、ffprobe。工具可放在 PATH，或用 OPEN_MAHJONG_FFMPEG 與 OPEN_MAHJONG_FFPROBE 指定。Windows 也會尋找已安裝的 WinGet 版本。
+
+```powershell
+node --test
+node cli.mjs image "<截圖路徑>" --output output/image.json --report output/image-report.json
+node cli.mjs video "<影片路徑>" --output output/video.json --report output/video-report.json
+node cli.mjs validate output/video.json
+node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>" --references "<參考標註 JSON 路徑>"
+```
+
+辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從隨附版面的參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。版面或畫面證據不足時，輸出會保留未知。
+
+驗收命令預設讀取每個影片影格。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
+
+
 ### 第二階段：固定規則教學
 - 先閱讀使用者提供的規則文件，區分已確認的台灣麻將規則與待釐清內容。
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。

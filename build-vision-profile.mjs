@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { makeVisionDescriptor } from './vision.mjs';
+import { mediaToolPath } from './media.mjs';
 
 const width = 1150;
 const height = 720;
@@ -75,7 +76,7 @@ function cyanDigitRuns(frame) {
   return runs;
 }
 
-export function buildVisionProfile(video, ffmpeg = process.env.OPEN_MAHJONG_FFMPEG ?? process.env.FFMPEG_PATH ?? 'ffmpeg') {
+export function buildVisionProfile(video, ffmpeg = process.env.FFMPEG_PATH ?? mediaToolPath('ffmpeg')) {
   const profile = { tiles: [], digits: [], winds: [], terminal: [], flowers: [] };
   const cache = new Map();
   const frameAt = time => {

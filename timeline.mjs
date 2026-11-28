@@ -54,19 +54,20 @@ export function createTimeline() {
   }
 
   function record(observation) {
-    const { source, state, evidence, round } = observation;
+    const { source, state, signals, evidence, round } = observation;
     const snapshot = {
       sequence: snapshots.length,
       source: structuredClone(source),
       state: structuredClone(state),
       roundId: round?.id ?? null,
     };
-    if (evidence) snapshot.signals = evidence;
+    if (signals) snapshot.signals = signals;
+    if (evidence) snapshot.evidence = structuredClone(evidence);
     snapshots.push(snapshot);
     if (round) round.lastSnapshot = snapshot.sequence;
   }
 
-  function push({ source, state, signals = {} }) {
+  function push({ source, state, signals = {}, evidence = null }) {
     if (finished) throw new Error('The timeline is already finished.');
     if (!state || typeof state !== 'object' || Array.isArray(state)) {
       throw new TypeError('A timeline observation needs a state object.');
@@ -92,12 +93,15 @@ export function createTimeline() {
     }
 
     const terminalResult = activeRound ? result : null;
-    const evidence = {};
-    if (signals.gap === true) evidence.gap = true;
-    if (start) evidence.firstDiscard = true;
-    if (result) evidence.roundResult = result;
-    const signalState = Object.keys(evidence).length ? evidence : null;
-    const observation = { source, state, evidence: signalState, round: activeRound, allEmpty: allEmpty && !result };
+    const observedSignals = {};
+    if (signals.gap === true) observedSignals.gap = true;
+    if (start) observedSignals.firstDiscard = true;
+    if (result) observedSignals.roundResult = result;
+    if (typeof signals.visualChangeKey === 'string' && signals.visualChangeKey.length) {
+      observedSignals.visualChangeKey = signals.visualChangeKey;
+    }
+    const signalState = Object.keys(observedSignals).length ? observedSignals : null;
+    const observation = { source, state, signals: signalState, evidence, round: activeRound, allEmpty: allEmpty && !result };
     const key = stateKey([state, signalState, activeRound?.id ?? null]);
     if (key !== lastSnapshotKey) {
       record(observation);
