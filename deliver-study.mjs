@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { auditRounds } from './audit-rounds.mjs';
+import { openCatalog, restoreCatalog } from './catalog.mjs';
+import { evaluateReferences } from './evaluate-references.mjs';
+import { probeMedia } from './media.mjs';
+import { readSnapshotDocument } from './read-snapshots.mjs';
+import { buildPractice, buildTeachingReview } from './teach.mjs';
+
+const { values } = parseArgs({ options: {
+  image: { type: 'string' }, video: { type: 'string' }, 'scan-dir': { type: 'string' },
+  references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
+  output: { type: 'string', default: 'output/deliveries' },
+} });
+
+function runNode(args, label, cwd = process.cwd()) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { stdio: 'inherit', windowsHide: true, cwd });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => signal ? reject(new Error(label + ' terminated with ' + signal)) : resolve(code));
+  });
+}
+
+function launch(script, args) {
+  const file = fileURLToPath(new URL('./' + script, import.meta.url));
+  return runNode([file, ...args], script);
+}
+
+async function hash(path) {
+  const digest = createHash('sha256');
+  for await (const piece of createReadStream(path)) digest.update(piece);
+  return digest.digest('hex');
+}
+
+async function main() {
+  assert(values.image && values.video, 'Specify --image and --video.');
+  const parent = resolve(values.output);
+  await mkdir(parent, { recursive: true });
+  const directory = await mkdtemp(join(parent, 'study-'));
+  const name = file => join(directory, file);
+  const report = { checks: [], scan: null,
+    scope: 'Field and boundary reference checks use labeled windows. The round audit checks all exported evidence.' };
+
+  async function save(file, data, indent = 2) {
+    const path = name(file);
+    await writeFile(path, JSON.stringify(data, null, indent) + '\n');
+    return path;
+  }
+  async function step(label, action) {
+    console.log(label);
+    try {
+      const value = await action();
+      report.checks.push({ label, passed: true });
+      return value;
+    } catch (error) {
+      report.checks.push({ label, passed: false, error: error.message });
+      throw error;
+    }
+  }
+
+  try {
+    const scanDir = values['scan-dir'] ? resolve(values['scan-dir']) : name('scan');
+    if (values['scan-dir']) {
+      await step('Automated unit and contract tests', async () => {
+        assert.equal(await runNode(['--test'], 'Tests', fileURLToPath(new URL('.', import.meta.url))), 0,
+          'Automated checks did not pass.');
+      });
+    }
+    const docs = await step('Full source scan and source identity', async () => {
+      if (!values['scan-dir']) {
+        const status = await launch('acceptance.mjs', [
+          '--image', values.image, '--video', values.video, '--references', values.references, '--output', scanDir,
+        ]);
+        assert(status === 0 || status === 1, 'Full source scan could not run.');
+      }
+      const scan = JSON.parse(await readFile(join(scanDir, 'acceptance-report.json'), 'utf8'));
+      if (!values['scan-dir']) {
+        assert(scan.checks.some(check => check.name === 'Automated unit and contract tests' && check.passed),
+          'Automated checks did not pass.');
+      }
+      assert(scan.checks.some(check => check.name === 'Source-frame coverage' && check.passed),
+        'A complete source-frame scan is required.');
+      const video = readSnapshotDocument(await readFile(join(scanDir, 'video-snapshots.json'), 'utf8'));
+      const media = await probeMedia(values.video);
+      assert.equal(video.source.sha256, await hash(values.video), 'Video source hash does not match the scan.');
+      assert.equal(scan.sources.video.coverage.framesAnalyzed, media.frameCount, 'Video frame count does not match the scan.');
+      assert.equal(video.snapshots[0].source.frameIndex, 0, 'Export omits the first source frame.');
+      assert.equal(video.snapshots.at(-1).source.frameIndex + 1, media.frameCount, 'Export omits the last source frame.');
+      report.scan = { sourceFrames: media.frameCount, sampled: false, reusedScan: Boolean(values['scan-dir']) };
+      const image = readSnapshotDocument(await readFile(join(scanDir, 'image-snapshots.json'), 'utf8'));
+      assert.equal(image.source.sha256, await hash(values.image), 'Image source hash does not match the scan.');
+      return { video, image };
+    });
+
+    if (values['scan-dir']) {
+      await step('Refresh source screenshot with local recognition settings', async () => {
+        try {
+          await access(new URL('./vision-templates.local.json', import.meta.url));
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          const built = await launch('build-vision-profile.mjs', [values.video]);
+          assert.equal(built, 0, 'Could not build the local visual profile.');
+        }
+        const { analyze } = await import('./analyze.mjs');
+        const { document } = await analyze(values.image, { kind: 'image' });
+        docs.image = document;
+      });
+    }
+    const reference = JSON.parse(await readFile(values.references, 'utf8'));
+    let audit = auditRounds(docs.video);
+    let semantic = evaluateReferences(docs, reference);
+    const needsReplay = () => !semantic.passed || Object.values(audit.needsReview).some(entries => entries.length);
+    if (needsReplay()) {
+      await step('Revisit exact source frames where the export needs review', async () => {
+        const { refineVideo } = await import('./refine-video.mjs');
+        const replay = await refineVideo(docs.video, values.video);
+        docs.video = replay.document;
+        report.replayedFrames = replay.report.replayedFrames;
+        await save('replay-report.json', replay.report);
+        audit = auditRounds(docs.video);
+        semantic = evaluateReferences(docs, reference);
+      });
+    }
+
+    const savedImage = await save('image-snapshots.json', docs.image);
+    const savedVideo = await save('video-snapshots.json', docs.video, 0);
+    await save('round-audit.json', audit);
+    await save('reference-report.json', semantic);
+
+    await step('Catalog import, independent backup and restore', async () => {
+      const original = await readFile(savedVideo, 'utf8');
+      const catalog = openCatalog(name('library.sqlite'));
+      let id;
+      try {
+        id = catalog.importJson(original);
+        catalog.importJson(await readFile(savedImage, 'utf8'));
+        await catalog.backupTo(name('library-backup.sqlite'));
+      } finally {
+        catalog.close();
+      }
+      const restoredPath = await restoreCatalog(name('library-backup.sqlite'), name('library-restored.sqlite'));
+      const restored = openCatalog(restoredPath);
+      try {
+        const restoredHash = createHash('sha256').update(restored.exportJson(id, { original: true })).digest('hex');
+        assert.equal(restoredHash, await hash(savedVideo), 'Restored video export differs from the original.');
+        assert.equal(restored.list().length, 2, 'Restored catalog does not have both imported documents.');
+      } finally {
+        restored.close();
+      }
+    });
+
+    const { study, review } = await step('Independent Phase 2 read and offline study page', async () => {
+      const review = buildTeachingReview(await readFile(savedVideo, 'utf8'));
+      const practice = buildPractice();
+      const reviewPath = await save('review.json', review);
+      const practicePath = await save('practice.json', practice);
+      const study = name('study.html');
+      const status = await launch('render-study.mjs', [
+        '--review', reviewPath, '--practice', practicePath, '--video', values.video, '--output', study,
+      ]);
+      assert.equal(status, 0, 'Offline study page could not be built.');
+      return { study, review };
+    });
+    report.rounds = review.rounds.length;
+    report.referenceMatches = semantic.observations.filter(row => row.status === 'correct').length;
+    report.referenceBoundaryMatches = semantic.boundaries.filter(row => row.matchedRound).length;
+    report.needsReview = Object.fromEntries(Object.entries(audit.needsReview).map(([key, rows]) => [key, rows.length]));
+    report.study = study;
+    report.checks.push({ label: 'Reference matches and full round inventory', passed: !needsReplay() });
+  } catch (error) {
+    report.error = error.message;
+    if (!report.checks.length || report.checks.at(-1).passed) {
+      report.checks.push({ label: 'Delivery', passed: false, error: error.message });
+    }
+  }
+
+  report.passed = report.checks.length > 0 && report.checks.every(item => item.passed);
+  console.log(await save('delivery-report.json', report));
+  if (!report.passed) process.exitCode = 1;
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

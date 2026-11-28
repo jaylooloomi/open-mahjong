@@ -5,7 +5,7 @@ import { buildPractice, buildTeachingReview } from './teach.mjs';
 
 test('practice answers and video source evidence survive the Phase 2 handoff', () => {
   assert.deepEqual(buildPractice().exercises.map(exercise => exercise.answer.status),
-    ['valid', 'valid', 'invalid', 'unknown']);
+    ['valid', 'valid', 'invalid', 'unknown', 'valid', 'invalid', 'valid', 'valid', 'valid', 'unknown']);
   const start = { timeMs: 1500, frameIndex: 10 };
   const end = { timeMs: 4000, frameIndex: 25 };
   const video = buildSnapshotDocument({

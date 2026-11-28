@@ -95,12 +95,21 @@ node catalog-cli.mjs output/library-restored.sqlite restore output/library-backu
 
 ### 第二階段：固定規則教學
 
-試行版採用[華人麻將競技聯盟公布的台灣競技麻將規則](https://cml88.com/%E8%B3%BD%E4%BA%8B%E8%A6%8F%E5%89%87/)作為明示參考版本。附件《牌支的組合》第 1–2 頁用於核對基本牌形。提供合成練習、一般胡牌牌形檢查和實際快照中的可見牌組範例。規則版本的計台、過水與其他桌規尚待確認，已結束牌局的看不見牌面仍記為未知。
+試行版採用[華人麻將競技聯盟公布的台灣競技麻將規則](https://cml88.com/%E8%B3%BD%E4%BA%8B%E8%A6%8F%E5%89%87/)作為明示參考版本。附件《牌支的組合》第 1–2 頁用於核對基本牌形。提供合成牌型與吃碰槓練習、一般胡牌牌形檢查和實際快照中的可見牌組範例。規則版本的計台、過水與其他桌規尚待確認，已結束牌局的看不見牌面仍記為未知。
 
 ```powershell
 node teach.mjs practice output/practice.json
 node teach.mjs review output/video.json output/review.json
 ```
+
+本機復盤頁可以按局定位首張捨牌、終局和可見牌組。程式會核對影片雜湊，輸出 HTML 使用本機影片、可用鍵盤操作。HTML 與來源影片需保留相對路徑。
+
+```powershell
+node deliver-study.mjs --image "<截圖路徑>" --video "<影片路徑>"
+```
+
+這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。
+
 
 - 先閱讀使用者提供的規則文件，區分已確認的台灣麻將規則與待釐清內容。
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。

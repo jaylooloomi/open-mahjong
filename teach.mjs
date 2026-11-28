@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from './rules-tw16.mjs';
+import { evaluateCallEvidence } from './study-calls.mjs';
 
 const lessons = [
   { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
@@ -21,14 +22,32 @@ const practice = [
   { id: 'hidden-tiles', title: '處理一張未能辨識的牌', concealed: [...suited, 'E', 'E', null, 'N', 'N'], melds: [] },
 ];
 
+const calls = [
+  { id: 'chi-from-previous', title: '上家捨出二萬，能用一萬和三萬組順嗎？',
+    call: { type: 'chi', actorSeat: 'bottom', discardedBy: 'left', discardedTile: '2m', handTiles: ['1m', '3m'] } },
+  { id: 'chi-other-seat', title: '對家捨出二萬，可以用同一副牌吃嗎？',
+    call: { type: 'chi', actorSeat: 'bottom', discardedBy: 'top', discardedTile: '2m', handTiles: ['1m', '3m'] } },
+  { id: 'pon', title: '手中有兩張紅中，可用右家的紅中碰嗎？',
+    call: { type: 'pon', actorSeat: 'bottom', discardedBy: 'right', discardedTile: 'C', handTiles: ['C', 'C'] } },
+  { id: 'concealed-kong', title: '手中四張相同的牌是暗槓所需的牌形嗎？',
+    call: { type: 'concealed-kong', actorSeat: 'bottom', handTiles: ['5p', '5p', '5p', '5p'] } },
+  { id: 'added-kong', title: '已碰三張發，手中又有一張發，如何組成加槓？',
+    call: { type: 'added-kong', actorSeat: 'bottom', handTiles: ['F'], priorPon: ['F', 'F', 'F'] } },
+  { id: 'discard-kong', title: '用右家捨牌明槓，但手中有一張牌看不清楚',
+    call: { type: 'discard-kong', actorSeat: 'bottom', discardedBy: 'right', discardedTile: '9s', handTiles: ['9s', '9s', null] } },
+];
+
 export function buildPractice() {
   return {
     profile: RULE_PROFILE,
     lessons,
-    exercises: practice.map(({ id, title, concealed, melds }) => ({
-      id, title, concealed: [...concealed], melds: structuredClone(melds),
-      answer: evaluateHandShape({ concealed, melds }),
-    })),
+    exercises: [
+      ...practice.map(({ id, title, concealed, melds }) => ({
+        id, title, concealed: [...concealed], melds: structuredClone(melds),
+        answer: evaluateHandShape({ concealed, melds }),
+      })),
+      ...calls.map(({ id, title, call }) => ({ id, title, call: structuredClone(call), answer: evaluateCallEvidence(call) })),
+    ],
   };
 }
 

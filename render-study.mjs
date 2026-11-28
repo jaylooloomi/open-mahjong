@@ -1,0 +1,338 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const topics = {
+  sequence: '順子', triplet: '刻子與碰牌', kong: '槓子', 'normal-win': '一般胡牌牌型', draw: '流局',
+};
+const positions = { bottom: '下方', left: '左方', top: '上方', right: '右方' };
+const outcomes = { win: '胡牌', draw: '流局', unknown: '結果未知' };
+const groups = { chi: '順子', pon: '刻子', kong: '槓子', pair: '將眼' };
+const proofs = {
+  'discard-animation': '捨牌動畫',
+  'visible-discard': '可見的捨牌',
+  'recorded-opening': '快照標記開局',
+  'self-draw-overlay': '自摸畫面',
+  'win-overlay': '胡牌畫面',
+  'discard-win-overlay': '胡牌畫面',
+  'winner-badge': '結算胡牌徽章',
+  'draw-overlay': '流局畫面',
+  'observed-outcome': '可見的結果',
+};
+const answerReasons = {
+  'normal-shape': '可以組成五組面子和一對將。',
+  'no-normal-shape': '無法組成五組面子和一對將。字牌可成刻，不能用東南西等連起來當順子。',
+  'unknown-tiles-or-melds': '有牌面或副露未知，無法確定整組牌型。',
+};
+
+function escape(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+}
+
+function tileName(value) {
+  const number = /^([1-9])([mps])$/.exec(value);
+  if (number) return '一二三四五六七八九'[Number(number[1]) - 1] +
+    { m: '萬', p: '筒', s: '索' }[number[2]];
+  return ({ E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' })[value] ?? '未知';
+}
+
+function tiles(values) {
+  return '<span class="tiles">' + values.map(value =>
+    '<span class="tile">' + escape(tileName(value)) + '</span>').join('') + '</span>';
+}
+
+function timeLabel(source) {
+  const ms = Math.floor(source.timeMs);
+  const seconds = Math.floor(ms / 1000);
+  const pad = (number, length = 2) => String(number).padStart(length, '0');
+  return pad(Math.floor(seconds / 3600)) + ':' + pad(Math.floor(seconds / 60) % 60) + ':' +
+    pad(seconds % 60) + '.' + pad(ms % 1000, 3);
+}
+
+function seekButton(label, source) {
+  if (!Number.isFinite(source?.timeMs) || source.timeMs < 0) return '<span class="muted">時間未知</span>';
+  const timestamp = timeLabel(source);
+  const frame = Number.isSafeInteger(source.frameIndex) ? ' · 影格 ' + source.frameIndex : '';
+  return '<button type="button" class="seek" data-ms="' + source.timeMs + '" data-time="' + timestamp +
+    '" data-label="' + escape(label) + '">' + escape(label) + ' <span>' + timestamp + '</span></button>' +
+    '<span class="sr-only">' + frame + '</span>';
+}
+
+function topicList(lessons) {
+  return lessons.map(lesson =>
+    '<article class="lesson"><h3>' + escape(topics[lesson.id] ?? lesson.id) + '</h3><p>' + escape(lesson.text) +
+    '</p><small>' + escape(lesson.source) + '</small></article>').join('');
+}
+
+function roundPanel(round, index, lessons) {
+  const { opening, ending, handShape, visibleGroupExamples: examples } = round;
+  const lesson = lessons.find(item => item.id === round.topic);
+  const openingDescription = opening ? [proofs[opening.proof] ?? '開局證據', positions[opening.position],
+    opening.tile ? tileName(opening.tile) : null].filter(Boolean).join(' · ') : '未確認首張捨牌';
+  const endingDescription = ending ? proofs[ending.proof] ?? '可見的終局畫面' : '未確認終局';
+  const exampleList = examples.map(example =>
+    '<li><div><strong>' + escape(positions[example.position] ?? '位置未知') + ' · ' +
+    escape(groups[example.type] ?? '牌組') + '</strong>' + tiles(example.tiles) + '</div>' +
+    seekButton('跳至牌組', example.firstObserved) + '</li>').join('');
+  return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
+    ' aria-labelledby="round-' + index + '-title">' +
+    '<div class="panel-heading"><h3 id="round-' + index + '-title">第 ' + (index + 1) + ' 局</h3>' +
+    '<span class="pill ' + (round.outcome === 'draw' ? 'draw' : '') + '">' + escape(outcomes[round.outcome] ?? '未知') +
+    '</span>' + (round.status === 'partial' ? '<span class="pill draw">起訖不完整</span>' : '') + '</div>' +
+    '<div class="anchors"><div><strong>開局</strong><p>' + escape(openingDescription) +
+    '</p>' + seekButton('跳至開局', opening?.source) + '</div><div><strong>終局</strong><p>' +
+    escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
+    '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
+    (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
+    (lesson ? '<div class="rule-note"><strong>' + escape(topics[lesson.id]) + '</strong><p>' +
+      escape(lesson.text) + '</p><small>' + escape(lesson.source) + '</small></div>' : '') +
+    (handShape?.reason ? '<p class="muted small">' + escape(handShape.reason) + '</p>' : '') + '</section>';
+}
+
+function practiceCard(exercise, index) {
+  if (exercise.call) {
+    const { title, call, answer } = exercise;
+    const labels = { valid: '符合基本條件', invalid: '不符合基本條件', unknown: '證據不足' };
+    const declared = call.priorPon ? '<p class="muted small">原有的碰</p>' + tiles(call.priorPon) : '';
+    const discarded = call.discardedTile ? '<p class="muted small">捨牌 ' +
+      escape(positions[call.discardedBy] ?? '') + '</p>' + tiles([call.discardedTile]) : '';
+    return '<article class="exercise"><span class="exercise-index">練習 ' + (index + 1) +
+      '</span><h3>' + escape(title) + '</h3><p class="muted small">選用的手牌</p>' +
+      tiles(call.handTiles) + declared + discarded +
+      '<details><summary>查看解答</summary><div class="answer"><strong>' +
+      escape(labels[answer.status] ?? '結果未知') + '</strong><p>' + escape(answer.explanation) +
+      '</p></div></details></article>';
+  }
+  const labels = { valid: '符合一般牌型', invalid: '不符合一般牌型', unknown: '無法確認' };
+  const groupList = values => '<ul class="tile-groups">' + values.map(group =>
+    '<li><span>' + escape(groups[group.type] ?? '牌組') + '</span>' + tiles(group.tiles) + '</li>').join('') + '</ul>';
+  return '<article class="exercise"><span class="exercise-index">練習 ' + (index + 1) + '</span><h3>' +
+    escape(exercise.title) + '</h3><p class="muted small">手牌</p>' + tiles(exercise.concealed) +
+    (exercise.melds.length ? '<p class="muted small">已副露</p>' + groupList(exercise.melds) : '') +
+    '<details><summary>查看解答</summary><div class="answer"><strong>' +
+    escape(labels[exercise.answer.status] ?? '結果未知') + '</strong><p>' +
+    escape(answerReasons[exercise.answer.reason] ?? '請參照這題列出的牌組。') + '</p>' +
+    (exercise.answer.groups?.length ? groupList(exercise.answer.groups) : '') + '</div></details></article>';
+}
+
+const styles = `
+  :root{color-scheme:light;--paper:#f6f5ef;--white:#fffefa;--ink:#172824;--muted:#4d655c;
+    --accent:#176951;--light:#e2f0e8;--line:#d4dfd5;--amber:#f6e8cb;--amber-ink:#5f3f0c}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Microsoft JhengHei",sans-serif}
+  header{color:#fafff6;background:#14362e;border-bottom:4px solid #93bf7e}
+  .wrap{width:min(100% - 2.5rem,1200px);margin:0 auto}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:1.25rem;padding:1.4rem 0}
+  header h1{margin:0;font-size:clamp(1.6rem,4vw,2.3rem);letter-spacing:.025em}
+  header p{margin:.1rem 0 0;color:#dcecdc}
+  nav{display:flex;gap:.65rem;flex-wrap:wrap}
+  nav a{color:inherit;border:1px solid #7da998;text-decoration:none;border-radius:6px;padding:.3rem .75rem;font-weight:600;white-space:nowrap}
+  nav a:hover{background:#285144}
+  main{padding:2.25rem 0 3rem}
+  .section-title{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-bottom:1rem}
+  h2,h3,h4,p{margin:0}
+  h2{font-size:clamp(1.35rem,3vw,1.75rem)}
+  h3{font-size:1.16rem;line-height:1.5}
+  h4{font-size:1rem}
+  #review,#practice{scroll-margin-top:1rem}
+  .review-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1.25rem;align-items:start}
+  .player,.workspace,.exercise,.lesson{background:var(--white);border:1px solid var(--line);border-radius:12px;min-width:0}
+  .player{overflow:hidden;position:sticky;top:1rem}
+  video{display:block;width:100%;aspect-ratio:1150/720;background:#101a15}
+  .player-footer{padding:.7rem 1rem}
+  .muted,small{color:var(--muted)}
+  .small,small{font-size:.84rem}
+  .file-label{overflow-wrap:anywhere;margin-top:.25rem}
+  .player-status{min-height:1.7em}
+  .error{background:#f9e1d9;color:#652612;margin-top:.65rem;padding:.6rem;border-radius:5px}
+  .workspace{padding:1rem}
+  label{display:block;font-weight:700;margin-bottom:.4rem}
+  select{width:100%;font:inherit;color:var(--ink);background:var(--white);border:1px solid #6f8e7f;
+    border-radius:7px;padding:.45rem .65rem;min-height:44px}
+  .round{margin-top:1rem;border-top:1px solid var(--line);padding-top:1rem}
+  .panel-heading{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+  .pill,.count{display:inline-block;border-radius:20px;padding:.08rem .56rem;background:var(--light);color:#13533e;font-size:.84rem;font-weight:700}
+  .pill.draw{background:var(--amber);color:var(--amber-ink)}
+  .count{margin-left:.44rem}
+  .anchors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem;margin:1rem 0}
+  .anchors>div{border:1px solid var(--line);border-radius:7px;padding:.55rem .65rem}
+  .anchors p{color:var(--muted);font-size:.86rem;margin:.1rem 0 .35rem}
+  button{font:inherit;cursor:pointer}
+  .seek{color:#105a44;background:#f0f6ed;border:1px solid #a5bdac;border-radius:6px;
+    padding:.22rem .5rem;font-size:.85rem;font-weight:650;min-height:36px;text-align:left}
+  .seek:hover{background:var(--light)}
+  .seek span{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .examples,.tile-groups{padding:0;margin:.55rem 0 0;list-style:none}
+  .examples li{display:flex;justify-content:space-between;align-items:center;gap:.55rem;flex-wrap:wrap;border-top:1px solid var(--line);padding:.55rem 0}
+  .examples li>div,.tile-groups li{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+  .tiles{display:inline-flex;flex-wrap:wrap;gap:.22rem;vertical-align:middle}
+  .tile{display:inline-flex;align-items:center;justify-content:center;min-width:2em;min-height:2em;
+    padding:0 .22em;background:#fffdf3;color:#273d34;border:1px solid #bdcdbb;border-bottom:3px solid #a0ba92;
+    border-radius:4px;font-size:.88rem;font-weight:700;white-space:nowrap}
+  .rule-note{margin:.9rem 0 .6rem;padding:.6rem .75rem;border-left:3px solid #609674;background:#eff5eb}
+  .rule-note p{margin-top:.15rem}
+  .review-note{margin:.65rem 0 0}
+  #practice{margin-top:2.4rem}
+  .lesson-grid,.practice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:.8rem;margin:.75rem 0 1.15rem}
+  .lesson,.exercise{padding:.9rem}
+  .lesson p{margin:.2rem 0 .3rem}
+  .exercise-index{color:var(--accent);font-size:.84rem;font-weight:700}
+  .exercise h3{margin:.13rem 0 .5rem}
+  .exercise>.small{margin:.45rem 0 .25rem}
+  details{margin-top:.8rem;border-top:1px solid var(--line)}
+  summary{cursor:pointer;color:#105a44;font-weight:700;padding:.46rem .1rem}
+  .answer{background:#edf3eb;border-radius:6px;padding:.6rem .7rem}
+  .tile-groups li+li{margin-top:.25rem}
+  :focus-visible{outline:3px solid #a45320;outline-offset:3px}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+  @media(max-width:850px){.review-grid{grid-template-columns:1fr}.player{position:static}}
+  @media(max-width:530px){.wrap{width:calc(100% - 1.25rem)}.top{align-items:flex-start;flex-direction:column;gap:.5rem}main{padding-top:1.25rem}.workspace{padding:.8rem}}
+`;
+
+const behavior = `
+  const select = document.querySelector('#round-select');
+  const player = document.querySelector('#source-video');
+  const panels = [...document.querySelectorAll('[data-round]')];
+  const status = document.querySelector('#player-status');
+  const problem = document.querySelector('#player-problem');
+  let pending = null;
+
+  select.addEventListener('change', () => {
+    for (const panel of panels) panel.hidden = panel.dataset.round !== select.value;
+  });
+
+  function jump() {
+    if (!pending || player.readyState === 0) return;
+    const item = pending;
+    pending = null;
+    try {
+      player.currentTime = Number(item.ms) / 1000;
+      status.textContent = item.label + ' · ' + item.time;
+      if (matchMedia('(max-width: 850px)').matches && player.getBoundingClientRect().bottom < 0) {
+        player.scrollIntoView({block:'nearest'});
+      }
+    } catch {
+      status.textContent = '無法跳到 ' + item.time + '，請確認原影片可播放。';
+    }
+  }
+  document.querySelector('.workspace').addEventListener('click', event => {
+    const button = event.target.closest('button[data-ms]');
+    if (!button) return;
+    pending = button.dataset;
+    status.textContent = player.readyState === 0 ? '正在載入原影片…' : '';
+    jump();
+  });
+  player.addEventListener('loadedmetadata', () => {
+    problem.hidden = true;
+    jump();
+  });
+  player.addEventListener('error', () => {
+    problem.hidden = false;
+    status.textContent = '';
+    pending = null;
+  });
+`;
+
+function render(review, practice, mediaUrl) {
+  const { rounds, lessons } = review;
+  const options = rounds.map((round, index) => '<option value="' + index + '">第 ' + (index + 1) + ' 局 · ' +
+    escape(outcomes[round.outcome] ?? '結果未知') + (round.opening ? ' · ' + timeLabel(round.opening.source) : '') +
+    '</option>').join('');
+  return `<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file: 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Open Mahjong｜離線復盤與練習</title>
+<style>${styles}</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div><h1>離線麻將復盤</h1><p>${escape(review.profile.name)}</p></div>
+  <nav aria-label="頁面導覽"><a href="#review">影片復盤</a><a href="#practice">牌型練習</a></nav>
+</div></header>
+<main class="wrap">
+  <section id="review" aria-labelledby="review-title">
+    <div class="section-title"><h2 id="review-title">影片復盤</h2><span class="pill">共 ${rounds.length} 局</span></div>
+    <div class="review-grid">
+      <div class="player">
+        <video id="source-video" aria-label="原始牌局影片" src="${escape(mediaUrl)}" controls playsinline preload="metadata"></video>
+        <div class="player-footer">
+          <p id="player-status" class="player-status" role="status" aria-live="polite">從右側選局，再跳至影片時間。</p>
+          <p id="player-problem" class="error" role="alert" hidden>無法播放原影片。請保留影片相對於此頁的位置，並使用支援原影片格式的瀏覽器。</p>
+          <p class="file-label muted small">影片已在頁面生成時核對原檔。</p>
+        </div>
+      </div>
+      <div class="workspace">
+        <label for="round-select">選擇牌局</label><select id="round-select">${options}</select>
+        ${rounds.map((round, index) => roundPanel(round, index, lessons)).join('')}
+      </div>
+    </div>
+    <p class="review-note muted small">${escape(review.groupEvidence)}</p>
+  </section>
+  <section id="practice" aria-labelledby="practice-title">
+    <div class="section-title"><h2 id="practice-title">牌型練習</h2></div>
+    <div class="practice-grid">${practice.exercises.map(practiceCard).join('')}</div>
+    <h2>規則速查</h2>
+    <div class="lesson-grid">${practice.lessons.map((lesson) => topicList([lesson])).join('')}</div>
+  </section>
+</main>
+<script>${behavior}</script>
+</body>
+</html>
+`;
+}
+
+async function digest(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    review: { type: 'string' }, practice: { type: 'string' }, video: { type: 'string' }, output: { type: 'string' },
+  } });
+  if (!values.review || !values.practice || !values.video || !values.output) {
+    throw new Error('Usage: node render-study.mjs --review <review.json> --practice <practice.json> --video <local.mp4> --output <study.html>');
+  }
+  const [review, practice, videoPath] = await Promise.all([
+    readFile(values.review, 'utf8').then(JSON.parse), readFile(values.practice, 'utf8').then(JSON.parse), realpath(values.video),
+  ]);
+  if (review.source?.kind !== 'video' || !/^[a-f0-9]{64}$/.test(review.source.sha256) ||
+      !Array.isArray(review.rounds) || !review.rounds.length || !Array.isArray(review.lessons) ||
+      !practice.profile?.id || practice.profile.id !== review.profile?.id ||
+      !Array.isArray(practice.exercises) || !Array.isArray(practice.lessons)) {
+    throw new Error('Invalid study input: expected a video review and exercises using the same rule profile.');
+  }
+  if (await digest(videoPath) !== review.source.sha256) {
+    throw new Error('The video SHA-256 does not match the review source.');
+  }
+  const output = resolve(values.output);
+  const base = dirname(output);
+  await mkdir(base, { recursive: true });
+  const realBase = await realpath(base);
+  const mediaPath = relative(realBase, videoPath);
+  if (isAbsolute(mediaPath)) throw new Error('Place the HTML and source video on the same drive.');
+  const mediaUrl = mediaPath.split(sep).map(encodeURIComponent).join('/');
+  if (!/\.html?$/i.test(output) || !mediaPath) throw new Error('Choose a separate .html file for the study page.');
+  try {
+    const existing = await realpath(output);
+    if (existing === videoPath) throw new Error('The study page cannot replace the source video.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  await writeFile(output, render(review, practice, mediaUrl), { encoding: 'utf8', flag: 'wx' });
+  console.log(JSON.stringify({ output: pathToFileURL(output).href, rounds: review.rounds.length, exercises: practice.exercises.length }));
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
