@@ -137,6 +137,391 @@
       "input": "image",
       "path": "/seats/3/flowerDisplay",
       "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/1/concealedCount",
+      "expected": 16
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 0
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/1/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/3/concealedCount",
+      "expected": 17
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 0
+    },
+    {
+      "input": "video",
+      "fromMs": 20300,
+      "toMs": 20800,
+      "path": "/seats/3/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/1/concealedCount",
+      "expected": 17
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 0
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/3/concealedCount",
+      "expected": 10
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "video",
+      "fromMs": 94800,
+      "toMs": 95300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/1/concealedCount",
+      "expected": 10
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/3/concealedCount",
+      "expected": 7
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 445800,
+      "toMs": 446300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/1/concealedCount",
+      "expected": 7
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/3/concealedCount",
+      "expected": 8
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 479800,
+      "toMs": 480300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/1/concealedCount",
+      "expected": 17
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 0
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/3/concealedCount",
+      "expected": 16
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 0
+    },
+    {
+      "input": "video",
+      "fromMs": 724800,
+      "toMs": 725300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/1/concealedCount",
+      "expected": 10
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/3/concealedCount",
+      "expected": 10
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "video",
+      "fromMs": 1089800,
+      "toMs": 1090300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/1/concealedCount",
+      "expected": 13
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 1
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/3/concealedCount",
+      "expected": 14
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 1
+    },
+    {
+      "input": "video",
+      "fromMs": 1699800,
+      "toMs": 1700300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/1/concealedCount",
+      "expected": 11
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/3/concealedCount",
+      "expected": 7
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 2199800,
+      "toMs": 2200300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/1/concealedCount",
+      "expected": 13
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 1
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/1/flowerDisplay",
+      "expected": true
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/3/concealedCount",
+      "expected": 8
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 2899800,
+      "toMs": 2900300,
+      "path": "/seats/3/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 1239800,
+      "toMs": 1240300,
+      "path": "/seats/3/concealedCount",
+      "expected": null
     }
   ],
   "rounds": [

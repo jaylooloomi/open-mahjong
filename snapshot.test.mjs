@@ -31,3 +31,13 @@ test('the independent reader rejects unordered video snapshots and unrecognized 
   value.schemaVersion = 2;
   assert.throws(() => readSnapshotDocument(value), /schema version/);
 });
+
+test('the reader accepts visible side observations and rejects malformed image evidence', () => {
+  const video = still();
+  const state = video.snapshots[0].state;
+  Object.assign(state.seats[1], { visibleMeldGroups: 2, flowerDisplay: true, panelBounds: [4, 5, 6, 7] });
+  state.discardAnimation = { position: 'top', tile: 'E', bounds: [10, 25, 20, 30] };
+  assert.equal(readSnapshotDocument(video), video);
+  state.seats[1].flowerDisplay = 'true';
+  assert.throws(() => readSnapshotDocument(video), /Invalid seat/);
+});

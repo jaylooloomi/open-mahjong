@@ -4,6 +4,9 @@ export function readSnapshotDocument(input) {
     if (!condition) throw new Error(message);
   }
   const positions = ['bottom', 'left', 'top', 'right'];
+  const bounds = value => Array.isArray(value) && value.length === 4 &&
+    value.every(Number.isSafeInteger) && value[0] >= 0 && value[1] >= 0 &&
+    value[2] > 0 && value[3] > 0;
   check(data?.schemaVersion === 1, 'Unsupported snapshot schema version.');
   check(['image', 'video'].includes(data.source?.kind) && typeof data.source.name === 'string' &&
     data.source.name.length > 0 && /^[a-f0-9]{64}$/u.test(data.source.sha256),
@@ -31,10 +34,18 @@ export function readSnapshotDocument(input) {
     check(Array.isArray(state?.seats) && state.seats.length === 4 &&
       state.seats.every((seat, i) => seat?.position === positions[i] &&
         ['hand', 'discards', 'melds', 'flowers'].every(key => seat[key] === null || Array.isArray(seat[key])) &&
-        (seat.concealedCount === null || (Number.isInteger(seat.concealedCount) && seat.concealedCount >= 0))) &&
+        (seat.concealedCount === null || (Number.isInteger(seat.concealedCount) && seat.concealedCount >= 0)) &&
+        (seat.visibleMeldGroups == null || (Number.isInteger(seat.visibleMeldGroups) &&
+          seat.visibleMeldGroups >= 0 && seat.visibleMeldGroups <= 5)) &&
+        (seat.flowerDisplay == null || typeof seat.flowerDisplay === 'boolean') &&
+        (seat.panelBounds == null || bounds(seat.panelBounds))) &&
       Array.isArray(state.issues) && state.issues.every(issue => typeof issue?.path === 'string' &&
         ['unknown', 'hidden', 'occluded', 'unsupported', 'uncertain'].includes(issue.reason)),
       'Invalid seat state or issue marker.');
+    const animation = state.discardAnimation;
+    check(animation == null || (positions.includes(animation.position) &&
+      (animation.tile == null || typeof animation.tile === 'string') &&
+      (animation.bounds == null || bounds(animation.bounds))), 'Invalid discard animation.');
     bySequence.set(sequence, item);
     previous = item;
   }
