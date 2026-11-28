@@ -1,0 +1,17 @@
+# Local source material and generated results
+/doc/*
+!/doc/.gitkeep
+/output/
+/.tmp/
+/node_modules/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.m4v
+*.mpg
+*.mpeg
+*.zip
+.env
+.env.*
