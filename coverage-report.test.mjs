@@ -15,6 +15,7 @@ test('coverage distinguishes hidden, unknown, partial and visibly empty data', (
       state.actionPrompts = { visible: true, labels: ['碰'] };
       state.seats[1].visibleMeldGroups = 1;
       state.seats[1].visibleMeldFaces = [{ groupIndex: 0, sizeConfirmed: false, faces: ['P', null, 'P'] }];
+      state.seats[2].visibleMeldFaces = [{ groupIndex: 1, sizeConfirmed: false, faces: ['E', null, 'E'] }];
     }
     return state;
   }
@@ -32,6 +33,7 @@ test('coverage distinguishes hidden, unknown, partial and visibly empty data', (
   assert.equal(report.tableMs, 3000);
   assert.deepEqual(report.contexts.prompts, { visibleMs: 1000, labelsKnownMs: 1000, labelsPartialMs: 0, labelsUnknownMs: 0 });
   assert.deepEqual(report.contexts.sideMeldFaces.left, { visibleGroupsMs: 1000, someFacesMs: 1000 });
+  assert.deepEqual(report.contexts.topMeldFaces, { visibleGroupsMs: 1000, someFacesMs: 1000 });
   assert.equal(report.observationMs.settlement, 1000);
   assert.deepEqual(field('/seats/0/hand'), { observed: 2000, partial: 1000, hidden: 0, unknown: 0 });
   assert.deepEqual(field('/seats/0/discards'), { observed: 1000, partial: 0, hidden: 0, unknown: 2000 });

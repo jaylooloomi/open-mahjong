@@ -69,3 +69,28 @@ test('the review associates only verified post-result face observations with a f
   row.reveal.seats[0].rows[0].faces[0].tile = 'unsupported';
   assert.throws(() => buildTeachingReview(video, { reveals: supplement }), /bounds or label/);
 });
+
+test('the review shows a stable source settlement without changing the round ending', () => {
+  const bounds = [50, 50, 31, 43];
+  const field = (label, text, value) => ({ label, text, value, bounds, labelBounds: bounds });
+  const display = (hand, total) => ({ kind: 'winner-score-display-v1', bounds,
+    fields: { handWinnings: field('當手贏得', hand, Number(hand)),
+      totalReceived: field('共得神幣', total, total === null ? null : Number(total)), totalTai: field('總台數', '2', 2) },
+  });
+  const timed = (sequence, timeMs, state, roundId = null) => ({ sequence, source: { timeMs, frameIndex: sequence }, state, roundId });
+  const observations = [
+    timed(0, 100, emptyState(), 'round-1'),
+    timed(1, 1000, { ...emptyState(), settlement: { outcome: 'win' } }, 'round-1'),
+    timed(2, 1100, { ...emptyState(), settlement: { display: display('2', '2') } }),
+    timed(3, 1120, emptyState()),
+    timed(4, 1450, { ...emptyState(), settlement: { display: display('765', null) } }),
+    timed(5, 1880, emptyState()),
+  ];
+  const round = { id: 'round-1', status: 'complete', outcome: 'win', firstSnapshot: 0, lastSnapshot: 1,
+    start: observations[0].source, end: observations[1].source };
+  const source = { kind: 'video', name: 'synthetic.mp4', sha256: '1'.repeat(64) };
+  const [reviewed] = buildTeachingReview(buildSnapshotDocument({ source, snapshots: observations, rounds: [round] })).rounds;
+  assert.deepEqual(reviewed.ending.source, round.end);
+  assert.deepEqual(reviewed.displayedSettlement.source, observations[4].source);
+  assert.deepEqual(reviewed.displayedSettlement.values.map(value => value.text), ['765', null, '2']);
+});

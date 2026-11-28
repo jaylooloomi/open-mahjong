@@ -106,6 +106,12 @@ function roundPanel(round, index, lessons) {
     seekButton('跳至畫面提示', example.source) + '</li>').join('');
   const promptSection = promptList
     ? '<h4>畫面出現的操作提示</h4><ul class="examples">' + promptList + '</ul>' : '';
+  const settlement = round.displayedSettlement;
+  const settlementSection = settlement
+    ? '<h4>原片結算數字</h4><ul class="examples">' + settlement.values.map(field =>
+      '<li><strong>' + escape(field.label) + '</strong><span>' + escape(field.text ?? '未知') + '</span></li>').join('') +
+      '</ul>' + seekButton('跳至結算數字', settlement.source)
+    : '';
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
     ' aria-labelledby="round-' + index + '-title">' +
     '<div class="panel-heading"><h3 id="round-' + index + '-title">第 ' + (index + 1) + ' 局</h3>' +
@@ -116,7 +122,7 @@ function roundPanel(round, index, lessons) {
     escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
     '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
     (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
-    partialSection + promptSection + uncertainty + revealSection +
+    partialSection + promptSection + uncertainty + settlementSection + revealSection +
     (lesson ? '<div class="rule-note"><strong>' + escape(topics[lesson.id]) + '</strong><p>' +
       escape(lesson.text) + '</p><small>' + escape(lesson.source) + '</small></div>' : '') +
     (handShape?.reason ? '<p class="muted small">' + escape(handShape.reason) + '</p>' : '') + '</section>';

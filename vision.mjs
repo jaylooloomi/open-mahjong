@@ -6,7 +6,10 @@ import { findDiscardAnimation } from './discard-animation.mjs';
 import { observeSidePanels } from './side-observations.mjs';
 import { observeSideMeldFaces } from './side-meld-faces.mjs';
 import { readTopObservations } from './top-observations.mjs';
+import { readTopMeldFaces } from './top-meld-faces.mjs';
 import { observeActionPrompts } from './action-prompts.mjs';
+import { observeSettlementDisplay } from './settlement-display.mjs';
+import { BOTTOM_MELD_STARTS, observeRaisedBottomMeld } from './raised-bottom-meld.mjs';
 
 const WIDTH = 1150;
 const HEIGHT = 720;
@@ -348,18 +351,30 @@ function topBacks(frame) {
 
 function bottomMelds(frame, screenHasChrome) {
   const found = [];
-  for (const start of [12, 204, 396, 588, 780]) {
+  const raisedTiles = [];
+  const rimColor = screenHasChrome ? dimOrange : orange;
+  for (const [groupIndex, start] of BOTTOM_MELD_STARTS.entries()) {
+    if (colored(frame, start + 4, 658, 49, 8, rimColor, 3) < 0.4) break;
+    const raised = screenHasChrome ? null : observeRaisedBottomMeld(frame, start);
     const group = [];
     for (let i = 0; i < 3; i++) {
       const x = start + i * 57;
-      if (colored(frame, x + 4, 658, 49, 8, screenHasChrome ? dimOrange : orange, 3) < 0.4) continue;
+      if (raised?.coveredCenterSlot === i) {
+        group.push(null);
+        continue;
+      }
+      if (colored(frame, x + 4, 658, 49, 8, rimColor, 3) < 0.4) continue;
       const symbol = recordTile(frame, x, 587, 56, 67, screenHasChrome);
       if (symbol !== undefined) group.push(symbol);
     }
-    if (group.length === 3) found.push(group);
-    else break;
+    if (group.length !== 3) break;
+    if (raised) {
+      group.push(tileGlyph(frame, ...raised.raisedGlyphRect));
+      raisedTiles.push({ groupIndex, raisedBounds: raised.raisedBounds, lowerFootBounds: raised.lowerFootBounds });
+    }
+    found.push(group);
   }
-  return found.length ? found : null;
+  return { groups: found.length ? found : null, raisedTiles };
 }
 
 function result(frame) {
@@ -417,6 +432,10 @@ export function recognizeFrame(input) {
   }
   const frame = layout(input);
   const settlement = frame ? result(frame) : null;
+  if (settlement && (settlement.kind === 'score-panel' || settlement.kind === 'winner-badge')) {
+    const display = observeSettlementDisplay(input);
+    if (display) settlement.display = display;
+  }
   const boardVisible = Boolean(frame && !settlement && colored(frame, 62, 14, 84, 39, red) > 0.47 && colored(frame, 765, 16, 19, 28, orange) > 0.35);
   const timer = boardVisible ? timerVisual(frame) : null;
   const prompts = boardVisible ? observeActionPrompts(frame) : null;
@@ -439,8 +458,9 @@ export function recognizeFrame(input) {
     const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
     const concealedCount = bottom ? observedHand?.length ?? null
       : position === 'top' && boardVisible ? topBacks(frame) : display?.concealedCount ?? null;
-    const faces = display && (position === 'left' || position === 'right')
-      ? observeSideMeldFaces(frame, position, display.visibleMeldGroups) : [];
+    const faces = !display ? [] : position === 'top'
+      ? readTopMeldFaces(frame, display.visibleMeldGroupIndices)
+      : observeSideMeldFaces(frame, position, display.visibleMeldGroups);
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
     observedHand?.forEach((tile, i) => {
@@ -451,9 +471,14 @@ export function recognizeFrame(input) {
     row?.out.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/discards/${i}`, reason: 'unknown' });
     });
-    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : display?.melds ?? null;
+    const bottomDisplay = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : null;
+    const melds = bottomDisplay?.groups ?? display?.melds ?? null;
     if (concealedCount === null) issues.push({ path: `${prefix}/concealedCount`, reason: 'unknown' });
     if (melds === null) issues.push({ path: `${prefix}/melds`, reason: 'unknown' });
+    for (const { groupIndex } of bottomDisplay?.raisedTiles ?? []) {
+      issues.push({ path: `${prefix}/melds/${groupIndex}/1`, reason: 'occluded' });
+      if (melds[groupIndex][3] === null) issues.push({ path: `${prefix}/melds/${groupIndex}/3`, reason: 'unknown' });
+    }
     const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : display?.flowers ?? null;
     if (observedFlowers === null) issues.push({ path: `${prefix}/flowers`, reason: 'unknown' });
     observedFlowers?.forEach((tile, i) => {
@@ -466,13 +491,12 @@ export function recognizeFrame(input) {
       discards: row?.out ?? null,
       melds,
       flowers: observedFlowers,
+      ...(bottomDisplay?.raisedTiles.length ? { raisedMeldTiles: bottomDisplay.raisedTiles } : {}),
       ...(display ? {
         visibleMeldGroups: display.visibleMeldGroups,
         flowerDisplay: display.flowerDisplay,
         panelBounds: display.bounds,
-        ...(position === 'left' || position === 'right' ? {
-          visibleMeldFaces: faces.length ? faces : display.visibleMeldGroups === 0 ? [] : null,
-        } : {}),
+        visibleMeldFaces: faces.length ? faces : display.visibleMeldGroups === 0 ? [] : null,
       } : {}),
     };
   });

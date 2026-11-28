@@ -23,4 +23,6 @@
 *.db
 *.db-*
 /side-face-profile.local.json
+/top-meld-profile.local.json
+/settlement-display-profile.local.json
 /revealed-face-profile.local.json

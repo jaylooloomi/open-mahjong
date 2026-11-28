@@ -42,6 +42,24 @@ test('the reader accepts visible side observations and rejects malformed image e
   state.seats[1].flowerDisplay = 'true';
   assert.throws(() => readSnapshotDocument(video), /Invalid seat/);
 });
+
+test('displayed settlement values retain visible text and distinguish unread fields', () => {
+  const input = still();
+  const field = (label, text, value) => ({ label, text, value, bounds: [4, 41, 27, 10], labelBounds: [3, 2, 12, 15] });
+  const fields = {
+    handWinnings: field('當手贏得', '1,025', 1025),
+    totalReceived: field('共得神幣', null, null),
+    totalTai: field('總台數', '0', 0),
+  };
+  input.snapshots[0].state.settlement = { display: { kind: 'winner-score-display-v1', bounds: [0, 0, 100, 95], fields } };
+  assert.equal(readSnapshotDocument(input), input);
+  fields.totalReceived.value = 0;
+  assert.throws(() => readSnapshotDocument(input), /Invalid displayed settlement/);
+  fields.totalReceived.value = null;
+  fields.handWinnings.value = 125;
+  assert.throws(() => readSnapshotDocument(input), /Invalid displayed settlement/);
+});
+
 test('synthetic correction still verifies when all concealed counts are visible', () => {
   const input = still();
   const { seats } = input.snapshots[0].state;

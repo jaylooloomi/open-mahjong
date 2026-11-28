@@ -5,6 +5,7 @@ import { readSnapshotDocument } from './read-snapshots.mjs';
 import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from './rules-tw16.mjs';
 import { evaluateCallEvidence } from './study-calls.mjs';
 import { generateSyntheticExercises } from './synthetic-study.mjs';
+import { postRoundWindows } from './post-round-replay.mjs';
 import { reviewRevealExamples } from './review-reveals.mjs';
 
 const lessons = [
@@ -141,11 +142,39 @@ function endingEvidence(bySequence, round) {
   return { source: end.source, proof, bounds: end.state.settlement?.badgeBounds ?? null, priorTable };
 }
 
+function displayedSettlement(bySequence, round, window) {
+  if (!window) return null;
+  let current = null;
+  let best = null;
+  for (let sequence = round.lastSnapshot; ; sequence++) {
+    const snapshot = bySequence.get(sequence);
+    if (!snapshot || snapshot.source.timeMs >= window.endMs) break;
+    const display = snapshot.state.settlement?.display;
+    if (!display) {
+      current = null;
+      continue;
+    }
+    const values = Object.values(display.fields).map(({ label, text, value }) => ({ label, text, value }));
+    const key = JSON.stringify(values);
+    if (current?.key !== key) {
+      current = { key, source: snapshot.source, values, known: values.filter(field => field.text !== null).length };
+    }
+    const next = bySequence.get(sequence + 1);
+    const duration = Math.min(next?.source.timeMs ?? window.endMs, window.endMs) - current.source.timeMs;
+    if (duration >= 180 && (!best || current.known > best.known ||
+      (current.known === best.known && duration > best.visibleForMs))) {
+      best = { source: current.source, values: current.values, known: current.known, visibleForMs: duration };
+    }
+  }
+  return best;
+}
+
 export function buildTeachingReview(document, { reveals } = {}) {
   const input = readSnapshotDocument(document);
   if (input.source.kind !== 'video') throw new Error('The teaching review expects a finished video export.');
   const bySequence = new Map(input.snapshots.map(snapshot => [snapshot.sequence, snapshot]));
   const revealExamples = reviewRevealExamples(input, reveals);
+  const resultWindows = new Map(postRoundWindows(input).map(window => [window.roundId, window]));
   return {
     profile: RULE_PROFILE,
     source: input.source,
@@ -158,6 +187,7 @@ export function buildTeachingReview(document, { reveals } = {}) {
         opening: openingEvidence(start),
         ending: endingEvidence(bySequence, round),
         postResultReveal: revealExamples.get(round.id) ?? null,
+        displayedSettlement: displayedSettlement(bySequence, round, resultWindows.get(round.id)),
         handShape: { status: 'unknown', reason: '影片輸出未提供足以驗證胡牌牌型的完整手牌與副露。' },
         visibleGroupExamples: stableVisibleGroups(bySequence, round),
         visiblePromptExamples: visiblePromptExamples(bySequence, round),

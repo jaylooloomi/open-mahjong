@@ -25,15 +25,17 @@ function groupBand(frame, left) {
   return null;
 }
 
-function meldGroupCount(frame) {
-  let count = 0;
-  for (const anchor of orangeSlot) {
-    const band = groupBand(frame, anchor);
-    if (band === 'backed') return count;
-    if (band !== 'face-up') return null;
-    count++;
+function meldGroupObservations(frame) {
+  const bands = orangeSlot.map(anchor => groupBand(frame, anchor));
+  const visibleMeldGroupIndices = [];
+  for (const [index, band] of bands.entries()) {
+    if (band === 'face-up') visibleMeldGroupIndices.push(index);
   }
-  return count;
+  const firstGap = bands.findIndex(band => band !== 'face-up');
+  // A gap followed by another exposed group can be a stack or an obstruction.
+  const visibleMeldGroups = firstGap === -1 ? bands.length
+    : bands[firstGap] === 'backed' && visibleMeldGroupIndices.length === firstGap ? firstGap : null;
+  return { visibleMeldGroups, visibleMeldGroupIndices };
 }
 
 function flowerPresence(frame) {
@@ -49,10 +51,11 @@ function flowerPresence(frame) {
 // Only call this on the normalized, visible table profile. The narrow face
 // groups can include stacked tiles and the flower strip can be partly covered.
 export function readTopObservations(frame) {
-  const visibleMeldGroups = meldGroupCount(frame);
+  const { visibleMeldGroups, visibleMeldGroupIndices } = meldGroupObservations(frame);
   const flowerDisplay = flowerPresence(frame);
   return {
     visibleMeldGroups,
+    visibleMeldGroupIndices,
     flowerDisplay,
     melds: visibleMeldGroups === 0 ? [] : null,
     flowers: flowerDisplay === false ? [] : null,

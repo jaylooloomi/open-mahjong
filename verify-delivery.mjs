@@ -22,7 +22,13 @@ const required = [
   'library-backup.sqlite',
   'library-restored.sqlite',
 ];
-const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json'];
+const qualityReports = {
+  topMeldValidation: 'top-meld-validation.json',
+  bottomKongValidation: 'bottom-kong-validation.json',
+  settlementDisplayValidation: 'settlement-display-validation.json',
+};
+const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json',
+  ...Object.values(qualityReports)];
 const sha256 = /^[a-f0-9]{64}$/u;
 const applicationId = 0x4d4a5343;
 
@@ -139,6 +145,12 @@ async function checkCatalog(directory, documents, files) {
 
 async function checkBundle(directory, files, media) {
   const report = await checkReport(directory);
+  for (const [key, name] of Object.entries(qualityReports)) {
+    if (report[key] != null && !files[name]) throw new Error('A reported quality check is missing: ' + name);
+    if (files[name] && JSON.parse(await readFile(join(directory, name), 'utf8')).passed !== true) {
+      throw new Error('A sealed quality report failed: ' + name);
+    }
+  }
   const revealName = 'post-round-reveals.json';
   const reveals = files[revealName] ? JSON.parse(await readFile(join(directory, revealName), 'utf8')) : null;
   if (reveals && (reveals.validation?.passed !== true || reveals.faceValidation?.passed !== true)) {

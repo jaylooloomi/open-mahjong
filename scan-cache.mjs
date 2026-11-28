@@ -13,11 +13,13 @@ const reportName = 'acceptance-report.json';
 const scanFiles = [reportName, 'image-snapshots.json', 'video-snapshots.json'];
 const engineFiles = [
   'acceptance.mjs', 'action-prompts.mjs', 'analyze.mjs', 'discard-animation.mjs', 'extra-result-overlays.mjs',
-  'media.mjs', 'package.json', 'prepare-profiles.mjs', 'read-snapshots.mjs', 'round-screen.mjs', 'side-meld-faces.mjs',
-  'side-observations.mjs', 'snapshot.mjs', 'timeline.mjs', 'top-observations.mjs',
+  'media.mjs', 'package.json', 'prepare-profiles.mjs', 'raised-bottom-meld.mjs', 'read-snapshots.mjs', 'round-screen.mjs',
+  'settlement-display.mjs', 'side-meld-faces.mjs',
+  'side-observations.mjs', 'snapshot.mjs', 'timeline.mjs', 'top-meld-faces.mjs', 'top-observations.mjs',
   'vision-pool.mjs', 'vision-worker.mjs', 'vision.mjs',
-  'vision-templates.local.json', 'side-face-profile.local.json',
+  'vision-templates.local.json', 'side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json',
 ];
+const optionalProfiles = new Set(['side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json']);
 const hashPattern = /^[a-f0-9]{64}$/u;
 
 async function inspect(path) {
@@ -61,7 +63,7 @@ async function engineIdentity() {
     Promise.all(engineFiles.map(async file => {
       const location = new URL('./' + file, import.meta.url);
       const info = await inspect(location);
-      if (!info && file === 'side-face-profile.local.json') return [file, null];
+      if (!info && optionalProfiles.has(file)) return [file, null];
       if (!info?.isFile()) throw new Error('Missing regular recognition-engine file: ' + file);
       return [file, (await fileDigest(location)).sha256];
     })),

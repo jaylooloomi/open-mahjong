@@ -1,3 +1,28 @@
+const settlementLabels = Object.freeze([
+  ['handWinnings', '當手贏得', /^(?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u],
+  ['totalReceived', '共得神幣', /^(?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u],
+  ['totalTai', '總台數', /^\d{1,2}$/u],
+]);
+
+export function snapshotAtAnchor(snapshots, targetFrame, targetTimeMs) {
+  let low = 0;
+  let high = snapshots.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (!Number.isSafeInteger(snapshots[middle]?.source?.frameIndex)) return null;
+    if (snapshots[middle].source.frameIndex <= targetFrame) low = middle + 1;
+    else high = middle;
+  }
+  const snapshot = snapshots[low - 1];
+  if (!snapshot || !Number.isFinite(snapshot.source.timeMs)) return null;
+  if (snapshot.source.frameIndex === targetFrame) {
+    return Math.abs(snapshot.source.timeMs - targetTimeMs) <= 0.02 ? snapshot : null;
+  }
+  // An unchanged state holds until the next saved source observation.
+  const next = snapshots[low];
+  return snapshot.source.timeMs <= targetTimeMs && next?.source?.timeMs > targetTimeMs ? snapshot : null;
+}
+
 export function readSnapshotDocument(input) {
   const data = typeof input === 'string' ? JSON.parse(input) : input;
   function check(condition, message) {
@@ -39,6 +64,9 @@ export function readSnapshotDocument(input) {
           seat.visibleMeldGroups >= 0 && seat.visibleMeldGroups <= 5)) &&
         (seat.flowerDisplay == null || typeof seat.flowerDisplay === 'boolean') &&
         (seat.panelBounds == null || bounds(seat.panelBounds)) &&
+        (seat.raisedMeldTiles == null || (Array.isArray(seat.raisedMeldTiles) && seat.raisedMeldTiles.every(tile =>
+          Number.isSafeInteger(tile?.groupIndex) && tile.groupIndex >= 0 && tile.groupIndex < 5 &&
+          bounds(tile.raisedBounds) && bounds(tile.lowerFootBounds)))) &&
         (seat.visibleMeldFaces == null || (Array.isArray(seat.visibleMeldFaces) &&
           seat.visibleMeldFaces.every(group => Number.isInteger(group?.groupIndex) && group.groupIndex >= 0 &&
             group.groupIndex < 5 && typeof group.sizeConfirmed === 'boolean' &&
@@ -51,6 +79,14 @@ export function readSnapshotDocument(input) {
     check(animation == null || (positions.includes(animation.position) &&
       (animation.tile == null || typeof animation.tile === 'string') &&
       (animation.bounds == null || bounds(animation.bounds))), 'Invalid discard animation.');
+    const display = state.settlement?.display;
+    check(display == null || (display.kind === 'winner-score-display-v1' && bounds(display.bounds) &&
+      settlementLabels.every(([key, label, pattern]) => {
+        const field = display.fields?.[key];
+        return field?.label === label && bounds(field.bounds) && bounds(field.labelBounds) &&
+          (field.text === null ? field.value === null : typeof field.text === 'string' &&
+            pattern.test(field.text) && field.value === Number(field.text.replaceAll(',', '')));
+      })), 'Invalid displayed settlement observation.');
     const prompts = state.actionPrompts;
     check(prompts == null || (typeof prompts.visible === 'boolean' &&
       (prompts.labels == null || (Array.isArray(prompts.labels) && prompts.labels.every(label => typeof label === 'string'))) &&

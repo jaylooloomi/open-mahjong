@@ -46,7 +46,12 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   await restoreCatalog(file('library-backup.sqlite'), file('library-restored.sqlite'));
 
   await assert.rejects(sealDelivery(root, media), /completed passing run/);
-  await writeFile(report, '{"passed":true,"checks":[{"passed":true}],"rounds":0}\n');
+  await writeFile(report, '{"passed":true,"checks":[{"passed":true}],"rounds":0,"topMeldValidation":{"passed":true}}\n');
+  const sourceQuality = file('top-meld-validation.json');
+  await assert.rejects(sealDelivery(root, media), /reported quality check is missing: top-meld-validation/);
+  await writeFile(sourceQuality, '{"passed":false}\n');
+  await assert.rejects(sealDelivery(root, media), /sealed quality report failed: top-meld-validation/);
+  await writeFile(sourceQuality, '{"passed":true}\n');
   await writeFile(file('video-snapshots.json'), originals.video + ' ');
   await assert.rejects(sealDelivery(root, media), /Original video snapshot bytes/);
   await writeFile(file('video-snapshots.json'), originals.video);
@@ -57,7 +62,7 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   await writeFile(file('study.html'), studyHtml);
 
   const summary = await sealDelivery(root, media);
-  assert.equal(summary.files, 13);
+  assert.equal(summary.files, 14);
   assert.deepEqual(summary.snapshots, { image: 1, video: 1 });
   assert.deepEqual(summary.sourceMediaChecked, ['image', 'video']);
   const manifestText = await readFile(summary.manifest, 'utf8');

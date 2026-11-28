@@ -168,6 +168,39 @@ async function main() {
       });
     }
 
+    if (docs.video.source.sha256 === SIDE_MELD_SOURCE_SHA256) {
+      await step('Top meld faces: independent holdout and snapshot handoff', async () => {
+        const { readTopMeldFixture } = await import('./build-top-meld-profile.mjs');
+        const { verifyTopMeldHandoff, verifyTopMelds } = await import('./verify-top-melds.mjs');
+        const fixture = await readTopMeldFixture();
+        const profile = JSON.parse(await readFile(new URL('./top-meld-profile.local.json', import.meta.url), 'utf8'));
+        const referenceImage = docs.image.source.sha256 === fixture.screenshot.sha256 ? docs.image : undefined;
+        const holdout = await verifyTopMelds(values.video, { profile });
+        const handoff = await verifyTopMeldHandoff(docs.video, referenceImage);
+        const passed = holdout.passed && handoff.passed;
+        await save('top-meld-validation.json', { passed, holdout, handoff });
+        report.topMeldValidation = { passed, holdout: holdout.counts, matchingAnchors: handoff.matchingAnchors,
+          screenshot: handoff.displayQuality?.counts ?? null };
+        assert(passed, 'Independent top meld and exported snapshot checks failed.');
+      });
+      await step('Raised bottom tiles: independent holdout and snapshot handoff', async () => {
+        const { recognizeFrame } = await import('./vision.mjs');
+        const { verifyBottomKongs } = await import('./verify-bottom-kongs.mjs');
+        const checked = await verifyBottomKongs(values.video, recognizeFrame, docs.video);
+        await save('bottom-kong-validation.json', checked);
+        report.bottomKongValidation = { passed: checked.passed, holdout: checked.holdout.rows.length,
+          negatives: checked.negativeControls.rows.length, snapshotHandoff: checked.emittedSnapshotsChecked };
+        assert(checked.passed && checked.emittedSnapshotsChecked, 'Independent raised meld and exported snapshot checks failed.');
+      });
+      await step('Displayed settlement values: independent holdout and snapshot handoff', async () => {
+        const { verifySettlementDisplays } = await import('./verify-settlement-display.mjs');
+        const checked = await verifySettlementDisplays(values.video, docs.video);
+        await save('settlement-display-validation.json', checked);
+        report.settlementDisplayValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.exported.counts };
+        assert(checked.passed, 'Independent settlement display and exported snapshot checks failed.');
+      });
+    }
+
     const savedImage = await save('image-snapshots.json', docs.image);
     const savedVideo = await save('video-snapshots.json', docs.video, 0);
     await save('round-audit.json', audit);

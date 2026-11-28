@@ -32,8 +32,7 @@ export function measureCoverage(input) {
   }
   for (const key of shared) register('/' + key, 'table', state => state[key]);
   for (const [index, position] of ['bottom', 'left', 'top', 'right'].entries()) {
-    const keys = index === 0 ? personal : [...personal, ...sideFields];
-    if (index === 1 || index === 3) keys.push('visibleMeldFaces');
+    const keys = index === 0 ? personal : [...personal, ...sideFields, 'visibleMeldFaces'];
     for (const key of keys) register('/seats/' + index + '/' + key, position, state => state.seats[index][key]);
   }
 
@@ -44,6 +43,7 @@ export function measureCoverage(input) {
     left: { visibleGroupsMs: 0, someFacesMs: 0 },
     right: { visibleGroupsMs: 0, someFacesMs: 0 },
   };
+  const topMeldFaces = { visibleGroupsMs: 0, someFacesMs: 0 };
   for (let index = 0; index + 1 < document.snapshots.length; index++) {
     const { state, source } = document.snapshots[index];
     const next = document.snapshots[index + 1];
@@ -60,10 +60,10 @@ export function measureCoverage(input) {
         prompts.labelsPartialMs += span;
       } else prompts.labelsKnownMs += span;
     }
-    for (const index of [1, 3]) {
+    for (const index of [1, 2, 3]) {
       const seat = state.seats[index];
-      if (!(seat.visibleMeldGroups > 0)) continue;
-      const row = sideMeldFaces[seat.position];
+      if (!(seat.visibleMeldGroups > 0) && !seat.visibleMeldFaces?.length) continue;
+      const row = index === 2 ? topMeldFaces : sideMeldFaces[seat.position];
       row.visibleGroupsMs += span;
       if (seat.visibleMeldFaces?.some(group => group.faces.some(Boolean))) row.someFacesMs += span;
     }
@@ -78,7 +78,7 @@ export function measureCoverage(input) {
     method: 'Each retained snapshot covers its own time until the next retained snapshot. Field totals use table time only. Duration coverage is not recognition accuracy.',
     observationMs,
     tableMs,
-    contexts: { prompts, sideMeldFaces },
+    contexts: { prompts, sideMeldFaces, topMeldFaces },
     fields: [...coverage.values()].map(({ accessor, ...row }) => ({
       ...row,
       fractions: Object.fromEntries(states.map(key => [key, tableMs > 0 ? row.milliseconds[key] / tableMs : null])),

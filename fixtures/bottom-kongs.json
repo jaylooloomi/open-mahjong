@@ -1,0 +1,24 @@
+{
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "development": [
+    {"timeMs": 1240000, "frameIndex": 74042, "groupStart": 204, "raisedTile": "9s"}
+  ],
+  "holdout": [
+    {"timeMs": 2936000, "frameIndex": 175312, "groupStart": 12, "raisedTile": "1m"},
+    {"timeMs": 2942000, "frameIndex": 175671, "groupStart": 12, "raisedTile": "1m"},
+    {"timeMs": 3094000, "frameIndex": 184747, "groupStart": 204, "raisedTile": "7s"},
+    {"timeMs": 3110000, "frameIndex": 185702, "groupStart": 204, "raisedTile": "7s"}
+  ],
+  "negativeControls": [
+    {"timeMs": 60000, "frameIndex": 3583, "kind": "ordinary-triplet-under-action-overlay"},
+    {"timeMs": 198000, "frameIndex": 11823, "kind": "result-overlay"},
+    {"timeMs": 334600, "frameIndex": 19980, "kind": "discard-animation"},
+    {"timeMs": 446000, "frameIndex": 26632, "kind": "ordinary-triplet"},
+    {"timeMs": 1236000, "frameIndex": 73803, "kind": "kong-prompt-with-separate-drawn-tile"},
+    {"timeMs": 1237000, "frameIndex": 73863, "kind": "before-lift"},
+    {"timeMs": 2031000, "frameIndex": 121274, "kind": "post-result-table-reveal"},
+    {"timeMs": 2934500, "frameIndex": 175223, "kind": "kong-prompt-with-ordinary-triplet"},
+    {"timeMs": 3092800, "frameIndex": 184675, "kind": "kong-prompt-before-reveal"},
+    {"timeMs": 3830000, "frameIndex": 228694, "kind": "ordinary-sequence-under-action-overlay"}
+  ]
+}
