@@ -28,9 +28,21 @@ export function evaluateReferences(documents, reference) {
     const { input, fromMs = 0, toMs = fromMs, path, expected } = entry;
     assert(Number.isFinite(fromMs) && Number.isFinite(toMs) && fromMs >= 0 && toMs >= fromMs,
       'Invalid field reference window.');
-    const raw = documents[input]?.snapshots.filter(({ source }) =>
-      source.timeMs >= fromMs && source.timeMs <= toMs) ?? [];
-    const candidates = raw.map(({ source, state }) => ({ ...source, value: valueAt(state, path) }));
+    const document = documents[input];
+    const snapshots = document?.snapshots ?? [];
+    const first = snapshots.findIndex(({ source }) => source.timeMs >= fromMs);
+    const candidates = [];
+    if (first > 0 && document.source.kind === 'video' && snapshots[first].source.timeMs > fromMs) {
+      // A retained state remains in effect until the next source observation.
+      // Keep the original locator separate from the time being checked.
+      const { source, state } = snapshots[first - 1];
+      candidates.push({ ...source, effectiveTimeMs: fromMs, value: valueAt(state, path) });
+    }
+    for (let index = first; index >= 0 && index < snapshots.length; index++) {
+      const { source, state } = snapshots[index];
+      if (source.timeMs > toMs) break;
+      candidates.push({ ...source, value: valueAt(state, path) });
+    }
     const found = candidates.find(candidate => isDeepStrictEqual(candidate.value, expected));
     const counts = fields[input + ':' + path] ??= { correct: 0, wrong: 0, unknown: 0, missing: 0 };
     const status = found ? 'correct'
@@ -54,7 +66,7 @@ export function evaluateReferences(documents, reference) {
     return { expected, matchedRound: round?.id ?? null, observed: round ? { start: round.start, end: round.end } : null };
   });
   return {
-    matching: 'Exact value on the labeled still or at least one retained snapshot in the labeled video window.',
+    matching: 'Exact value on the labeled still or on an observed state in effect during the labeled video window. Source locator remains the original snapshot.',
     notes: reference.notes ?? null,
     passed: observations.every(row => row.status === 'correct') && boundaries.every(row => row.matchedRound),
     fields, observations, boundaries,

@@ -512,7 +512,7 @@ export function recognizeFrame(input) {
       roundResult: settlement?.outcome ?? null,
       visualChangeKey: boardVisible || settlement ? badgeArt(frame, overlay, settlement) : null,
     },
-    evidence: frame ? { profile: PROFILE, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
+    evidence: frame ? { profile: PROFILE, recognitionRevision: 3, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
   };
 }
 
