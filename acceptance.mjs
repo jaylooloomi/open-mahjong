@@ -8,6 +8,7 @@ import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { applyCorrection } from './snapshot.mjs';
 import { auditRounds } from './audit-rounds.mjs';
+import { measureCoverage } from './coverage-report.mjs';
 import { evaluateReferences, valueAt } from './evaluate-references.mjs';
 
 const { values } = parseArgs({ options: {
@@ -124,6 +125,7 @@ async function run() {
   await check('Whole-video round inventory audit', async () => {
     const audit = auditRounds(docs.video);
     await write('round-audit', audit);
+    await write('coverage-report', measureCoverage(docs.video));
     result.roundAudit = {
       rounds: audit.rounds.length, unresolvedRounds: audit.needsReview.rounds.length,
       unmatchedTerminalRuns: audit.needsReview.terminalRuns.length,

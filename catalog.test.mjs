@@ -155,3 +155,47 @@ test('rejects an unrelated database without changing its table or restoring it',
     db.close();
   }
 });
+
+test('ten synthetic image and video teaching records remain identical after reopening', async (t) => {
+  const target = await workspace(t);
+  const input = Array.from({ length: 10 }, (_, index) => {
+    const name = '合成教材-' + (index + 1);
+    const state = emptyState();
+    state.countdownSeconds = index % 6;
+    if (index < 5) {
+      const document = imageDocument(name + '.png');
+      document.snapshots[0].state = state;
+      return JSON.stringify(document, null, 2);
+    }
+    const source = { kind: 'video', name: name + '.mp4', sha256: index.toString(16).repeat(64) };
+    const start = { timeMs: 0, frameIndex: 0 };
+    const end = { timeMs: 2500 + index, frameIndex: 10 + index };
+    const outcome = index % 2 ? 'win' : 'draw';
+    return JSON.stringify(buildSnapshotDocument({
+      source,
+      snapshots: [
+        { sequence: 0, source: start, state, roundId: 'round-1' },
+        { sequence: 1, source: end, state: emptyState(), roundId: 'round-1', signals: { roundResult: outcome } },
+      ],
+      rounds: [{ id: 'round-1', start, end, outcome, status: 'complete', firstSnapshot: 0, lastSnapshot: 1 }],
+    }));
+  });
+  const catalog = openCatalog(target('ten.sqlite'));
+  let ids;
+  try {
+    ids = input.map(text => catalog.importJson(text));
+  } finally {
+    catalog.close();
+  }
+  const reopened = openCatalog(target('ten.sqlite'));
+  try {
+    assert.equal(new Set(ids).size, 10);
+    assert.equal(reopened.list().length, 10);
+    for (const [index, id] of ids.entries()) {
+      assert.equal(reopened.exportJson(id, { original: true }), input[index]);
+      assert.deepEqual(reopened.read(id), readSnapshotDocument(input[index]));
+    }
+  } finally {
+    reopened.close();
+  }
+});

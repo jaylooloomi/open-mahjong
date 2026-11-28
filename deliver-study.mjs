@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { auditRounds } from './audit-rounds.mjs';
 import { openCatalog, restoreCatalog } from './catalog.mjs';
+import { measureCoverage } from './coverage-report.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
 import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
@@ -131,6 +132,7 @@ async function main() {
     const savedImage = await save('image-snapshots.json', docs.image);
     const savedVideo = await save('video-snapshots.json', docs.video, 0);
     await save('round-audit.json', audit);
+    await save('coverage-report.json', measureCoverage(docs.video));
     await save('reference-report.json', semantic);
 
     await step('Catalog import, independent backup and restore', async () => {
@@ -182,7 +184,15 @@ async function main() {
 
   report.passed = report.checks.length > 0 && report.checks.every(item => item.passed);
   console.log(await save('delivery-report.json', report));
-  if (!report.passed) process.exitCode = 1;
+  if (!report.passed) {
+    process.exitCode = 1;
+    return;
+  }
+  const media = ['--image', values.image, '--video', values.video];
+  assert.equal(await launch('verify-delivery.mjs', ['seal', directory, ...media]), 0,
+    'Delivery integrity manifest was not created.');
+  assert.equal(await launch('verify-delivery.mjs', ['verify', directory, ...media]), 0,
+    'The sealed delivery did not pass independent verification.');
 }
 
 main().catch(error => {
