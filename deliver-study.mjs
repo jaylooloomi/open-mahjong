@@ -56,8 +56,8 @@ async function main() {
   await mkdir(parent, { recursive: true });
   const directory = await mkdtemp(join(parent, 'study-'));
   const name = file => join(directory, file);
-  const report = { checks: [], scan: null,
-    scope: 'Field and boundary reference checks use labeled windows. The round audit checks all exported evidence.' };
+  const report = { checks: [], scan: null, integrityReceipt: 'execution-status.json',
+    scope: 'Content checks. Field and boundary references use labeled windows. The round audit checks all exported evidence.' };
 
   async function save(file, data, indent = 2) {
     const path = name(file);
@@ -226,6 +226,9 @@ async function main() {
           negativeChecks: revealed.validation.negatives.filter(row => row.passed).length,
           labeledFaces: revealed.faceValidation.labeled,
           correctlyLabeledFaces: revealed.faceValidation.correct,
+          unknownFaces: revealed.faceValidation.unknown,
+          wrongFaces: revealed.faceValidation.wrong,
+          winHoldout: revealed.faceValidation.winHoldout,
         };
         const saved = await save('post-round-reveals.json', revealed);
         assert(revealed.validation.passed && revealed.faceValidation.passed, 'One or more source reveal checks failed.');
@@ -262,15 +265,24 @@ async function main() {
 
   report.passed = report.checks.length > 0 && report.checks.every(item => item.passed);
   console.log(await save('delivery-report.json', report));
-  if (!report.passed) {
+  const status = { schemaVersion: 1, passed: false, contentReport: 'delivery-report.json', manifest: null };
+  try {
+    assert(report.passed, report.error ?? 'One or more delivery content checks failed.');
+    const media = ['--image', values.image, '--video', values.video];
+    assert.equal(await launch('verify-delivery.mjs', ['seal', directory, ...media]), 0,
+      'Delivery integrity manifest was not created.');
+    assert.equal(await launch('verify-delivery.mjs', ['verify', directory, ...media]), 0,
+      'The sealed delivery did not pass independent verification.');
+    const file = 'delivery-manifest.json';
+    status.manifest = { file, sha256: await hash(name(file)) };
+    status.verifiedSources = ['image', 'video'];
+    status.passed = true;
+  } catch (error) {
+    status.error = error.message;
+    console.error(error.message);
     process.exitCode = 1;
-    return;
   }
-  const media = ['--image', values.image, '--video', values.video];
-  assert.equal(await launch('verify-delivery.mjs', ['seal', directory, ...media]), 0,
-    'Delivery integrity manifest was not created.');
-  assert.equal(await launch('verify-delivery.mjs', ['verify', directory, ...media]), 0,
-    'The sealed delivery did not pass independent verification.');
+  console.log(await save('execution-status.json', status));
 }
 
 main().catch(error => {

@@ -242,7 +242,12 @@ function compare(mask, reference, xShift, yShift) {
 }
 
 function matchProfile(mask) {
-  if (rates(mask, 2)(2, 0, SHAPE_WIDTH - 2, 5) < 0.61) return null;
+  const pale = rates(mask, 2);
+  const topBlank = pale(2, 0, SHAPE_WIDTH - 2, 5) >= 0.61;
+  // Some pips reach the upper crop. Require two separate tile margins when
+  // the upper patch does not establish a visible face.
+  const tileEdges = pale(0, 5, 4, 29) >= 0.75 && pale(SHAPE_WIDTH - 4, 5, SHAPE_WIDTH, 29) >= 0.75;
+  if (!topBlank && !tileEdges) return null;
   const nearest = new Map();
   for (const { tile, mask: reference } of loadProfiles()) {
     let distance = Infinity;

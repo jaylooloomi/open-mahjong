@@ -109,15 +109,16 @@ node teach.mjs review output/video.json output/review.json
 node deliver-study.mjs
 ```
 
-當 doc 裡各有一份圖片和影片時，程式會自動選用。其他情況可用 --image 和 --video 指定來源。這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。若來源、解碼環境、辨識程式與設定一致，並且已完成掃描的檔案雜湊可重驗，程式會自動沿用該掃描。加上 --fresh 可強制重掃。欄位覆蓋率按可見牌桌時間統計，和有標註畫面的辨識比對分開。程式會寫入交付檔案的雜湊清單並獨立核對還原庫。
+當 `doc` 裡各有一份圖片和影片時，程式會自動選用。其他情況可用 `--image` 和 `--video` 指定來源。這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。若來源、解碼環境、辨識程式與設定一致，並且已完成掃描的檔案雜湊可重驗，程式會自動沿用該掃描。加上 `--fresh` 可強制重掃。欄位覆蓋率按可見牌桌時間統計，另有標註樣本的辨識比對。
 
 
-可用 `node verify-delivery.mjs verify <交付目錄>` 重驗已有的交付清單。
+`delivery-report.json` 記錄內容驗收。程式建立雜湊清單後，會以獨立驗證程式重新核對內容、來源檔和還原庫，最後將結果寫入 `execution-status.json`。請以結束碼及這份收據的 `passed` 判讀整次交付。可用 `node verify-delivery.mjs verify <交付目錄> --image <原截圖> --video <原影片>` 再驗一次。
 
-可從同一支原影片匯出每局首張捨牌與終局的精確畫格。輸出的清單記錄原始幀序、時間戳與 PNG 雜湊。
+可從同一支原影片匯出每局首張捨牌與終局的精確畫格。加上 `--reveals` 及交付的亮牌補充檔，還能匯出每局最早確認亮牌的畫格。清單記錄原始幀序、時間戳與 PNG 雜湊。
 
 ```powershell
 node export-round-evidence.mjs --input output/video.json --video "<影片路徑>" --output output/round-evidence
+node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --video "<原影片>" --reveals "<交付目錄>/post-round-reveals.json" --output output/round-evidence-with-reveals
 ```
 
 
