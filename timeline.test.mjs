@@ -35,6 +35,9 @@ test('two rounds preserve countdown, gap, boundaries, and end-to-end export', ()
   ]);
   assert.equal(reopened.snapshots[2].state.countdownSeconds, 3);
   assert.equal(reopened.snapshots[3].signals.gap, true);
+  const missingMembership = structuredClone(reopened);
+  missingMembership.snapshots[3].roundId = null;
+  assert.throws(() => readSnapshotDocument(missingMembership), /Round snapshot reference mismatch/);
 });
 
 test('recording starting mid-round and ending before result is retained as partial', () => {

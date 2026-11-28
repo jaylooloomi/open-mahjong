@@ -63,12 +63,12 @@ node --test
 node cli.mjs image "<截圖路徑>" --output output/image.json --report output/image-report.json
 node cli.mjs video "<影片路徑>" --output output/video.json --report output/video-report.json
 node cli.mjs validate output/video.json
-node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>" --references "<參考標註 JSON 路徑>"
+node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
 辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從隨附版面的參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。版面或畫面證據不足時，輸出會保留未知。
 
-驗收命令預設讀取每個影片影格。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
+驗收命令在設定不存在時會用附帶影片重建設定，再讀取每個影片影格。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。附帶影片與截圖有對應的參考標註，可用 `--references` 指定其他已標註的資料。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
 
 
 ### 第二階段：固定規則教學

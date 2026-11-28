@@ -50,7 +50,9 @@ export function readSnapshotDocument(input) {
       'Round snapshot ranges overlap or do not exist.');
     const first = bySequence.get(round.firstSnapshot);
     const last = bySequence.get(round.lastSnapshot);
-    check(first.roundId === round.id && last.roundId === round.id, 'Round snapshot reference mismatch.');
+    for (let sequence = round.firstSnapshot; sequence <= round.lastSnapshot; sequence++) {
+      check(bySequence.get(sequence)?.roundId === round.id, 'Round snapshot reference mismatch.');
+    }
     for (const [boundary, item] of [[round.start, first], [round.end, last]]) {
       if (boundary !== null) {
         check(boundary.timeMs === item.source.timeMs && boundary.frameIndex === item.source.frameIndex,

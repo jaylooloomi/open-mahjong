@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { analyze } from './analyze.mjs';
 import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { applyCorrection } from './snapshot.mjs';
 
 const { values } = parseArgs({ options: {
-  image: { type: 'string' }, video: { type: 'string' }, references: { type: 'string' },
+  image: { type: 'string' }, video: { type: 'string' }, references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
   output: { type: 'string', default: 'output' },
   'short-ms': { type: 'string', default: '15000' },
   'sample-ms': { type: 'string', default: '0' }, jobs: { type: 'string' },
@@ -75,6 +75,20 @@ async function run() {
     assert.equal(run.status, 0, run.error?.message ?? run.stdout + run.stderr);
   });
 
+  await check('Local visual profile is available', async () => {
+    const profile = new URL('./vision-templates.local.json', import.meta.url);
+    try {
+      await access(profile);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const builder = fileURLToPath(new URL('./build-vision-profile.mjs', import.meta.url));
+      const build = spawnSync(process.execPath, [builder, values.video], { encoding: 'utf8' });
+      assert.equal(build.status, 0, build.error?.message ?? build.stderr);
+      await access(profile);
+    }
+  });
+
+  const { analyze } = await import('./analyze.mjs');
   const docs = {};
   for (const [label, path, options] of [
     ['image', values.image, { kind: 'image' }],
@@ -135,9 +149,12 @@ async function run() {
   });
 
   await check('Independent labeled image, video changes and round boundaries', async () => {
-    assert(values.references, 'Reference annotations were not supplied.');
     const reference = JSON.parse(await readFile(values.references, 'utf8'));
     assert(Array.isArray(reference.fields) && Array.isArray(reference.rounds), 'Malformed reference annotations.');
+    result.semantic.notes = reference.notes ?? null;
+    for (const [input, expectedHash] of Object.entries(reference.sources ?? {})) {
+      assert.equal(docs[input]?.source.sha256, expectedHash, 'Reference annotations do not match the ' + input + ' source.');
+    }
     result.semantic.observations = reference.fields.map(entry => fieldReference(docs, entry));
     for (const expected of reference.rounds) {
       const observed = docs[expected.input]?.rounds.find(round => round.outcome === expected.outcome &&

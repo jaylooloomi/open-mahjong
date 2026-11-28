@@ -1,0 +1,121 @@
+{
+  "sources": {
+    "video": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+    "image": "2787b5693f7944f8765e08fbe6a8431cdca530bbc2abddbf9e1bad4ac5b5a341"
+  },
+  "notes": "Selected observations from the supplied sources. Some outcome-reference windows overlap visual-profile calibration. Window matches are not an estimate of per-frame or unseen-footage accuracy.",
+  "fields": [
+    {
+      "input": "image",
+      "path": "/remainingTiles",
+      "expected": 49
+    },
+    {
+      "input": "image",
+      "path": "/countdownSeconds",
+      "expected": 3
+    },
+    {
+      "input": "image",
+      "path": "/activeSeat",
+      "expected": "left"
+    },
+    {
+      "input": "video",
+      "fromMs": 22500,
+      "toMs": 23500,
+      "path": "/seats/3/discards/length",
+      "expected": 1
+    },
+    {
+      "input": "video",
+      "fromMs": 119000,
+      "toMs": 121000,
+      "path": "/seats/2/discards/length",
+      "expected": 1
+    },
+    {
+      "input": "image",
+      "path": "/seats/0/discards/0",
+      "expected": "1m"
+    },
+    {
+      "input": "video",
+      "fromMs": 22500,
+      "toMs": 23500,
+      "path": "/seats/3/discards/0",
+      "expected": "F"
+    },
+    {
+      "input": "image",
+      "path": "/seats/0/hand/9",
+      "expected": "E"
+    },
+    {
+      "input": "image",
+      "path": "/seats/0/hand/10",
+      "expected": "W"
+    },
+    {
+      "input": "image",
+      "path": "/seats/0/hand/11",
+      "expected": "W"
+    },
+    {
+      "input": "image",
+      "path": "/seats/0/hand/12",
+      "expected": "F"
+    },
+    {
+      "input": "video",
+      "fromMs": 296500,
+      "toMs": 298500,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 1150000,
+      "toMs": 1153000,
+      "path": "/settlement/outcome",
+      "expected": "draw"
+    },
+    {
+      "input": "video",
+      "fromMs": 2028500,
+      "toMs": 2030000,
+      "path": "/settlement/outcome",
+      "expected": "draw"
+    },
+    {
+      "input": "video",
+      "fromMs": 116850,
+      "toMs": 117750,
+      "path": "/countdownSeconds",
+      "expected": 4
+    },
+    {
+      "input": "video",
+      "fromMs": 117850,
+      "toMs": 118700,
+      "path": "/countdownSeconds",
+      "expected": 3
+    }
+  ],
+  "rounds": [
+    {
+      "input": "video",
+      "startMs": 21000,
+      "endMs": 99000,
+      "outcome": "win",
+      "toleranceMs": 2000
+    },
+    {
+      "input": "video",
+      "startMs": 119000,
+      "endMs": 186000,
+      "outcome": "win",
+      "toleranceMs": 2000
+    }
+  ]
+}
