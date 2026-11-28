@@ -99,6 +99,7 @@ node catalog-cli.mjs output/library-restored.sqlite restore output/library-backu
 
 ```powershell
 node teach.mjs practice output/practice.json
+node teach.mjs generate output/generated-practice.json 20261129 30
 node teach.mjs review output/video.json output/review.json
 ```
 
@@ -108,8 +109,10 @@ node teach.mjs review output/video.json output/review.json
 node deliver-study.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
-這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。
+這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。欄位覆蓋率按可見牌桌時間統計，和有標註畫面的辨識比對分開。程式會寫入交付檔案的雜湊清單並獨立核對還原庫。
 
+
+可用 `node verify-delivery.mjs verify <交付目錄>` 重驗已有的交付清單。
 
 - 先閱讀使用者提供的規則文件，區分已確認的台灣麻將規則與待釐清內容。
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。

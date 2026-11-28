@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from './rules-tw16.mjs';
 import { evaluateCallEvidence } from './study-calls.mjs';
+import { generateSyntheticExercises } from './synthetic-study.mjs';
 
 const lessons = [
   { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
@@ -115,12 +116,22 @@ export function buildTeachingReview(document) {
 }
 
 async function main() {
-  const [, , command, first, second] = process.argv;
-  const output = command === 'practice' ? first : second;
-  if (!output || !['practice', 'review'].includes(command)) {
-    throw new Error('Usage: node teach.mjs practice <output.json> OR node teach.mjs review <video.json> <output.json>');
+  const [, , command, first, second, third] = process.argv;
+  const output = command === 'review' ? second : first;
+  if (!output || !['practice', 'review', 'generate'].includes(command)) {
+    throw new Error('Usage: node teach.mjs practice <output.json> OR review <video.json> <output.json> OR generate <output.json> <seed> <count>');
   }
-  const report = command === 'practice' ? buildPractice() : buildTeachingReview(await readFile(first, 'utf8'));
+  let report;
+  if (command === 'generate') {
+    if (!/^\d+$/.test(second ?? '') || !/^\d+$/.test(third ?? '')) {
+      throw new Error('Provide a numeric seed and exercise count.');
+    }
+    const seed = Number(second);
+    report = { profile: RULE_PROFILE, lessons, seed,
+      exercises: generateSyntheticExercises({ seed, count: Number(third) }) };
+  } else {
+    report = command === 'practice' ? buildPractice() : buildTeachingReview(await readFile(first, 'utf8'));
+  }
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ profile: report.profile.id, rounds: report.rounds?.length, exercises: report.exercises?.length }));
