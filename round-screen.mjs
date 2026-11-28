@@ -24,13 +24,26 @@ const topWin = [
   '011011111110', '011011110110', '011111100110', '000001101110',
   '000000001100', '000000000000',
 ];
+const drawText = [
+  '000000000000000000000000', '001000110000000111111100',
+  '001111111100000111111100', '000011111100000110001100',
+  '000001001100000111111100', '011011111100000100000000',
+  '001011100100000111111110', '000001111000000100000110',
+  '001101111000001111111110', '001101111000001111011110',
+  '011011111000001111111110', '011011111100001011001110',
+  '000000000000000000000100', '000000000000000000000000',
+];
 
 const mint = (r, g, b) => g >= 181 && g - r >= 3 && b >= 80 && g >= b - 5;
 const lime = (r, g, b) => g >= 156 && g - r >= 22 && r > b + 18 && g > b + 58;
+const gold = (r, g, b) => r >= 169 && g >= 110 && r > g + 12 && g > b + 45;
+const waveBlue = (r, g, b) => b >= 145 && b > g + 35 && g > r + 25;
+const waveSamples = [[377, 355], [542, 287], [556, 445]];
 const candidates = [
   { kind: 'self-draw-overlay', box: [690, 275, 355, 179], mask: selfDrawEarly, test: mint, minMatch: 0.72 },
   { kind: 'self-draw-overlay', box: [690, 303, 355, 183], mask: selfDrawLate, test: mint, minMatch: 0.72 },
   { kind: 'discard-win-overlay', box: [515, 165, 118, 119], mask: topWin, test: lime, minMatch: 0.75 },
+  { kind: 'draw-overlay', outcome: 'draw', box: [451, 309, 253, 120], mask: drawText, test: gold, minMatch: 0.8 },
 ];
 
 function match(frame, { box: [left, top, width, height], mask, test, minMatch }) {
@@ -72,12 +85,13 @@ function match(frame, { box: [left, top, width, height], mask, test, minMatch })
 }
 
 // The caller supplies the vision profile's normalized pixel and bounds accessors.
-// Unrecognized overlays, including draws without a reference, remain unknown.
+// Unrecognized overlays remain unknown.
 export function classifyRoundScreen(frame) {
   if (!frame) return null;
   for (const candidate of candidates) {
+    if (candidate.outcome === 'draw' && waveSamples.filter(([x, y]) => frame.pixel(x, y, waveBlue)).length < 2) continue;
     if (match(frame, candidate)) {
-      return { outcome: 'win', badgeBounds: frame.bounds(...candidate.box), kind: candidate.kind };
+      return { outcome: candidate.outcome ?? 'win', badgeBounds: frame.bounds(...candidate.box), kind: candidate.kind };
     }
   }
   return null;

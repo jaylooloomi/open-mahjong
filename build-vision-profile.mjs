@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { makeVisionDescriptor } from './vision.mjs';
 import { mediaToolPath } from './media.mjs';
 
 const width = 1150;
 const height = 720;
+const annotationSource = '3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450';
 
 const handReferences = [
   [25, 0, '6m 6m 1p 6p 7p 8p 1s 4s 6s 6s N N N C P P'],
@@ -35,12 +37,13 @@ const hudReferences = [
 const timerReferences = [[60, 575, 376, '4'], [95, 298, 327, '2'], [97, 575, 376, '5'], [294, 575, 470, '2']];
 
 const discardReferences = [
-  [60, 312, 317, 'W 2m 6s'], [60, 613, 236, '6s F 1p W'], [60, 732, 317, '6s 9p F'],
-  [95, 505, 236, '9p W 3m 9s F 1p W'], [95, 624, 317, '5m 5p 5s 5s 9p F'],
+  [60, 312, 317, 'W 2m -'], [60, 613, 236, '7s F 1p W'], [60, 732, 317, '5s 9p F'],
+  [95, 505, 236, '- W 3m 7s F 1p W'], [95, 624, 317, '5m 5p 5s 5s 9p F'],
   [95, 252, 441, '1s 4s 6s'], [446, 312, 317, 'E W 4s'], [446, 685, 236, '2p C'],
   [446, 696, 317, '9p E 1s N'], [446, 252, 441, '1m'],
   [450, 649, 236, 'F 2p C'], [294, 505, 236, '1s 1m C 9p 9s F P'],
-  [294, 588, 317, '8s 9s 2p 2s S N E'], [3830, 576, 236, '8s 9s 1m W N'],
+  [294, 588, 317, '8s 9s 2p 2s S N E'], [3830, 576, 236, '8s 5s 1m W N'],
+  [3830, 624, 317, '9s W 8p 1m N 7p'], [3830, 312, 317, 'W 1s C 2p'],
 ];
 
 const meldReferences = [[446, 12, 'P P P'], [230, 12, 'W W W'], [183, 12, 'E E E'], [1090, 12, '4m 4m 4m'], [3830, 12, '6m 5m 7m']];
@@ -76,7 +79,12 @@ function cyanDigitRuns(frame) {
   return runs;
 }
 
-export function buildVisionProfile(video, ffmpeg = process.env.FFMPEG_PATH ?? mediaToolPath('ffmpeg')) {
+export async function buildVisionProfile(video, ffmpeg = process.env.FFMPEG_PATH ?? mediaToolPath('ffmpeg')) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(video)) hash.update(chunk);
+  if (hash.digest('hex') !== annotationSource) {
+    throw new Error('This video does not match the source of the profile annotations. Other videos may be analyzed after the profile is built.');
+  }
   const profile = { tiles: [], digits: [], winds: [], terminal: [], flowers: [] };
   const cache = new Map();
   const frameAt = time => {
@@ -119,7 +127,7 @@ export function buildVisionProfile(video, ffmpeg = process.env.FFMPEG_PATH ?? me
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const source = process.argv[2];
   if (!source) throw new Error('Usage: node build-vision-profile.mjs <reference video>');
-  const profile = buildVisionProfile(source);
+  const profile = await buildVisionProfile(source);
   writeFileSync(new URL('./vision-templates.local.json', import.meta.url), JSON.stringify(profile));
   console.log(JSON.stringify(Object.fromEntries(Object.entries(profile).map(([name, refs]) => [name, refs.length]))));
 }

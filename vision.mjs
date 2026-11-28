@@ -29,6 +29,8 @@ const red = (r, g, b) => r > 120 && r > g * 1.65 && r > b * 1.65;
 const yellow = (r, g, b) => r > 170 && g > 110 && r >= g && g > b + 50;
 const cyan = (r, g, b) => g > 120 && b > 120 && r < Math.min(g, b) * 0.74;
 const white = (r, g, b) => Math.min(r, g, b) > 155 && Math.max(r, g, b) - Math.min(r, g, b) < 40;
+const dimWhite = (r, g, b) => Math.min(r, g, b) > 85 && Math.max(r, g, b) - Math.min(r, g, b) < 30;
+const dimOrange = (r, g, b) => r > 72 && r > g + 9 && g > b + 14 && g > 40;
 const tileFace = (r, g, b) => Math.min(r, g, b) > 106 && Math.max(r, g, b) - Math.min(r, g, b) < 50;
 const light = (r, g, b) => (r + g + b) / 3;
 
@@ -149,12 +151,21 @@ function compressInk(values, width, height, gx, gy) {
 
 function describe(frame, bounds, mode) {
   const [x, y, w, h] = bounds;
+  if (mode === 'tile-adaptive') {
+    const values = [];
+    for (let j = 0; j < h; j++) {
+      const samples = [0, 2, 4, w - 5, w - 3, w - 1].map(i => frame.pixel(x + i, y + j, light));
+      const background = Math.max(44, median(samples));
+      for (let i = 0; i < w; i++) values.push(frame.pixel(x + i, y + j, (r, g, b) => ink(r, g, b, background)));
+    }
+    return compressInk(values, w, h, 16, 20);
+  }
   if (mode === 'tile') {
     const background = median(raster(frame, x, y, w, 2, light));
     if (background < 78) return null;
     return compressInk(raster(frame, x, y, w, h, (r, g, b) => ink(r, g, b, background)), w, h, 16, 20);
   }
-  const test = mode === 'cyan' ? cyan : mode === 'yellow' ? yellow : white;
+  const test = mode === 'cyan' ? cyan : mode === 'yellow' ? yellow : mode === 'dim-white' ? dimWhite : white;
   return compressInk(raster(frame, x, y, w, h, (r, g, b) => test(r, g, b) ? 1 : 0), w, h, 14, 20);
 }
 
@@ -200,11 +211,18 @@ function tileGlyph(frame, x, y, width, height) {
 }
 
 function present(frame, x, y, width) {
-  return colored(frame, x + 3, y, width - 6, 3, tileFace, 2) >= 0.59;
+  if (colored(frame, x + 3, y, width - 6, 3, tileFace, 2) >= 0.59) return true;
+  const left = colored(frame, x + 1, y + 4, 3, 22, tileFace, 2);
+  const right = colored(frame, x + width - 4, y + 4, 3, 22, tileFace, 2);
+  return Math.min(left, right) >= 0.46 && (left + right) / 2 >= 0.68;
 }
 
-function recordTile(frame, x, y, w, h) {
-  if (!present(frame, x, y, w)) return undefined;
+function recordTile(frame, x, y, w, h, adaptive = false) {
+  if (!present(frame, x, y, w) && (!adaptive || colored(frame, x + 3, y, w - 6, 3, dimWhite, 2) < 0.59)) return undefined;
+  if (adaptive) {
+    const margin = Math.round(w * 0.09);
+    return match(describe(frame, [x + margin, y, w - 2 * margin, h], 'tile-adaptive'), tiles, 0.24, 0.035);
+  }
   return tileGlyph(frame, x, y, w, h);
 }
 
@@ -212,10 +230,11 @@ function hand(frame, screenHasChrome) {
   const found = [];
   for (const x of [...Array.from({ length: 16 }, (_, i) => Math.round(7 + 65.625 * i)), 1076]) {
     const rim = colored(frame, x + 4, 556, 57, 7, (r, g, b) => orange(r, g, b) || yellow(r, g, b));
-    const tile = rim >= 0.34 ? recordTile(frame, x, 575, 65, 91) : undefined;
+    const tile = rim >= 0.34 ? recordTile(frame, x, 575, 65, 91, screenHasChrome) : undefined;
     if (tile !== undefined) {
       // The player's white text overlaid across the bottom is not part of the tile.
-      const covered = screenHasChrome && x < 785;
+      const glare = screenHasChrome ? colored(frame, x + 4, 625, 57, 33, (r, g, b) => Math.min(r, g, b) > 185 && Math.max(r, g, b) - Math.min(r, g, b) < 22, 2) : 0;
+      const covered = glare > 0.035 && glare < 0.48;
       found.push(covered ? null : tile);
     }
   }
@@ -270,7 +289,7 @@ function discardRow(frame, position, timer, covered) {
       const tileRim = colored(frame, tx + 4, ty + 46, 28, 8, orange, 2);
       // A second row can overlap the first row's rim. Its face still exposes the first row at the top.
       const below = j === 0 && colored(frame, tx + 4, ty + dy + 46, 28, 8, orange, 2) >= 0.55 && present(frame, tx, ty + dy + 2, 35);
-      if (tileRim < 0.16 && !below) continue;
+      if (tileRim < 0.34 && !below) continue;
       const tile = recordTile(frame, tx, ty + 3, 35, below ? 30 : 35);
       if (tile !== undefined) out.push(tile);
     }
@@ -321,14 +340,14 @@ function topBacks(frame) {
   return count <= 17 ? count : null;
 }
 
-function bottomMelds(frame) {
+function bottomMelds(frame, screenHasChrome) {
   const found = [];
   for (const start of [12, 204, 396, 588, 780]) {
     const group = [];
     for (let i = 0; i < 3; i++) {
       const x = start + i * 57;
-      if (colored(frame, x + 4, 658, 49, 8, orange, 3) < 0.4) continue;
-      const symbol = recordTile(frame, x, 587, 56, 67);
+      if (colored(frame, x + 4, 658, 49, 8, screenHasChrome ? dimOrange : orange, 3) < 0.4) continue;
+      const symbol = recordTile(frame, x, 587, 56, 67, screenHasChrome);
       if (symbol !== undefined) group.push(symbol);
     }
     if (group.length === 3) found.push(group);
@@ -340,6 +359,8 @@ function bottomMelds(frame) {
 function result(frame) {
   const confirmed = classifyRoundScreen(frame);
   if (confirmed) return confirmed;
+  const scorePanel = colored(frame, 40, 106, 1075, 24, red, 7) > 0.6 && colored(frame, 15, 105, 11, 554, red, 7) > 0.52 && colored(frame, 45, 440, 1050, 15, red, 7) > 0.58;
+  if (scorePanel) return { outcome: null, badgeBounds: null, kind: 'score-panel', bounds: frame.bounds(15, 98, 1120, 581) };
   const reveal = colored(frame, 13, 12, 93, 40, yellow) > 0.45 && colored(frame, 380, 500, 390, 40, (r, g, b) => r > 55 && g >= r && g > b + 46, 8) > 0.65;
   if (!reveal) return null;
   // A reveal can be opened after any result. Only a recognized outcome badge is evidence.
@@ -393,10 +414,11 @@ export function recognizeFrame(input) {
   const boardVisible = Boolean(frame && !settlement && colored(frame, 62, 14, 84, 39, red) > 0.47 && colored(frame, 765, 16, 19, 28, orange) > 0.35);
   const timer = boardVisible ? timerVisual(frame) : null;
   const overlay = boardVisible && actionOverlay(frame);
+  const screenHasChrome = input.height - HEIGHT * input.width / WIDTH > 4;
   const issues = [];
   const seats = POSITIONS.map((position, index) => {
     const bottom = position === 'bottom';
-    const observedHand = boardVisible && bottom ? hand(frame, input.height - HEIGHT * input.width / WIDTH > 4) : null;
+    const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
     const concealedCount = bottom ? observedHand?.length ?? null : position === 'top' && boardVisible ? topBacks(frame) : null;
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
@@ -408,7 +430,7 @@ export function recognizeFrame(input) {
     row?.out.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/discards/${i}`, reason: 'unknown' });
     });
-    const melds = bottom && boardVisible ? bottomMelds(frame) : null;
+    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : null;
     if (concealedCount === null) issues.push({ path: `${prefix}/concealedCount`, reason: 'unknown' });
     if (melds === null) issues.push({ path: `${prefix}/melds`, reason: 'unknown' });
     const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : null;
@@ -426,9 +448,10 @@ export function recognizeFrame(input) {
     };
   });
   const discardCounts = seats.map(({ discards }, index) => issues.some(issue => issue.path === `/seats/${index}/discards`) ? null : discards?.length ?? null);
-  const seatWind = boardVisible ? match(describe(frame, [1112, 678, 25, 23], 'white'), winds, 0.2, 0.03) : null;
-  const roundWind = boardVisible ? match(describe(frame, [22, 679, 25, 23], 'white'), winds, 0.2, 0.03) : null;
-  const roundDealerWind = boardVisible ? match(describe(frame, [69, 679, 25, 23], 'white'), winds, 0.2, 0.03) : null;
+  const windMode = screenHasChrome ? 'dim-white' : 'white';
+  const seatWind = boardVisible ? match(describe(frame, [1112, 678, 25, 23], windMode), winds, 0.2, 0.03) : null;
+  const roundWind = boardVisible ? match(describe(frame, [22, 679, 25, 23], windMode), winds, 0.2, 0.03) : null;
+  const roundDealerWind = boardVisible ? match(describe(frame, [69, 679, 25, 23], windMode), winds, 0.2, 0.03) : null;
   const remainingTiles = boardVisible ? remaining(frame) : null;
   const state = {
     observation: settlement ? 'settlement' : boardVisible ? 'table' : 'unknown',
@@ -458,7 +481,7 @@ export function recognizeFrame(input) {
       roundResult: settlement?.outcome ?? null,
       visualChangeKey: boardVisible || settlement ? badgeArt(frame, overlay, settlement) : null,
     },
-    evidence: frame ? { profile: PROFILE, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
+    evidence: frame ? { profile: PROFILE, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
   };
 }
 

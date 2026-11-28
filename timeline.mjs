@@ -27,7 +27,10 @@ function discardCounts(state, signals) {
   }
   const seats = Array.isArray(state.seats) ? state.seats : Object.values(state.seats ?? {});
   if (seats.length !== 4) return [];
-  return seats.map((seat) => Array.isArray(seat?.discards) ? seat.discards.length : null);
+  return seats.map((seat, index) => {
+    const unclear = state.issues?.some(issue => issue.path === '/seats/' + index + '/discards');
+    return !unclear && Array.isArray(seat?.discards) ? seat.discards.length : null;
+  });
 }
 
 export function createTimeline() {
@@ -38,6 +41,8 @@ export function createTimeline() {
   let lastSnapshotKey = null;
   let terminalSeen = false;
   let firstDiscardSeen = false;
+  let lastPlayedWall = null;
+  let freshSetup = null;
   let finished = false;
 
   function openRound(source) {
@@ -51,6 +56,8 @@ export function createTimeline() {
       lastSnapshot: null,
     };
     rounds.push(activeRound);
+    lastPlayedWall = null;
+    freshSetup = null;
   }
 
   function record(observation) {
@@ -67,7 +74,7 @@ export function createTimeline() {
     if (round) round.lastSnapshot = snapshot.sequence;
   }
 
-  function push({ source, state, signals = {}, evidence = null }) {
+  function push({ source, state, signals = {}, evidence = null, retain = false }) {
     if (finished) throw new Error('The timeline is already finished.');
     if (!state || typeof state !== 'object' || Array.isArray(state)) {
       throw new TypeError('A timeline observation needs a state object.');
@@ -79,6 +86,36 @@ export function createTimeline() {
     const anyDiscard = counts.some((count) => count > 0);
     const result = signals.roundResult === 'win' || signals.roundResult === 'draw'
       ? signals.roundResult : null;
+    const wall = state.remainingTiles;
+    const hasWall = Number.isSafeInteger(wall) && wall >= 0 && wall <= 84;
+    const visibleDiscards = counts.reduce((sum, count) => sum + (count ?? 0), 0);
+    if (activeRound && !result && visibleDiscards >= 6 && hasWall) lastPlayedWall = wall;
+
+    // Repeated empty grids with a replenished wall establish a new setup even
+    // when the previous result animation was obscured. Its outcome stays unknown.
+    const looksFresh = activeRound && !result && state.observation === 'table' && allEmpty &&
+      hasWall && wall >= 55 && lastPlayedWall !== null && wall - lastPlayedWall >= 12;
+    if (looksFresh) {
+      if (!freshSetup || source.timeMs - freshSetup.timeMs > 8000) {
+        freshSetup = { timeMs: source.timeMs, firstSnapshot: snapshots.length, wall, confirmed: false };
+      }
+      freshSetup.confirmed ||= source.timeMs - freshSetup.timeMs >= 120;
+    }
+    const setupAge = freshSetup ? source.timeMs - freshSetup.timeMs : Infinity;
+    const setupSupported = freshSetup?.confirmed || (previous?.allEmpty && setupAge >= 120);
+    const restart = activeRound && freshSetup && setupSupported && setupAge <= 8000 &&
+      anyDiscard && visibleDiscards <= 3 && hasWall && wall >= Math.max(53, freshSetup.wall - 5) && !result;
+    if (restart) {
+      for (let index = freshSetup.firstSnapshot; index < snapshots.length; index++) {
+        if (snapshots[index].roundId === activeRound.id) snapshots[index].roundId = null;
+      }
+      activeRound.lastSnapshot = freshSetup.firstSnapshot - 1;
+      activeRound = null;
+      freshSetup = null;
+    } else if (setupAge > 8000 || anyDiscard || result) {
+      freshSetup = null;
+    }
+
     const explicitStart = signals.firstDiscard === true && !firstDiscardSeen;
     const inferredStart = !activeRound && previous?.allEmpty && anyDiscard && !result;
     const start = explicitStart || inferredStart;
@@ -103,7 +140,7 @@ export function createTimeline() {
     const signalState = Object.keys(observedSignals).length ? observedSignals : null;
     const observation = { source, state, signals: signalState, evidence, round: activeRound, allEmpty: allEmpty && !result };
     const key = stateKey([state, signalState, activeRound?.id ?? null]);
-    if (key !== lastSnapshotKey) {
+    if (retain || key !== lastSnapshotKey) {
       record(observation);
       lastSnapshotKey = key;
       observation.recorded = true;
@@ -115,6 +152,7 @@ export function createTimeline() {
       activeRound.status = activeRound.start ? 'complete' : 'partial';
       activeRound = null;
       terminalSeen = true;
+      freshSetup = null;
     }
     firstDiscardSeen = signals.firstDiscard === true;
     previous = observation;
@@ -127,4 +165,13 @@ export function createTimeline() {
   }
 
   return { push, finish };
+}
+
+export function resegmentVideoDocument(document) {
+  if (document.source?.kind !== 'video') throw new Error('Round segmentation requires a video document.');
+  const timeline = createTimeline();
+  for (const { source, state, signals, evidence } of document.snapshots) {
+    timeline.push({ source, state, signals, evidence, retain: true });
+  }
+  return { ...document, ...timeline.finish() };
 }

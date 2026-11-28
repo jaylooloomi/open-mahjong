@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { analyze } from './analyze.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { applyCorrection } from './snapshot.mjs';
+import { resegmentVideoDocument } from './timeline.mjs';
 
 const { positionals: [command, input], values } = parseArgs({
   allowPositionals: true,
@@ -33,15 +34,20 @@ function millis(key, fallback) {
 }
 
 async function main() {
-  if (!input || !['image', 'video', 'validate', 'correct'].includes(command)) {
-    throw new Error('Usage: node cli.mjs <image|video|validate|correct> <input> [--output <json>] [--report <json>]');
+  if (!input || !['image', 'video', 'validate', 'correct', 'resegment'].includes(command)) {
+    throw new Error('Usage: node cli.mjs <image|video|validate|correct|resegment> <input> [--output <json>] [--report <json>]');
   }
-  if (command === 'validate' || command === 'correct') {
+  if (['validate', 'correct', 'resegment'].includes(command)) {
     let document = readSnapshotDocument(await readFile(input, 'utf8'));
     if (command === 'correct') {
       if (!values.correction || !values.output) throw new Error('correct needs --correction and --output.');
       const correction = JSON.parse(await readFile(values.correction, 'utf8'));
       document = readSnapshotDocument(applyCorrection(document, correction));
+      await writeJson(values.output, document);
+    }
+    if (command === 'resegment') {
+      if (!values.output) throw new Error('resegment needs --output.');
+      document = readSnapshotDocument(resegmentVideoDocument(document));
       await writeJson(values.output, document);
     }
     console.log(JSON.stringify({ snapshots: document.snapshots.length, rounds: document.rounds.length, revisions: document.revisions.length }));

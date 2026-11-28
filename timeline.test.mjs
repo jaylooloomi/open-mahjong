@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emptyState, buildSnapshotDocument } from './snapshot.mjs';
-import { createTimeline } from './timeline.mjs';
+import { createTimeline, resegmentVideoDocument } from './timeline.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 
 const state = (count, countdownSeconds = null) => {
   const value = emptyState();
   value.seats.forEach(seat => { seat.discards = []; });
+  value.issues = value.issues.filter(issue => !issue.path.endsWith('/discards'));
+  value.observation = 'table';
   value.seats[0].discards = Array(count).fill('E');
   value.countdownSeconds = countdownSeconds;
   return value;
@@ -43,4 +45,25 @@ test('recording starting mid-round and ending before result is retained as parti
   assert.deepEqual([rounds[0].start, rounds[0].end, rounds[0].status, rounds[0].outcome],
     [null, null, 'partial', 'unknown']);
   assert.equal(snapshots.at(-1).source.frameIndex, 1);
+});
+
+test('a sustained table reset separates an unresolved round without inventing its outcome', () => {
+  const timeline = createTimeline();
+  const values = [[0, 70], [1, 69], [8, 28], [0, 62], [0, 62], [1, 61], [3, 58]];
+  for (const [frameIndex, [discards, wall]] of values.entries()) {
+    timeline.push({
+      source: { frameIndex, timeMs: frameIndex * 200 },
+      state: { ...state(discards), remainingTiles: wall },
+      retain: true,
+    });
+  }
+  const document = buildSnapshotDocument({
+    source: { kind: 'video', name: 'fixture.mp4', sha256: '0'.repeat(64) },
+    ...timeline.finish(),
+  });
+  assert.deepEqual(readSnapshotDocument(resegmentVideoDocument(document)).rounds.map(round =>
+    [round.start.frameIndex, round.end, round.outcome, round.lastSnapshot]), [
+    [1, null, 'unknown', 2], [5, null, 'unknown', 6],
+  ]);
+  assert.equal(document.snapshots[3].roundId, null);
 });
