@@ -16,3 +16,9 @@
 .env
 .env.*
 /vision-templates.local.json
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
