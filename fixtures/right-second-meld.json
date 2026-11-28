@@ -1,0 +1,38 @@
+{
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "development": [
+    {"round": 1, "timeMs": 95000, "frameIndex": 5673, "faces": ["1p", "2p", "3p"]},
+    {"round": 5, "timeMs": 446000, "frameIndex": 26632, "faces": ["8m", "8m", "8m"]},
+    {"round": 10, "timeMs": 1090000, "frameIndex": 65085, "faces": ["5p", "6p", "7p"]},
+    {"round": 11, "timeMs": 1266450.068, "frameIndex": 75621, "faces": ["N", "N", "N"]},
+    {"round": 18, "timeMs": 2327661.570, "frameIndex": 138987, "faces": ["7p", "9p", "8p"]},
+    {"round": 19, "timeMs": 2537748.472, "frameIndex": 151532, "faces": ["F", "F", "F"]},
+    {"round": 22, "timeMs": 2900000, "frameIndex": 173163, "faces": ["9m", "9m", "9m"]},
+    {"round": 25, "timeMs": 3455217.615, "frameIndex": 206315, "faces": ["4p", "3p", "5p"]}
+  ],
+  "holdout": [
+    {"round": 4, "timeMs": 378824.672, "frameIndex": 22620, "faces": ["2s", "1s", "3s"]},
+    {"round": 6, "timeMs": 567550.368, "frameIndex": 33889, "faces": ["6m", "8m", "7m"]},
+    {"round": 8, "timeMs": 814205.088, "frameIndex": 48617, "faces": ["6s", "8s", "7s"]},
+    {"round": 16, "timeMs": 1967593.911, "frameIndex": 117487, "faces": ["1p", "1p", "1p"]},
+    {"round": 17, "timeMs": 2177253.772, "frameIndex": 130006, "faces": ["8m", "8m", "8m"]},
+    {"round": 26, "timeMs": 3557292.609, "frameIndex": 212410, "faces": ["1m", "1m", "1m"]},
+    {"round": 28, "timeMs": 3818383.531, "frameIndex": 228000, "faces": ["3s", "3s", "3s"]},
+    {"round": 29, "timeMs": 3953651.739, "frameIndex": 236077, "faces": ["7p", "7p", "7p"]},
+    {"round": 30, "timeMs": 4082807.171, "frameIndex": 243789, "faces": ["F", "F", "F"]}
+  ],
+  "negativeControls": [
+    {"timeMs": 776000, "frameIndex": 46336, "kind": "concealed-backs"},
+    {"timeMs": 1508700.239, "frameIndex": 90086, "kind": "large-overlay-and-backs"},
+    {"timeMs": 1799902.865, "frameIndex": 107474, "kind": "large-tile-overlay"},
+    {"timeMs": 3286000, "frameIndex": 196211, "kind": "concealed-backs"},
+    {"timeMs": 3327217.749, "frameIndex": 198672, "kind": "large-tile-overlay"},
+    {"timeMs": 4208763.863, "frameIndex": 251310, "kind": "large-tile-overlay"},
+    {"timeMs": 4210000, "frameIndex": 251384, "kind": "concealed-backs"}
+  ],
+  "geometryWithoutAggregateCount": [
+    {"timeMs": 1916000, "frameIndex": 114407},
+    {"timeMs": 3932000, "frameIndex": 234785}
+  ],
+  "minimumHoldoutLabels": 10
+}

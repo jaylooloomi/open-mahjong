@@ -3,6 +3,8 @@ const settlementLabels = Object.freeze([
   ['totalReceived', '共得神幣', /^(?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u],
   ['totalTai', '總台數', /^\d{1,2}$/u],
 ]);
+const settlementBadgeLabels = new Set(['胡牌', '自摸', '放槍']);
+const flowerLabels = new Set('春夏秋冬梅蘭菊竹');
 
 export function snapshotAtAnchor(snapshots, targetFrame, targetTimeMs) {
   let low = 0;
@@ -63,14 +65,23 @@ export function readSnapshotDocument(input) {
         (seat.visibleMeldGroups == null || (Number.isInteger(seat.visibleMeldGroups) &&
           seat.visibleMeldGroups >= 0 && seat.visibleMeldGroups <= 5)) &&
         (seat.flowerDisplay == null || typeof seat.flowerDisplay === 'boolean') &&
+        (seat.visibleFlowerCount == null || (Number.isSafeInteger(seat.visibleFlowerCount) &&
+          seat.visibleFlowerCount >= 0 && seat.visibleFlowerCount <= 8 && seat.flowers?.length === seat.visibleFlowerCount)) &&
+        (seat.flowerSlots == null || (Array.isArray(seat.flowerSlots) && seat.flowerSlots.every(slot =>
+          Number.isSafeInteger(slot?.slot) && slot.slot >= 0 && slot.slot < 8 && bounds(slot.bounds) &&
+          (slot.tile === null || flowerLabels.has(slot.tile))))) &&
         (seat.panelBounds == null || bounds(seat.panelBounds)) &&
-        (seat.raisedMeldTiles == null || (Array.isArray(seat.raisedMeldTiles) && seat.raisedMeldTiles.every(tile =>
+        (seat.raisedMeldTiles == null || (seat.position === 'bottom' && Array.isArray(seat.raisedMeldTiles) &&
+          new Set(seat.raisedMeldTiles.map(tile => tile?.groupIndex)).size === seat.raisedMeldTiles.length && seat.raisedMeldTiles.every(tile =>
           Number.isSafeInteger(tile?.groupIndex) && tile.groupIndex >= 0 && tile.groupIndex < 5 &&
+          Array.isArray(seat.melds?.[tile.groupIndex]) && seat.melds[tile.groupIndex].length === 4 &&
           bounds(tile.raisedBounds) && bounds(tile.lowerFootBounds)))) &&
         (seat.visibleMeldFaces == null || (Array.isArray(seat.visibleMeldFaces) &&
           seat.visibleMeldFaces.every(group => Number.isInteger(group?.groupIndex) && group.groupIndex >= 0 &&
             group.groupIndex < 5 && typeof group.sizeConfirmed === 'boolean' &&
             Array.isArray(group.faces) && group.faces.length >= 1 && group.faces.length <= 4 &&
+            (group.faceBounds == null || (Array.isArray(group.faceBounds) && group.faceBounds.length === group.faces.length &&
+              group.faceBounds.every(bounds))) &&
             group.faces.every(face => face === null || typeof face === 'string'))))) &&
       Array.isArray(state.issues) && state.issues.every(issue => typeof issue?.path === 'string' &&
         ['unknown', 'hidden', 'occluded', 'unsupported', 'uncertain'].includes(issue.reason)),
@@ -87,6 +98,12 @@ export function readSnapshotDocument(input) {
           (field.text === null ? field.value === null : typeof field.text === 'string' &&
             pattern.test(field.text) && field.value === Number(field.text.replaceAll(',', '')));
       })), 'Invalid displayed settlement observation.');
+    const roles = state.settlement?.roles;
+    check(roles == null || (typeof roles === 'object' && Object.keys(roles).length === positions.length &&
+      positions.every(position => {
+        const role = roles[position];
+        return role === null || (role?.position === position && settlementBadgeLabels.has(role.label) && bounds(role.bounds));
+      })), 'Invalid displayed settlement badges.');
     const prompts = state.actionPrompts;
     check(prompts == null || (typeof prompts.visible === 'boolean' &&
       (prompts.labels == null || (Array.isArray(prompts.labels) && prompts.labels.every(label => typeof label === 'string'))) &&

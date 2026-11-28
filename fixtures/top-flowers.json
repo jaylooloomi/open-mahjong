@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "seat": "top",
+  "scope": "Manually annotated native 1150 by 720 table frames. Flowers listed rightmost first. Null marks an obscured strip and is not a zero count.",
+  "development": [
+    {
+      "round": "round-1",
+      "timeMs": 83585.93893922392,
+      "frameIndex": 4991,
+      "flowers": [
+        "春",
+        "蘭"
+      ]
+    },
+    {
+      "round": "round-2",
+      "timeMs": 154594.6308050443,
+      "frameIndex": 9231,
+      "flowers": [
+        "梅"
+      ]
+    },
+    {
+      "round": "round-3",
+      "timeMs": 254844.16606655388,
+      "frameIndex": 15217,
+      "flowers": [
+        "秋",
+        "春"
+      ]
+    },
+    {
+      "round": "round-6",
+      "timeMs": 543350.4714374236,
+      "frameIndex": 32444,
+      "flowers": [
+        "秋"
+      ]
+    },
+    {
+      "round": "round-7",
+      "timeMs": 726817.5043124382,
+      "frameIndex": 43399,
+      "flowers": [
+        "蘭"
+      ]
+    },
+    {
+      "round": "round-9",
+      "timeMs": 921940.6809465592,
+      "frameIndex": 55050,
+      "flowers": [
+        "冬"
+      ]
+    },
+    {
+      "round": "round-13",
+      "timeMs": 1580596.5400010047,
+      "frameIndex": 94379,
+      "flowers": [
+        "菊"
+      ]
+    },
+    {
+      "round": "round-18",
+      "timeMs": 2300162.449129976,
+      "frameIndex": 137345,
+      "flowers": [
+        "竹",
+        "春"
+      ]
+    },
+    {
+      "round": "round-20",
+      "timeMs": 2635988.3271089075,
+      "frameIndex": 157398,
+      "flowers": [
+        "竹",
+        "夏"
+      ]
+    },
+    {
+      "round": "round-21",
+      "timeMs": 2745499.137512351,
+      "frameIndex": 163937,
+      "flowers": [
+        "秋",
+        "蘭",
+        "梅"
+      ]
+    }
+  ],
+  "holdout": [
+    {
+      "round": "round-8",
+      "timeMs": 818207.7004237075,
+      "frameIndex": 48856,
+      "flowers": [
+        "梅"
+      ]
+    },
+    {
+      "round": "round-11",
+      "timeMs": 1226457.4366532129,
+      "frameIndex": 73233,
+      "flowers": [
+        "秋"
+      ]
+    },
+    {
+      "round": "round-12",
+      "timeMs": 1325936.5945973103,
+      "frameIndex": 79173,
+      "flowers": [
+        "冬"
+      ]
+    },
+    {
+      "round": "round-14",
+      "timeMs": 1696437.8422736179,
+      "frameIndex": 101296,
+      "flowers": [
+        "菊"
+      ]
+    },
+    {
+      "round": "round-15",
+      "timeMs": 1777528.4285977457,
+      "frameIndex": 106138,
+      "flowers": [
+        "梅"
+      ]
+    },
+    {
+      "round": "round-17",
+      "timeMs": 2246001.5742493006,
+      "frameIndex": 134111,
+      "flowers": [
+        "春"
+      ]
+    },
+    {
+      "round": "round-19",
+      "timeMs": 2529709.7519719983,
+      "frameIndex": 151052,
+      "flowers": [
+        "春"
+      ]
+    },
+    {
+      "round": "round-22",
+      "timeMs": 2963314.9503441574,
+      "frameIndex": 176943,
+      "flowers": [
+        "竹"
+      ]
+    },
+    {
+      "round": "round-23",
+      "timeMs": 3105918.490730351,
+      "frameIndex": 185458,
+      "flowers": [
+        "梅"
+      ]
+    },
+    {
+      "round": "round-25",
+      "timeMs": 3451750.9169164808,
+      "frameIndex": 206108,
+      "flowers": [
+        "蘭"
+      ]
+    },
+    {
+      "round": "round-26",
+      "timeMs": 3549421.362897958,
+      "frameIndex": 211940,
+      "flowers": [
+        "竹",
+        "菊"
+      ]
+    },
+    {
+      "round": "round-28",
+      "timeMs": 3833054.194369546,
+      "frameIndex": 228876,
+      "flowers": [
+        "梅"
+      ]
+    },
+    {
+      "round": "round-29",
+      "timeMs": 3933102.7616352094,
+      "frameIndex": 234850,
+      "flowers": [
+        "夏",
+        "竹",
+        "蘭"
+      ]
+    },
+    {
+      "round": "round-30",
+      "timeMs": 4039632.546766927,
+      "frameIndex": 241211,
+      "flowers": [
+        "菊"
+      ]
+    },
+    {
+      "round": "round-31",
+      "timeMs": 4237267.823349131,
+      "frameIndex": 253012,
+      "flowers": [
+        "夏"
+      ]
+    }
+  ],
+  "distractors": [
+    {
+      "round": "round-5",
+      "timeMs": 501113.69764365023,
+      "frameIndex": 29922,
+      "flowers": [],
+      "note": "ordinary meld above, ordinary discards below"
+    },
+    {
+      "round": "round-9",
+      "timeMs": 908894.5085495134,
+      "frameIndex": 54271,
+      "flowers": [],
+      "note": "discard marker nearby with clear empty strip"
+    },
+    {
+      "round": "round-17",
+      "timeMs": 2243472.72696823,
+      "frameIndex": 133960,
+      "flowers": [],
+      "note": "two ordinary melds above"
+    },
+    {
+      "round": "round-2",
+      "timeMs": 127849.1400244511,
+      "frameIndex": 7634,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    },
+    {
+      "round": "round-6",
+      "timeMs": 521009.5292324697,
+      "frameIndex": 31110,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    },
+    {
+      "round": "round-10",
+      "timeMs": 975431.6625077456,
+      "frameIndex": 58244,
+      "flowers": null,
+      "note": "dimmed overlay; faces not fully visible"
+    },
+    {
+      "round": "round-18",
+      "timeMs": 2282226.0555006615,
+      "frameIndex": 136274,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    },
+    {
+      "round": "round-22",
+      "timeMs": 2830910.535747182,
+      "frameIndex": 169037,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    },
+    {
+      "round": "round-26",
+      "timeMs": 3488896.501482139,
+      "frameIndex": 208326,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    },
+    {
+      "round": "round-30",
+      "timeMs": 4017861.0138835385,
+      "frameIndex": 239911,
+      "flowers": null,
+      "note": "discard marker over first flower"
+    }
+  ]
+}

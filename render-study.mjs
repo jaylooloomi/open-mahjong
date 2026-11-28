@@ -108,9 +108,11 @@ function roundPanel(round, index, lessons) {
     ? '<h4>畫面出現的操作提示</h4><ul class="examples">' + promptList + '</ul>' : '';
   const settlement = round.displayedSettlement;
   const settlementSection = settlement
-    ? '<h4>原片結算數字</h4><ul class="examples">' + settlement.values.map(field =>
+    ? '<h4>原片結算</h4><ul class="examples settlement-records">' + settlement.values.map(field =>
       '<li><strong>' + escape(field.label) + '</strong><span>' + escape(field.text ?? '未知') + '</span></li>').join('') +
-      '</ul>' + seekButton('跳至結算數字', settlement.source)
+      (settlement.roles ?? []).map(role => '<li><strong>' + escape(positions[role.position] ?? role.position) +
+        '</strong><span>' + escape(role.label) + '</span></li>').join('') +
+      '</ul>' + seekButton('跳至結算畫面', settlement.source)
     : '';
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
     ' aria-labelledby="round-' + index + '-title">' +

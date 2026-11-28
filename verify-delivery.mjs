@@ -26,6 +26,9 @@ const qualityReports = {
   topMeldValidation: 'top-meld-validation.json',
   bottomKongValidation: 'bottom-kong-validation.json',
   settlementDisplayValidation: 'settlement-display-validation.json',
+  topFlowerValidation: 'top-flower-validation.json',
+  settlementRoleValidation: 'settlement-role-validation.json',
+  rightSecondMeldValidation: 'right-second-meld-validation.json',
 };
 const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json',
   ...Object.values(qualityReports)];

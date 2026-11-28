@@ -11,15 +11,18 @@ const exec = promisify(execFile);
 const receiptName = 'scan-receipt.json';
 const reportName = 'acceptance-report.json';
 const scanFiles = [reportName, 'image-snapshots.json', 'video-snapshots.json'];
+const optionalProfiles = new Set([
+  'side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json',
+  '.tmp/top-flower-profile.local.json', '.tmp/settlement-role-profile.local.json', '.tmp/right-second-meld-face-profile.json',
+]);
 const engineFiles = [
   'acceptance.mjs', 'action-prompts.mjs', 'analyze.mjs', 'discard-animation.mjs', 'extra-result-overlays.mjs',
-  'media.mjs', 'package.json', 'prepare-profiles.mjs', 'raised-bottom-meld.mjs', 'read-snapshots.mjs', 'round-screen.mjs',
-  'settlement-display.mjs', 'side-meld-faces.mjs',
-  'side-observations.mjs', 'snapshot.mjs', 'timeline.mjs', 'top-meld-faces.mjs', 'top-observations.mjs',
+  'media.mjs', 'package.json', 'prepare-profiles.mjs', 'raised-bottom-meld.mjs', 'read-snapshots.mjs', 'right-second-meld.mjs',
+  'round-screen.mjs', 'settlement-display.mjs', 'settlement-roles.mjs', 'side-meld-faces.mjs', 'side-observations.mjs',
+  'snapshot.mjs', 'timeline.mjs', 'top-flowers.mjs', 'top-meld-faces.mjs', 'top-observations.mjs',
   'vision-pool.mjs', 'vision-worker.mjs', 'vision.mjs',
-  'vision-templates.local.json', 'side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json',
+  'vision-templates.local.json', ...optionalProfiles,
 ];
-const optionalProfiles = new Set(['side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json']);
 const hashPattern = /^[a-f0-9]{64}$/u;
 
 async function inspect(path) {

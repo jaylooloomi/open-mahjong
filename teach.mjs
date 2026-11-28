@@ -149,21 +149,22 @@ function displayedSettlement(bySequence, round, window) {
   for (let sequence = round.lastSnapshot; ; sequence++) {
     const snapshot = bySequence.get(sequence);
     if (!snapshot || snapshot.source.timeMs >= window.endMs) break;
-    const display = snapshot.state.settlement?.display;
-    if (!display) {
+    const settlement = snapshot.state.settlement;
+    const roles = Object.values(settlement?.roles ?? {}).filter(Boolean).map(({ position, label }) => ({ position, label }));
+    if (!settlement?.display && !roles.length) {
       current = null;
       continue;
     }
-    const values = Object.values(display.fields).map(({ label, text, value }) => ({ label, text, value }));
-    const key = JSON.stringify(values);
+    const values = Object.values(settlement.display?.fields ?? {}).map(({ label, text, value }) => ({ label, text, value }));
+    const key = JSON.stringify([values, roles]);
     if (current?.key !== key) {
-      current = { key, source: snapshot.source, values, known: values.filter(field => field.text !== null).length };
+      current = { key, source: snapshot.source, values, roles, known: roles.length + values.filter(field => field.text !== null).length };
     }
     const next = bySequence.get(sequence + 1);
     const duration = Math.min(next?.source.timeMs ?? window.endMs, window.endMs) - current.source.timeMs;
     if (duration >= 180 && (!best || current.known > best.known ||
       (current.known === best.known && duration > best.visibleForMs))) {
-      best = { source: current.source, values: current.values, known: current.known, visibleForMs: duration };
+      best = { source: current.source, values: current.values, roles: current.roles, known: current.known, visibleForMs: duration };
     }
   }
   return best;

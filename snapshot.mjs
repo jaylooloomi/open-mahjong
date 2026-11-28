@@ -47,7 +47,7 @@ export function applyCorrection(document, { sequence, path, value, reason }) {
   const { parent, last } = findField(correctedState, path);
   const before = parent[last];
   parent[last] = structuredClone(value);
-  correctedState.issues = correctedState.issues.filter(issue => issue.path !== path);
+  correctedState.issues = correctedState.issues.filter(issue => issue.path !== path && !issue.path.startsWith(path + '/'));
   const snapshots = document.snapshots.map(item => item === snapshot ? { ...item, state: correctedState } : item);
   return {
     ...document,

@@ -29,16 +29,22 @@ async function sourceHash(path) {
 
 export async function prepareLocalProfiles(source) {
   const main = new URL('./vision-templates.local.json', import.meta.url);
-  const side = new URL('./side-face-profile.local.json', import.meta.url);
-  const top = new URL('./top-meld-profile.local.json', import.meta.url);
-  const settlement = new URL('./settlement-display-profile.local.json', import.meta.url);
+  const profiles = [
+    ['sideMeldFaces', './side-face-profile.local.json', 'build-side-meld-profile.mjs'],
+    ['topMeldFaces', './top-meld-profile.local.json', 'build-top-meld-profile.mjs'],
+    ['settlementDisplay', './settlement-display-profile.local.json', 'build-settlement-display-profile.mjs'],
+    ['topFlowers', './.tmp/top-flower-profile.local.json', 'build-top-flower-profile.mjs'],
+    ['settlementRoles', './.tmp/settlement-role-profile.local.json', 'build-settlement-role-profile.mjs'],
+    ['rightSecondMeld', './.tmp/right-second-meld-face-profile.json', 'build-right-second-meld-profile.mjs'],
+  ];
   if (!(await exists(main))) build('build-vision-profile.mjs', source);
-  const [hasSide, hasTop, hasSettlement] = await Promise.all([exists(side), exists(top), exists(settlement)]);
-  if ((!hasSide || !hasTop || !hasSettlement) && await sourceHash(source) === SIDE_MELD_SOURCE_SHA256) {
-    if (!hasSide) build('build-side-meld-profile.mjs', source);
-    if (!hasTop) build('build-top-meld-profile.mjs', source);
-    if (!hasSettlement) build('build-settlement-display-profile.mjs', source);
+  const availability = await Promise.all(profiles.map(([, file]) => exists(new URL(file, import.meta.url))));
+  if (availability.includes(false) && await sourceHash(source) === SIDE_MELD_SOURCE_SHA256) {
+    for (const [index, [, file, script]] of profiles.entries()) {
+      if (availability[index]) continue;
+      build(script, source);
+      availability[index] = await exists(new URL(file, import.meta.url));
+    }
   }
-  return { base: await exists(main), sideMeldFaces: await exists(side), topMeldFaces: await exists(top),
-    settlementDisplay: await exists(settlement) };
+  return { base: await exists(main), ...Object.fromEntries(profiles.map(([name], index) => [name, availability[index]])) };
 }

@@ -1,0 +1,42 @@
+{
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "seatOrder": ["bottom", "left", "top", "right"],
+  "development": [
+    [103.8, ["自摸", null, null, null]],
+    [190.8, [null, "放槍", "胡牌", null]],
+    [396.5, ["放槍", null, null, "胡牌"]],
+    [864.2, [null, null, null, "自摸"]],
+    [945.2, [null, "自摸", null, null]],
+    [1623.2, [null, "胡牌", "放槍", null]],
+    [2254.3, [null, null, "自摸", null]],
+    [2350.8, ["胡牌", null, null, "放槍"]]
+  ],
+  "holdout": [
+    [301.5, ["自摸", null, null, null]],
+    [506.9, [null, null, "胡牌", "放槍"]],
+    [597.2, [null, "放槍", null, "胡牌"]],
+    [1280.5, ["自摸", null, null, null]],
+    [1393.4, [null, null, "放槍", "胡牌"]],
+    [1733.8, ["放槍", "胡牌", null, null]],
+    [1837.5, [null, null, "放槍", "胡牌"]],
+    [2545.5, [null, "胡牌", null, "放槍"]],
+    [2703.7, ["放槍", "胡牌", null, null]],
+    [2810.2, ["自摸", null, null, null]],
+    [2998.3, [null, "胡牌", "放槍", null]],
+    [3171, ["胡牌", "放槍", null, null]],
+    [3363.2, [null, null, "自摸", null]],
+    [3471.2, ["放槍", null, null, "胡牌"]],
+    [3611.1, [null, null, "自摸", null]],
+    [3840.5, ["胡牌", null, null, "放槍"]],
+    [3995.5, [null, null, null, "自摸"]],
+    [4106.5, [null, "胡牌", "放槍", null]],
+    [4267.5, [null, "胡牌", "放槍", null]],
+    [744.7, [null, null, null, null]],
+    [1151.5, [null, null, null, null]],
+    [2029.2, [null, null, null, null]],
+    [3746.5, [null, null, null, null]],
+    [97, [null, null, null, null]],
+    [392.9, [null, null, null, null]]
+  ],
+  "minimumCorrect": 28
+}

@@ -67,7 +67,7 @@ node audit-rounds.mjs output/video.json output/round-audit.json
 node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
-辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。結算面板保留原片的「當手贏得」「共得神幣」「總台數」及各欄畫面座標。畫面證據不足時，輸出會保留未知。
+辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。右家第二組副露可另記三個有畫面證據的位置，完整組數與疊牌仍可能未知。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。對家花牌的張數以同版面驗證到三張，遮住的牌列保留未知。結算面板保留原片的「當手贏得」「共得神幣」「總台數」和實際顯示的「胡牌」「自摸」「放槍」座位標記。這些欄位均可回查原片。
 
 驗收命令在設定不存在時會用附帶影片重建設定，再讀取每個影片影格。側家牌面另有不參與校準的標註集，統計正確、未知、誤判和無牌面的誤報。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。附帶影片與截圖有對應的參考標註，可用 `--references` 指定其他已標註的資料。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
 
@@ -84,7 +84,7 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 
 #### 本機教材庫
 
-教材庫以來源與匯入內容識別紀錄。更正可在交易中更新目前版本，原始 JSON 保留原樣。備份與還原需使用新路徑。刪除只作用於指定教材紀錄。
+教材庫以來源與匯入內容識別紀錄。更正可在交易中更新目前版本，原始 JSON 保留原樣。若更正副露張數連帶改變疊牌證據，可在同一筆更正替換該快照的座位資料。備份與還原需使用新路徑。刪除只作用於指定教材紀錄。
 
 ```powershell
 node catalog-cli.mjs output/library.sqlite import output/video.json
@@ -103,7 +103,7 @@ node teach.mjs generate output/generated-practice.json 20261129 30
 node teach.mjs review output/video.json output/review.json
 ```
 
-本機復盤頁可以按局定位首張捨牌、終局、可見牌組和原片結算數字。程式會核對影片雜湊，輸出 HTML 使用本機影片、可用鍵盤操作。HTML 與來源影片需保留相對路徑。
+本機復盤頁可以按局定位首張捨牌、終局、可見牌組與原片結算。程式會核對影片雜湊，輸出 HTML 使用本機影片、可用鍵盤操作。HTML 與來源影片需保留相對路徑。
 
 ```powershell
 node deliver-study.mjs

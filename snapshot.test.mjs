@@ -60,6 +60,29 @@ test('displayed settlement values retain visible text and distinguish unread fie
   assert.throws(() => readSnapshotDocument(input), /Invalid displayed settlement/);
 });
 
+test('correcting a raised meld can replace its geometry while preserving the original seat', () => {
+  const input = still();
+  const { state } = input.snapshots[0];
+  const seat = state.seats[0];
+  seat.melds = [['9s', null, '9s', '9s']];
+  const geometry = { groupIndex: 0, raisedBounds: [70, 556, 57, 86], lowerFootBounds: [70, 642, 57, 26] };
+  seat.raisedMeldTiles = [geometry];
+  state.issues.push({ path: '/seats/0/melds/0/1', reason: 'occluded' });
+  assert.equal(readSnapshotDocument(input), input);
+  const invalid = applyCorrection(input, { sequence: 0, path: '/seats/0/melds/0', value: ['9s', '9s', '9s'], reason: 'Rechecked frame' });
+  assert.throws(() => readSnapshotDocument(invalid), /Invalid seat state/);
+  const { raisedMeldTiles, ...correctedSeat } = seat;
+  assert.equal(raisedMeldTiles.length, 1);
+  correctedSeat.melds = [['9s', '9s', '9s']];
+  const corrected = readSnapshotDocument(applyCorrection(input, {
+    sequence: 0, path: '/seats/0', value: correctedSeat, reason: 'Rechecked shape and source geometry',
+  }));
+  assert.deepEqual(corrected.revisions[0].before.raisedMeldTiles, [geometry]);
+  assert.deepEqual(input.snapshots[0].state.seats[0].raisedMeldTiles, [geometry]);
+  assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path.startsWith('/seats/0/')), false);
+  assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path.startsWith('/seats/1/')), true);
+});
+
 test('synthetic correction still verifies when all concealed counts are visible', () => {
   const input = still();
   const { seats } = input.snapshots[0].state;

@@ -199,6 +199,30 @@ async function main() {
         report.settlementDisplayValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.exported.counts };
         assert(checked.passed, 'Independent settlement display and exported snapshot checks failed.');
       });
+      await step('Top flowers: independent holdout and snapshot handoff', async () => {
+        const { verifyTopFlowers } = await import('./verify-top-flowers.mjs');
+        const checked = await verifyTopFlowers(values.video, docs.video);
+        await save('top-flower-validation.json', checked);
+        report.topFlowerValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.exported.counts };
+        assert(checked.passed, 'Independent top flower and exported snapshot checks failed.');
+      });
+      await step('Explicit settlement seat badges: independent holdout and snapshot handoff', async () => {
+        const { settlementRoleProfileUrl } = await import('./settlement-roles.mjs');
+        const { verifySettlementRoles } = await import('./verify-settlement-roles.mjs');
+        const profile = JSON.parse(await readFile(settlementRoleProfileUrl, 'utf8'));
+        const checked = await verifySettlementRoles(values.video, { profile, document: docs.video });
+        await save('settlement-role-validation.json', checked);
+        report.settlementRoleValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.emitted.counts };
+        assert(checked.passed, 'Independent settlement badge and exported snapshot checks failed.');
+      });
+      await step('Right second meld faces: independent holdout and snapshot handoff', async () => {
+        const { verifyRightSecondMeld } = await import('./verify-right-second-meld.mjs');
+        const checked = await verifyRightSecondMeld(values.video, docs.video);
+        await save('right-second-meld-validation.json', checked);
+        report.rightSecondMeldValidation = { passed: checked.passed, labeled: checked.distinctEventLabeledSlots,
+          correct: checked.correct, wrong: checked.wrong, exported: checked.snapshotsPassed };
+        assert(checked.passed && checked.snapshotsPassed, 'Independent right second meld and exported snapshot checks failed.');
+      });
     }
 
     const savedImage = await save('image-snapshots.json', docs.image);
