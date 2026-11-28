@@ -1,6 +1,6 @@
 # Open Mahjong｜離線教學與復盤
 
-狀態：第一階段已有本機截圖與錄影辨識、JSON 快照和自動驗收。第二階段已定義讀取介面，固定規則教學待開發。
+狀態：第一階段已有本機截圖與錄影辨識、JSON 快照和自動驗收。第二階段已有試行版牌形練習與離線復盤。
 
 ## 目標與邊界
 以自建非下注教材、合成牌局及明確授權的已結束牌局作為教學與事後復盤素材。不連接第三方對戰、不提供進行中對局的即時出牌提示或自動操作、不推定不可見資訊。
@@ -56,7 +56,7 @@
 
 #### 本機執行與驗收
 
-需要 Node.js 22 以上及 FFmpeg、ffprobe。工具可放在 PATH，或用 OPEN_MAHJONG_FFMPEG 與 OPEN_MAHJONG_FFPROBE 指定。Windows 也會尋找已安裝的 WinGet 版本。
+建議使用 Node.js 24 與 FFmpeg、ffprobe。SQLite 教材庫使用 Node 的內建 SQLite 模組。工具可放在 PATH，或用 OPEN_MAHJONG_FFMPEG 與 OPEN_MAHJONG_FFPROBE 指定。Windows 也會尋找已安裝的 WinGet 版本。
 
 ```powershell
 node --test
@@ -82,7 +82,26 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 
 局次稽核會列出符合同一條時間軸的各局、未對上局次的終局畫面和可能漏切的開局。候選需要對照原畫面才能確認。第二階段可使用獨立讀取器接收同一份資料。
 
+#### 本機教材庫
+
+教材庫以來源與匯入內容識別紀錄。更正可在交易中更新目前版本，原始 JSON 保留原樣。備份與還原需使用新路徑。刪除只作用於指定教材紀錄。
+
+```powershell
+node catalog-cli.mjs output/library.sqlite import output/video.json
+node catalog-cli.mjs output/library.sqlite list
+node catalog-cli.mjs output/library.sqlite backup output/library-backup.sqlite
+node catalog-cli.mjs output/library-restored.sqlite restore output/library-backup.sqlite
+```
+
 ### 第二階段：固定規則教學
+
+試行版採用[華人麻將競技聯盟公布的台灣競技麻將規則](https://cml88.com/%E8%B3%BD%E4%BA%8B%E8%A6%8F%E5%89%87/)作為明示參考版本。附件《牌支的組合》第 1–2 頁用於核對基本牌形。提供合成練習、一般胡牌牌形檢查和實際快照中的可見牌組範例。規則版本的計台、過水與其他桌規尚待確認，已結束牌局的看不見牌面仍記為未知。
+
+```powershell
+node teach.mjs practice output/practice.json
+node teach.mjs review output/video.json output/review.json
+```
+
 - 先閱讀使用者提供的規則文件，區分已確認的台灣麻將規則與待釐清內容。
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。
 - 以獨立審查減少重複人工工作；來源不足或不一致時明確揭露。
