@@ -16,12 +16,13 @@ import { selectLocalMedia } from './local-media.mjs';
 import { prepareLocalProfiles } from './prepare-profiles.mjs';
 import { SIDE_MELD_SOURCE_SHA256 } from './side-meld-faces.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
+import { buildScanIdentity, findCachedScan, writeScanReceipt } from './scan-cache.mjs';
 import { buildPractice, buildTeachingReview } from './teach.mjs';
 
 const { values } = parseArgs({ options: {
   image: { type: 'string' }, video: { type: 'string' }, 'scan-dir': { type: 'string' },
   references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
-  output: { type: 'string', default: 'output/deliveries' }, help: { type: 'boolean' },
+  output: { type: 'string', default: 'output/deliveries' }, fresh: { type: 'boolean' }, help: { type: 'boolean' },
 } });
 
 function runNode(args, label, cwd = process.cwd()) {
@@ -45,11 +46,12 @@ async function hash(path) {
 
 async function main() {
   if (values.help) {
-    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <complete scan>] [--output <directory>]');
+    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <complete scan> | --fresh] [--output <directory>]');
     console.log('With one image and one video in doc, the source paths are optional.');
     return;
   }
   Object.assign(values, await selectLocalMedia(values));
+  assert(!(values.fresh && values['scan-dir']), 'Choose either --fresh or --scan-dir.');
   const parent = resolve(values.output);
   await mkdir(parent, { recursive: true });
   const directory = await mkdtemp(join(parent, 'study-'));
@@ -75,22 +77,37 @@ async function main() {
   }
 
   try {
-    const scanDir = values['scan-dir'] ? resolve(values['scan-dir']) : name('scan');
-    if (values['scan-dir']) {
+    let scanDir = values['scan-dir'] ? resolve(values['scan-dir']) : name('scan');
+    let reuse = values['scan-dir'] ? 'requested' : null;
+    let identity;
+    if (!reuse) {
+      await step('Prepare source and recognition identity', async () => {
+        report.profiles = await prepareLocalProfiles(values.video);
+        identity = await buildScanIdentity(values);
+        if (!values.fresh) {
+          const cached = await findCachedScan(parent, identity);
+          if (cached) {
+            scanDir = cached;
+            reuse = 'cache';
+          }
+        }
+      });
+    }
+    if (reuse) {
       await step('Automated unit and contract tests', async () => {
         assert.equal(await runNode(['--test'], 'Tests', fileURLToPath(new URL('.', import.meta.url))), 0,
           'Automated checks did not pass.');
       });
     }
     const docs = await step('Full source scan and source identity', async () => {
-      if (!values['scan-dir']) {
+      if (!reuse) {
         const status = await launch('acceptance.mjs', [
           '--image', values.image, '--video', values.video, '--references', values.references, '--output', scanDir,
         ]);
         assert(status === 0 || status === 1, 'Full source scan could not run.');
       }
       const scan = JSON.parse(await readFile(join(scanDir, 'acceptance-report.json'), 'utf8'));
-      if (!values['scan-dir']) {
+      if (!reuse) {
         assert(scan.checks.some(check => check.name === 'Automated unit and contract tests' && check.passed),
           'Automated checks did not pass.');
       }
@@ -102,13 +119,18 @@ async function main() {
       assert.equal(scan.sources.video.coverage.framesAnalyzed, media.frameCount, 'Video frame count does not match the scan.');
       assert.equal(video.snapshots[0].source.frameIndex, 0, 'Export omits the first source frame.');
       assert.equal(video.snapshots.at(-1).source.frameIndex + 1, media.frameCount, 'Export omits the last source frame.');
-      report.scan = { sourceFrames: media.frameCount, sampled: false, reusedScan: Boolean(values['scan-dir']) };
+      report.scan = { sourceFrames: media.frameCount, sampled: false, reusedScan: Boolean(reuse), reuse };
       const image = readSnapshotDocument(await readFile(join(scanDir, 'image-snapshots.json'), 'utf8'));
       assert.equal(image.source.sha256, await hash(values.image), 'Image source hash does not match the scan.');
+      if (!reuse) {
+        assert.deepEqual(await buildScanIdentity(values), identity,
+          'Source or recognition files changed during the full scan.');
+        await writeScanReceipt(scanDir, identity);
+      }
       return { video, image };
     });
 
-    if (values['scan-dir']) {
+    if (reuse) {
       await step('Refresh source screenshot with local recognition settings', async () => {
         report.profiles = await prepareLocalProfiles(values.video);
         const { analyze } = await import('./analyze.mjs');
