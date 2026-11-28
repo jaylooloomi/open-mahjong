@@ -1,6 +1,6 @@
 # Open Mahjong｜離線教學與復盤
 
-狀態：需求與架構討論，未開發，模型未定。
+狀態：第一階段已有本機截圖與錄影辨識、JSON 快照和自動驗收。第二階段已定義讀取介面，固定規則教學待開發。
 
 ## 目標與邊界
 以自建非下注教材、合成牌局及明確授權的已結束牌局作為教學與事後復盤素材。不連接第三方對戰、不提供進行中對局的即時出牌提示或自動操作、不推定不可見資訊。
@@ -21,7 +21,7 @@
 - 失敗匯入不破壞既有資料；備份、匯出、還原與刪除可驗證。
 - 使用者能獨立完成一輪離線教材復盤並理解解說。
 
-尚未選擇模型、未執行測試、未確認實機效能。不得使用第三方正式對戰素材作即時輔助驗證。
+第一階段以本機版面設定和影像特徵辨識，測試結果以驗收報告為準。跨版面支援與效能仍待評估。不得使用第三方正式對戰素材作即時輔助驗證。
 
 ## 11/28 晚間補充：兩階段交付與驗收
 
@@ -63,6 +63,7 @@ node --test
 node cli.mjs image "<截圖路徑>" --output output/image.json --report output/image-report.json
 node cli.mjs video "<影片路徑>" --output output/video.json --report output/video-report.json
 node cli.mjs validate output/video.json
+node audit-rounds.mjs output/video.json output/round-audit.json
 node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
@@ -70,6 +71,8 @@ node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 
 驗收命令在設定不存在時會用附帶影片重建設定，再讀取每個影片影格。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。附帶影片與截圖有對應的參考標註，可用 `--references` 指定其他已標註的資料。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
 
+
+局次稽核會列出符合同一條時間軸的各局、未對上局次的終局畫面和可能漏切的開局。候選需要對照原畫面才能確認。第二階段可使用獨立讀取器接收同一份資料。
 
 ### 第二階段：固定規則教學
 - 先閱讀使用者提供的規則文件，區分已確認的台灣麻將規則與待釐清內容。

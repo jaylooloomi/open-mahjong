@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { emptyState, buildSnapshotDocument } from './snapshot.mjs';
 import { createTimeline, resegmentVideoDocument } from './timeline.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
+import { auditRounds } from './audit-rounds.mjs';
 
 const state = (count, countdownSeconds = null) => {
   const value = emptyState();
@@ -69,4 +70,7 @@ test('a sustained table reset separates an unresolved round without inventing it
     [1, null, 'unknown', 2], [5, null, 'unknown', 6],
   ]);
   assert.equal(document.snapshots[3].roundId, null);
+  const audit = auditRounds(document);
+  assert.deepEqual(audit.setupCandidates.map(candidate => candidate.roundId), ['round-2']);
+  assert.deepEqual(audit.needsReview.rounds, ['round-1', 'round-2']);
 });
