@@ -151,20 +151,27 @@ function displayedSettlement(bySequence, round, window) {
     if (!snapshot || snapshot.source.timeMs >= window.endMs) break;
     const settlement = snapshot.state.settlement;
     const roles = Object.values(settlement?.roles ?? {}).filter(Boolean).map(({ position, label }) => ({ position, label }));
-    if (!settlement?.display && !roles.length) {
+    const deltas = Object.values(settlement?.currencyDeltas ?? {}).filter(Boolean)
+      .map(({ position, text, value }) => ({ position, text, value }));
+    const lineItems = (settlement?.visibleLineItems ?? []).map(({ slot, label, tai }) => ({ slot, label, tai }));
+    if (!settlement?.display && !roles.length && !deltas.length && !lineItems.length) {
       current = null;
       continue;
     }
     const values = Object.values(settlement.display?.fields ?? {}).map(({ label, text, value }) => ({ label, text, value }));
-    const key = JSON.stringify([values, roles]);
+    const key = JSON.stringify([values, roles, deltas, lineItems]);
     if (current?.key !== key) {
-      current = { key, source: snapshot.source, values, roles, known: roles.length + values.filter(field => field.text !== null).length };
+      const namedValues = values.filter(field => field.text !== null).length;
+      const itemValues = lineItems.reduce((count, item) => count + Number(item.label !== null) + Number(item.tai !== null), 0);
+      current = { key, source: snapshot.source, values, roles, deltas, lineItems,
+        known: roles.length + deltas.length + namedValues + itemValues };
     }
     const next = bySequence.get(sequence + 1);
     const duration = Math.min(next?.source.timeMs ?? window.endMs, window.endMs) - current.source.timeMs;
     if (duration >= 180 && (!best || current.known > best.known ||
       (current.known === best.known && duration > best.visibleForMs))) {
-      best = { source: current.source, values: current.values, roles: current.roles, known: current.known, visibleForMs: duration };
+      best = { source: current.source, values: current.values, roles: current.roles, deltas: current.deltas,
+        lineItems: current.lineItems, known: current.known, visibleForMs: duration };
     }
   }
   return best;

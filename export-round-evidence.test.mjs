@@ -69,29 +69,36 @@ test('exports the first validated post-result frame and leaves start/end-only ou
   };
   const snapshots = join(directory, 'snapshots.json');
   const reveals = join(directory, 'reveals.json');
+  const openingReview = join(directory, 'opening-review.json');
   await writeFile(snapshots, JSON.stringify(input));
   await writeFile(reveals, JSON.stringify(supplement));
+  await writeFile(openingReview, JSON.stringify({ passed: true, source,
+    corrections: [{ roundId: id, reviewedStart: locator(1), previousFrame: locator(0) }],
+  }));
   const run = (output, flags = []) => spawnSync(process.execPath, [
     exporter, '--input', snapshots, '--video', video, '--output', output, '--round', id, ...flags,
   ], { windowsHide: true, encoding: 'utf8' });
   const readManifest = async path => JSON.parse(await readFile(join(path, 'evidence.json'), 'utf8'));
 
   const withReveal = join(directory, 'with-reveal');
-  const included = run(withReveal, ['--reveals', reveals]);
+  const included = run(withReveal, ['--reveals', reveals, '--opening-review', openingReview]);
   assert.equal(included.status, 0, included.error?.message ?? included.stderr);
-  assert.deepEqual(JSON.parse(included.stdout), { rounds: 1, images: 3 });
-  const { reveal } = (await readManifest(withReveal)).rounds[0];
+  assert.deepEqual(JSON.parse(included.stdout), { rounds: 1, images: 4 });
+  const { reveal, beforeOpening } = (await readManifest(withReveal)).rounds[0];
   assert.deepEqual(reveal.origin, adjustedLocator(6));
   assert.equal(reveal.file, 'round-01-reveal.png');
   const evidence = join(withReveal, reveal.file);
   assert.equal(realHash(await readFile(evidence)), reveal.sha256);
   assert.deepEqual((await readImage(evidence)).data, frames[6].data);
+  assert.deepEqual(beforeOpening.origin, locator(0));
+  assert.deepEqual((await readImage(join(withReveal, beforeOpening.file))).data, frames[0].data);
 
   const original = join(directory, 'original');
   const bare = run(original);
   assert.equal(bare.status, 0, bare.error?.message ?? bare.stderr);
   assert.deepEqual(JSON.parse(bare.stdout), { rounds: 1, images: 2 });
   assert(!Object.hasOwn((await readManifest(original)).rounds[0], 'reveal'));
+  assert(!Object.hasOwn((await readManifest(original)).rounds[0], 'beforeOpening'));
 
   supplement.rounds[0].rows[0].source = locator(4);
   await writeFile(reveals, JSON.stringify(supplement));

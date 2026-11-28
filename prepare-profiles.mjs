@@ -36,6 +36,9 @@ export async function prepareLocalProfiles(source) {
     ['topFlowers', './.tmp/top-flower-profile.local.json', 'build-top-flower-profile.mjs'],
     ['settlementRoles', './.tmp/settlement-role-profile.local.json', 'build-settlement-role-profile.mjs'],
     ['rightSecondMeld', './.tmp/right-second-meld-face-profile.json', 'build-right-second-meld-profile.mjs'],
+    ['leftSecondMeld', './.tmp/left-second-meld-face-profile.json', 'build-left-second-meld-profile.mjs'],
+    ['settlementDeltas', './.tmp/settlement-delta-profile.local.json', 'build-settlement-delta-profile.mjs'],
+    ['settlementLineItems', './.tmp/settlement-line-item-profile.local.json', 'build-settlement-line-item-profile.mjs'],
   ];
   if (!(await exists(main))) build('build-vision-profile.mjs', source);
   const availability = await Promise.all(profiles.map(([, file]) => exists(new URL(file, import.meta.url))));

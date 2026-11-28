@@ -188,4 +188,3 @@ export function observeRightSecondMeldFaces(input) {
     sizeConfirmed: false,
   };
 }
-

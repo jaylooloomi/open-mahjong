@@ -30,7 +30,7 @@ export async function verifySideFaces(source) {
     const sample = samples.get(seconds);
     if (!sample) throw new Error('Unable to read the held-out frame at ' + seconds + ' seconds.');
     const seat = sample.observation.state.seats.find(seat => seat.position === position);
-    const observed = seat.visibleMeldFaces?.[0]?.faces ?? [null, null, null];
+    const observed = seat.visibleMeldFaces?.find(group => group.groupIndex === 0)?.faces ?? [null, null, null];
     for (let i = 0; i < 3; i++) {
       const truth = expected?.[i] ?? null;
       const prediction = observed[i] ?? null;

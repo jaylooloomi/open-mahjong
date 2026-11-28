@@ -112,6 +112,10 @@ function roundPanel(round, index, lessons) {
       '<li><strong>' + escape(field.label) + '</strong><span>' + escape(field.text ?? '未知') + '</span></li>').join('') +
       (settlement.roles ?? []).map(role => '<li><strong>' + escape(positions[role.position] ?? role.position) +
         '</strong><span>' + escape(role.label) + '</span></li>').join('') +
+      (settlement.deltas ?? []).map(delta => '<li><strong>' + escape(positions[delta.position] ?? delta.position) +
+        ' 增減</strong><span>' + escape(delta.text) + '</span></li>').join('') +
+      (settlement.lineItems ?? []).map(item => '<li><strong>' + escape(item.label ?? '項目未知') +
+        '</strong><span>' + escape(item.tai === null ? '台數未知' : item.tai + ' 台') + '</span></li>').join('') +
       '</ul>' + seekButton('跳至結算畫面', settlement.source)
     : '';
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +

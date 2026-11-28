@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "openings": [
+    {
+      "roundId": "round-2", "detectorFrameIndex": 7105,
+      "previous": {"frameIndex": 7101, "timeMs": 118922.81154226189},
+      "source": {"frameIndex": 7102, "timeMs": 118939.5588752491},
+      "discard": {"position": "top", "tile": "E", "bounds": [708, 141, 97, 96]},
+      "note": "The upper timer changes to the visibly highlighted East discard. The previous frame still shows the timer."
+    },
+    {
+      "roundId": "round-3", "detectorFrameIndex": 12906,
+      "previous": {"frameIndex": 12900, "timeMs": 216040.595535161},
+      "source": {"frameIndex": 12901, "timeMs": 216057.34286814823},
+      "discard": {"position": "bottom", "tile": "E", "bounds": [789, 374, 98, 99]},
+      "note": "The selected East gains the discard halo and leaves the local hand. The tile is visible in the bottom river at frame 12929."
+    },
+    {
+      "roundId": "round-4", "detectorFrameIndex": 18863,
+      "previous": {"frameIndex": 18856, "timeMs": 315787.71080705395},
+      "source": {"frameIndex": 18857, "timeMs": 315804.45814004116},
+      "discard": {"position": "bottom", "tile": "W", "bounds": [905, 366, 103, 101]},
+      "note": "The West halo leaves the right end of the local hand. The previous frame still shows the local action panel. West lands in the bottom river at frame 18885."
+    },
+    {
+      "roundId": "round-7", "detectorFrameIndex": 37494,
+      "previous": {"frameIndex": 37490, "timeMs": 627857.5136909446},
+      "source": {"frameIndex": 37491, "timeMs": 627874.2610239319},
+      "discard": {"position": "left", "tile": "P", "bounds": [236, 195, 100, 100]},
+      "note": "The left White Dragon discard appears with a halo. It is visible in the left river at frame 37519."
+    },
+    {
+      "roundId": "round-8", "detectorFrameIndex": 46039,
+      "previous": {"frameIndex": 46032, "timeMs": 770913.2320677931},
+      "source": {"frameIndex": 46033, "timeMs": 770929.9794007803},
+      "discard": {"position": "bottom", "tile": "1m", "bounds": [0, 336, 83, 101]},
+      "note": "The clipped left edge first shows the halo around the local One Character. The hand gap and bottom river at frame 46063 confirm the seat."
+    },
+    {
+      "roundId": "round-12", "detectorFrameIndex": 77324,
+      "previous": {"frameIndex": 77319, "timeMs": 1294887.039239001},
+      "source": {"frameIndex": 77320, "timeMs": 1294903.7865719884},
+      "discard": {"position": "top", "tile": "W", "bounds": [312, 141, 94, 94]},
+      "note": "The upper West gains a visible discard halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-13", "detectorFrameIndex": 84094,
+      "previous": {"frameIndex": 84088, "timeMs": 1408249.7362295054},
+      "source": {"frameIndex": 84089, "timeMs": 1408266.4835624925},
+      "discard": {"position": "left", "tile": "1p", "bounds": [253, 173, 94, 94]},
+      "note": "The left One Circle first appears with a complete halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-14", "detectorFrameIndex": 97784,
+      "previous": {"frameIndex": 97779, "timeMs": 1637537.472157559},
+      "source": {"frameIndex": 97780, "timeMs": 1637554.219490546},
+      "discard": {"position": "left", "tile": "C", "bounds": [245, 185, 94, 94]},
+      "note": "The left Red Dragon gains a visible discard halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-16", "detectorFrameIndex": 110543,
+      "previous": {"frameIndex": 110536, "timeMs": 1851183.199075547},
+      "source": {"frameIndex": 110537, "timeMs": 1851199.9464085342},
+      "discard": {"position": "bottom", "tile": "S", "bounds": [853, 363, 94, 94]},
+      "note": "The bottom South selection changes from an upright rectangle to a highlighted discard."
+    },
+    {
+      "roundId": "round-17", "detectorFrameIndex": 122254,
+      "previous": {"frameIndex": 122248, "timeMs": 2047327.9630218886},
+      "source": {"frameIndex": 122249, "timeMs": 2047344.7103548758},
+      "discard": {"position": "bottom", "tile": "1s", "bounds": [401, 298, 94, 94]},
+      "note": "The bottom One Bamboo selection gains a discard halo. The preceding rectangle has no halo."
+    },
+    {
+      "roundId": "round-18", "detectorFrameIndex": 135967,
+      "previous": {"frameIndex": 135960, "timeMs": 2276967.3929426735},
+      "source": {"frameIndex": 135961, "timeMs": 2276984.140275661},
+      "discard": {"position": "bottom", "tile": "N", "bounds": [985, 350, 92, 92]},
+      "note": "The bottom North selection changes from an upright rectangle to a highlighted discard."
+    },
+    {
+      "roundId": "round-22", "detectorFrameIndex": 168692,
+      "previous": {"frameIndex": 168685, "timeMs": 2825015.47453568},
+      "source": {"frameIndex": 168686, "timeMs": 2825032.2218686673},
+      "discard": {"position": "bottom", "tile": "N", "bounds": [1070, 358, 80, 94]},
+      "note": "The right edge of the image first shows the halo as the bottom North leaves the hand. The associated seat is visible in the subsequent motion."
+    },
+    {
+      "roundId": "round-24", "detectorFrameIndex": 190394,
+      "previous": {"frameIndex": 190389, "timeMs": 3188499.5896903416},
+      "source": {"frameIndex": 190390, "timeMs": 3188516.337023329},
+      "discard": {"position": "left", "tile": "9m", "bounds": [109, 382, 94, 94]},
+      "note": "The left Nine Character appears with the first visible halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-25", "detectorFrameIndex": 201694,
+      "previous": {"frameIndex": 201687, "timeMs": 3377710.9577799733},
+      "source": {"frameIndex": 201688, "timeMs": 3377727.7051129607},
+      "discard": {"position": "bottom", "tile": "S", "bounds": [935, 350, 94, 94]},
+      "note": "The bottom South first shows a complete visible halo outside the later central position."
+    },
+    {
+      "roundId": "round-27", "detectorFrameIndex": 217155,
+      "previous": {"frameIndex": 217151, "timeMs": 3636691.715094371},
+      "source": {"frameIndex": 217152, "timeMs": 3636708.462427358},
+      "discard": {"position": "left", "tile": "N", "bounds": [122, 363, 94, 94]},
+      "note": "The left North gains a visible discard halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-30", "detectorFrameIndex": 239419,
+      "previous": {"frameIndex": 239415, "timeMs": 4009554.3367218766},
+      "source": {"frameIndex": 239416, "timeMs": 4009571.084054864},
+      "discard": {"position": "right", "tile": "8s", "bounds": [939, 373, 94, 94]},
+      "note": "The right Eight Bamboo gains a visible discard halo. The previous frame has no halo."
+    },
+    {
+      "roundId": "round-31", "detectorFrameIndex": 246111,
+      "previous": {"frameIndex": 246069, "timeMs": 4120991.0904188505},
+      "source": {"frameIndex": 246070, "timeMs": 4121007.837751838},
+      "discard": {"position": "top", "tile": "1s", "bounds": [484, 142, 92, 92]},
+      "note": "The upper One Bamboo discard appears in front of the player information panel. The preceding frame shows the same panel without the halo."
+    }
+  ]
+}

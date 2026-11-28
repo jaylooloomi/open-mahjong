@@ -14,9 +14,11 @@ const scanFiles = [reportName, 'image-snapshots.json', 'video-snapshots.json'];
 const optionalProfiles = new Set([
   'side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json',
   '.tmp/top-flower-profile.local.json', '.tmp/settlement-role-profile.local.json', '.tmp/right-second-meld-face-profile.json',
+  '.tmp/left-second-meld-face-profile.json', '.tmp/settlement-delta-profile.local.json', '.tmp/settlement-line-item-profile.local.json',
 ]);
 const engineFiles = [
   'acceptance.mjs', 'action-prompts.mjs', 'analyze.mjs', 'discard-animation.mjs', 'extra-result-overlays.mjs',
+  'left-flowers.mjs', 'left-second-meld.mjs', 'right-flowers.mjs', 'settlement-deltas.mjs', 'settlement-line-items.mjs',
   'media.mjs', 'package.json', 'prepare-profiles.mjs', 'raised-bottom-meld.mjs', 'read-snapshots.mjs', 'right-second-meld.mjs',
   'round-screen.mjs', 'settlement-display.mjs', 'settlement-roles.mjs', 'side-meld-faces.mjs', 'side-observations.mjs',
   'snapshot.mjs', 'timeline.mjs', 'top-flowers.mjs', 'top-meld-faces.mjs', 'top-observations.mjs',

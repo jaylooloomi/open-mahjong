@@ -4,7 +4,7 @@ import { link, lstat, readFile, realpath, rm, writeFile } from 'node:fs/promises
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { reviewRevealExamples } from './review-reveals.mjs';
 
@@ -29,6 +29,11 @@ const qualityReports = {
   topFlowerValidation: 'top-flower-validation.json',
   settlementRoleValidation: 'settlement-role-validation.json',
   rightSecondMeldValidation: 'right-second-meld-validation.json',
+  leftSecondMeldValidation: 'left-second-meld-validation.json',
+  sideFlowerValidation: 'side-flower-validation.json',
+  settlementDeltaValidation: 'settlement-delta-validation.json',
+  settlementLineItemValidation: 'settlement-line-item-validation.json',
+  openingReview: 'opening-review-report.json',
 };
 const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json',
   ...Object.values(qualityReports)];
@@ -100,13 +105,33 @@ async function checkReport(directory) {
   return report;
 }
 
-async function snapshotSummary(directory, kind, expected, reveals) {
+function checkAppliedOpeningReview(document, review) {
+  if (review.source?.sha256 !== document.source.sha256 || !Array.isArray(review.corrections) || !review.corrections.length) {
+    throw new Error('Reviewed openings do not match the exported video source.');
+  }
+  const rounds = new Map(document.rounds.map(round => [round.id, round]));
+  const snapshots = new Map(document.snapshots.map(snapshot => [snapshot.sequence, snapshot]));
+  const seen = new Set();
+  for (const item of review.corrections) {
+    const round = rounds.get(item.roundId);
+    const first = snapshots.get(round?.firstSnapshot);
+    if (!round?.start || seen.has(item.roundId) || round.start.frameIndex !== item.reviewedStart?.frameIndex ||
+      round.start.timeMs !== item.reviewedStart?.timeMs || first?.signals?.firstDiscard !== true ||
+      !isDeepStrictEqual(first.state.discardAnimation, item.reviewedDiscard)) {
+      throw new Error('Exported opening does not match the reviewed frame: ' + item.roundId);
+    }
+    seen.add(item.roundId);
+  }
+}
+
+async function snapshotSummary(directory, kind, expected, reveals, openingReview) {
   const bytes = await readFile(join(directory, kind + '-snapshots.json'));
   if (!sameContent(digestBytes(bytes), expected)) throw new Error('Snapshot file changed during verification.');
   const document = readSnapshotDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (document.source.kind !== kind) throw new Error('Snapshot source has the wrong kind: ' + kind);
   const summary = { source: document.source, snapshots: document.snapshots.length, rounds: document.rounds.length };
   if (kind === 'video' && reveals) summary.revealRounds = reviewRevealExamples(document, reveals).size;
+  if (kind === 'video' && openingReview) checkAppliedOpeningReview(document, openingReview);
   return summary;
 }
 
@@ -156,13 +181,18 @@ async function checkBundle(directory, files, media) {
   }
   const revealName = 'post-round-reveals.json';
   const reveals = files[revealName] ? JSON.parse(await readFile(join(directory, revealName), 'utf8')) : null;
+  const reviewName = qualityReports.openingReview;
+  const openingReview = files[reviewName] ? JSON.parse(await readFile(join(directory, reviewName), 'utf8')) : null;
+  if (openingReview && report.openingReview?.reviewed !== openingReview.corrections?.length) {
+    throw new Error('Reviewed opening count does not match the delivery report.');
+  }
   if (reveals && (reveals.validation?.passed !== true || reveals.faceValidation?.passed !== true)) {
     throw new Error('The post-result reveal evidence did not pass validation.');
   }
   const documents = {};
   const sourceMediaChecked = [];
   for (const kind of ['image', 'video']) {
-    const summary = await snapshotSummary(directory, kind, files[kind + '-snapshots.json'], reveals);
+    const summary = await snapshotSummary(directory, kind, files[kind + '-snapshots.json'], reveals, openingReview);
     documents[kind] = summary;
     if (media[kind]) {
       if ((await digest(media[kind])).sha256 !== summary.source.sha256) {

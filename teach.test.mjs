@@ -84,7 +84,9 @@ test('the review shows a stable source settlement without changing the round end
     timed(2, 1100, { ...emptyState(), settlement: { display: display('2', '2') } }),
     timed(3, 1120, emptyState()),
     timed(4, 1450, { ...emptyState(), settlement: { display: display('765', null),
-      roles: { bottom: { position: 'bottom', label: '胡牌', bounds }, left: null, top: null, right: null } } }),
+      roles: { bottom: { position: 'bottom', label: '胡牌', bounds }, left: null, top: null, right: null },
+      currencyDeltas: { bottom: { position: 'bottom', text: '+765', value: 765, bounds }, left: null, top: null, right: null },
+      visibleLineItems: [{ slot: 0, label: null, tai: 2, labelBounds: bounds, taiBounds: bounds }] } }),
     timed(5, 1880, emptyState()),
   ];
   const round = { id: 'round-1', status: 'complete', outcome: 'win', firstSnapshot: 0, lastSnapshot: 1,
@@ -95,4 +97,6 @@ test('the review shows a stable source settlement without changing the round end
   assert.deepEqual(reviewed.displayedSettlement.source, observations[4].source);
   assert.deepEqual(reviewed.displayedSettlement.values.map(value => value.text), ['765', null, '2']);
   assert.deepEqual(reviewed.displayedSettlement.roles, [{ position: 'bottom', label: '胡牌' }]);
+  assert.deepEqual(reviewed.displayedSettlement.deltas, [{ position: 'bottom', text: '+765', value: 765 }]);
+  assert.deepEqual(reviewed.displayedSettlement.lineItems, [{ slot: 0, label: null, tai: 2 }]);
 });

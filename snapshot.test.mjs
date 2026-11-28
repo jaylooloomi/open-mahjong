@@ -60,6 +60,20 @@ test('displayed settlement values retain visible text and distinguish unread fie
   assert.throws(() => readSnapshotDocument(input), /Invalid displayed settlement/);
 });
 
+test('signed settlement amounts and printed item fields retain independent unknowns', () => {
+  const input = still();
+  const bounds = [12, 50, 18, 20];
+  const currencyDeltas = { bottom: { position: 'bottom', text: '-1,350', value: -1350, bounds }, left: null, top: null, right: null };
+  const visibleLineItems = [{ slot: 2, label: null, tai: 1, labelBounds: null, taiBounds: bounds }];
+  input.snapshots[0].state.settlement = { currencyDeltas, visibleLineItems };
+  assert.equal(readSnapshotDocument(input), input);
+  currencyDeltas.bottom.value = 1350;
+  assert.throws(() => readSnapshotDocument(input), /signed currency/);
+  currencyDeltas.bottom.value = -1350;
+  visibleLineItems.push({ ...visibleLineItems[0] });
+  assert.throws(() => readSnapshotDocument(input), /settlement line item/);
+});
+
 test('correcting a raised meld can replace its geometry while preserving the original seat', () => {
   const input = still();
   const { state } = input.snapshots[0];

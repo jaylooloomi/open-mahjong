@@ -11,7 +11,12 @@ import { observeActionPrompts } from './action-prompts.mjs';
 import { observeSettlementDisplay } from './settlement-display.mjs';
 import { BOTTOM_MELD_STARTS, observeRaisedBottomMeld } from './raised-bottom-meld.mjs';
 import { observeTopFlowers } from './top-flowers.mjs';
+import { observeLeftFlowers } from './left-flowers.mjs';
+import { observeRightFlowers } from './right-flowers.mjs';
 import { readSettlementRoles } from './settlement-roles.mjs';
+import { readSettlementDeltas } from './settlement-deltas.mjs';
+import { readSettlementLineItems } from './settlement-line-items.mjs';
+import { observeLeftSecondMeldFaces } from './left-second-meld.mjs';
 import { observeRightSecondMeldFaces } from './right-second-meld.mjs';
 
 const WIDTH = 1150;
@@ -440,11 +445,19 @@ export function recognizeFrame(input) {
     if (display) settlement.display = display;
     const roles = readSettlementRoles(input);
     if (roles) settlement.roles = roles;
+    const currencyDeltas = readSettlementDeltas(input);
+    if (currencyDeltas) settlement.currencyDeltas = currencyDeltas;
+    const visibleLineItems = readSettlementLineItems(input);
+    if (visibleLineItems) settlement.visibleLineItems = visibleLineItems;
   }
   const boardVisible = Boolean(frame && !settlement && colored(frame, 62, 14, 84, 39, red) > 0.47 && colored(frame, 765, 16, 19, 28, orange) > 0.35);
   const nativeTable = boardVisible && input.width === WIDTH && input.height === HEIGHT;
-  const topFlowers = nativeTable ? observeTopFlowers(frame) : null;
-  const rightSecondMeld = nativeTable ? observeRightSecondMeldFaces(input) : null;
+  const flowerObservations = nativeTable ? {
+    left: observeLeftFlowers(input), top: observeTopFlowers(frame), right: observeRightFlowers(input),
+  } : {};
+  const secondMelds = nativeTable ? {
+    left: observeLeftSecondMeldFaces(input), right: observeRightSecondMeldFaces(input),
+  } : {};
   const timer = boardVisible ? timerVisual(frame) : null;
   const prompts = boardVisible ? observeActionPrompts(frame) : null;
   const overlay = Boolean(prompts) || (boardVisible && actionOverlay(frame));
@@ -469,9 +482,9 @@ export function recognizeFrame(input) {
     const faces = !display ? [] : position === 'top'
       ? readTopMeldFaces(frame, display.visibleMeldGroupIndices)
       : observeSideMeldFaces(frame, position, display.visibleMeldGroups);
-    const hasSecondMeld = position === 'right' && rightSecondMeld !== null;
-    if (hasSecondMeld) faces.push(rightSecondMeld);
-    const visibleMeldGroups = hasSecondMeld && !(display.visibleMeldGroups >= 2) ? null : display?.visibleMeldGroups;
+    const secondMeld = secondMelds[position];
+    if (secondMeld) faces.push(secondMeld);
+    const visibleMeldGroups = secondMeld && !(display.visibleMeldGroups >= 2) ? null : display?.visibleMeldGroups;
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
     observedHand?.forEach((tile, i) => {
@@ -483,14 +496,14 @@ export function recognizeFrame(input) {
       if (tile === null) issues.push({ path: `${prefix}/discards/${i}`, reason: 'unknown' });
     });
     const bottomDisplay = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : null;
-    const melds = hasSecondMeld ? null : bottomDisplay?.groups ?? display?.melds ?? null;
+    const melds = secondMeld ? null : bottomDisplay?.groups ?? display?.melds ?? null;
     if (concealedCount === null) issues.push({ path: `${prefix}/concealedCount`, reason: 'unknown' });
     if (melds === null) issues.push({ path: `${prefix}/melds`, reason: 'unknown' });
     for (const { groupIndex } of bottomDisplay?.raisedTiles ?? []) {
       issues.push({ path: `${prefix}/melds/${groupIndex}/1`, reason: 'occluded' });
       if (melds[groupIndex][3] === null) issues.push({ path: `${prefix}/melds/${groupIndex}/3`, reason: 'unknown' });
     }
-    const flowerStrip = position === 'top' ? topFlowers : null;
+    const flowerStrip = flowerObservations[position];
     const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame)
       : flowerStrip ? flowerStrip.flowers : display?.flowers ?? null;
     if (observedFlowers === null) issues.push({ path: `${prefix}/flowers`, reason: 'unknown' });

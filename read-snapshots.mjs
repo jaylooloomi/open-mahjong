@@ -4,6 +4,7 @@ const settlementLabels = Object.freeze([
   ['totalTai', '總台數', /^\d{1,2}$/u],
 ]);
 const settlementBadgeLabels = new Set(['胡牌', '自摸', '放槍']);
+const signedCurrency = /^[+-](?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u;
 const flowerLabels = new Set('春夏秋冬梅蘭菊竹');
 
 export function snapshotAtAnchor(snapshots, targetFrame, targetTimeMs) {
@@ -104,6 +105,21 @@ export function readSnapshotDocument(input) {
         const role = roles[position];
         return role === null || (role?.position === position && settlementBadgeLabels.has(role.label) && bounds(role.bounds));
       })), 'Invalid displayed settlement badges.');
+    const deltas = state.settlement?.currencyDeltas;
+    check(deltas == null || (typeof deltas === 'object' && Object.keys(deltas).length === positions.length &&
+      positions.every(position => {
+        const delta = deltas[position];
+        return delta === null || (delta?.position === position && typeof delta.text === 'string' &&
+          signedCurrency.test(delta.text) && delta.value === Number(delta.text.replaceAll(',', '')) && bounds(delta.bounds));
+      })), 'Invalid displayed signed currency delta.');
+    const lineItems = state.settlement?.visibleLineItems;
+    check(lineItems == null || (Array.isArray(lineItems) && new Set(lineItems.map(row => row?.slot)).size === lineItems.length &&
+      lineItems.every(row => Number.isSafeInteger(row?.slot) && row.slot >= 0 && row.slot < 4 &&
+        (row.label === null ? row.labelBounds === null || bounds(row.labelBounds)
+          : typeof row.label === 'string' && row.label.length > 0 && bounds(row.labelBounds)) &&
+        (row.tai === null ? row.taiBounds === null || bounds(row.taiBounds)
+          : Number.isSafeInteger(row.tai) && row.tai >= 0 && bounds(row.taiBounds)) &&
+        (row.labelBounds !== null || row.taiBounds !== null))), 'Invalid displayed settlement line item.');
     const prompts = state.actionPrompts;
     check(prompts == null || (typeof prompts.visible === 'boolean' &&
       (prompts.labels == null || (Array.isArray(prompts.labels) && prompts.labels.every(label => typeof label === 'string'))) &&

@@ -67,7 +67,9 @@ node audit-rounds.mjs output/video.json output/round-audit.json
 node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
-辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。右家第二組副露可另記三個有畫面證據的位置，完整組數與疊牌仍可能未知。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。對家花牌的張數以同版面驗證到三張，遮住的牌列保留未知。結算面板保留原片的「當手贏得」「共得神幣」「總台數」和實際顯示的「胡牌」「自摸」「放槍」座位標記。這些欄位均可回查原片。
+辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。左右家的第二組副露可各記三個有畫面證據的位置，完整組數與疊牌仍可能未知。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。對家與兩側的花牌張數以原生版面驗證到三張，側家的牌名因原片字形過小而保留未知。
+
+結算快照保留畫面顯示的「當手贏得」「共得神幣」「總台數」、胡牌角色、各座位帶正負號的增減，以及最多四列可見的台數明細。項目名稱與台數各自保留未知，空白增減也保留未知。這些頁面資料可用來源時間、幀號及畫面座標回查。
 
 驗收命令在設定不存在時會用附帶影片重建設定，再讀取每個影片影格。側家牌面另有不參與校準的標註集，統計正確、未知、誤判和無牌面的誤報。加上 `--sample-ms 500` 可以先做快速檢查，報告會將逐幀覆蓋標成未通過。附帶影片與截圖有對應的參考標註，可用 `--references` 指定其他已標註的資料。參考標註的 `fields` 列出輸入類別、狀態欄位的 JSON Pointer 和預期值。影片欄位也需要比對時間窗 `fromMs`、`toMs`。`rounds` 列出預期的起訖時間、結果及允許誤差（毫秒）。驗收失敗會回傳非零結束碼，檢查結果寫入 `output/acceptance-report.json`。
 
@@ -114,11 +116,13 @@ node deliver-study.mjs
 
 `delivery-report.json` 記錄內容驗收。程式建立雜湊清單後，會以獨立驗證程式重新核對內容、來源檔和還原庫，最後將結果寫入 `execution-status.json`。請以結束碼及這份收據的 `passed` 判讀整次交付。可用 `node verify-delivery.mjs verify <交付目錄> --image <原截圖> --video <原影片>` 再驗一次。
 
-可從同一支原影片匯出每局首張捨牌與終局的精確畫格。加上 `--reveals` 及交付的亮牌補充檔，還能匯出每局最早確認亮牌的畫格。清單記錄原始幀序、時間戳與 PNG 雜湊。
+附帶影片有逐局回看的開局更正。程式核對原影片雜湊，確認更正影格和相鄰前一幀都能解碼，再將更正寫入交付快照。`opening-review-report.json` 記錄原辨識與更正的位置、畫面座標及原始掃描目錄。
+
+可從同一支原影片匯出每局首張捨牌與終局的精確畫格。`--reveals` 可加匯每局最早確認的亮牌畫格，`--opening-review` 可加匯更正影格的前一幀。清單記錄原始幀序、時間戳與 PNG 雜湊。
 
 ```powershell
 node export-round-evidence.mjs --input output/video.json --video "<影片路徑>" --output output/round-evidence
-node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --video "<原影片>" --reveals "<交付目錄>/post-round-reveals.json" --output output/round-evidence-with-reveals
+node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --video "<原影片>" --reveals "<交付目錄>/post-round-reveals.json" --opening-review "<交付目錄>/opening-review-report.json" --output output/round-evidence-with-review
 ```
 
 

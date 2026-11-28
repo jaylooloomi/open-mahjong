@@ -168,6 +168,19 @@ async function main() {
       });
     }
 
+    const openingReview = JSON.parse(await readFile(new URL('./fixtures/reviewed-openings.json', import.meta.url), 'utf8'));
+    if (openingReview.sourceSha256 === docs.video.source.sha256) {
+      await step('Apply source-verified opening review while retaining the raw scan', async () => {
+        const { applyOpeningReview } = await import('./review-openings.mjs');
+        const reviewed = await applyOpeningReview(docs.video, values.video, openingReview);
+        docs.video = reviewed.document;
+        await save('opening-review-report.json', { ...reviewed.report, originalScan: scanDir });
+        report.openingReview = { passed: true, reviewed: reviewed.report.corrections.length };
+        audit = auditRounds(docs.video);
+        semantic = evaluateReferences(docs, reference);
+      });
+    }
+
     if (docs.video.source.sha256 === SIDE_MELD_SOURCE_SHA256) {
       await step('Top meld faces: independent holdout and snapshot handoff', async () => {
         const { readTopMeldFixture } = await import('./build-top-meld-profile.mjs');
@@ -222,6 +235,42 @@ async function main() {
         report.rightSecondMeldValidation = { passed: checked.passed, labeled: checked.distinctEventLabeledSlots,
           correct: checked.correct, wrong: checked.wrong, exported: checked.snapshotsPassed };
         assert(checked.passed && checked.snapshotsPassed, 'Independent right second meld and exported snapshot checks failed.');
+      });
+      await step('Left second meld faces: independent holdout and snapshot handoff', async () => {
+        const { verifyLeftSecondMeld } = await import('./verify-left-second-meld.mjs');
+        const checked = await verifyLeftSecondMeld(values.video, docs.video);
+        await save('left-second-meld-validation.json', checked);
+        report.leftSecondMeldValidation = { passed: checked.passed, labeled: checked.distinctEventLabeledSlots,
+          correct: checked.correct, wrong: checked.wrong, exported: checked.snapshotsPassed };
+        assert(checked.passed && checked.snapshotsPassed, 'Independent left second meld and exported snapshot checks failed.');
+      });
+      await step('Side flowers: independent holdouts and snapshot handoff', async () => {
+        const { verifyLeftFlowers } = await import('./verify-left-flowers.mjs');
+        const { verifyRightFlowers } = await import('./verify-right-flowers.mjs');
+        const left = await verifyLeftFlowers(values.video, docs.video);
+        const right = await verifyRightFlowers(values.video, docs.video);
+        const passed = left.passed && right.passed;
+        await save('side-flower-validation.json', { passed, left, right });
+        report.sideFlowerValidation = { passed, left: left.exported.counts, right: right.exported.counts };
+        assert(passed, 'Independent side flower and exported snapshot checks failed.');
+      });
+      await step('Displayed signed seat deltas: independent holdout and snapshot handoff', async () => {
+        const { settlementDeltaProfileUrl } = await import('./settlement-deltas.mjs');
+        const { verifySettlementDeltas } = await import('./verify-settlement-deltas.mjs');
+        const profile = JSON.parse(await readFile(settlementDeltaProfileUrl, 'utf8'));
+        const checked = await verifySettlementDeltas(values.video, { profile, document: docs.video });
+        await save('settlement-delta-validation.json', checked);
+        report.settlementDeltaValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.emitted.counts };
+        assert(checked.passed, 'Independent signed delta and exported snapshot checks failed.');
+      });
+      await step('Printed settlement lines: independent holdout and snapshot handoff', async () => {
+        const { settlementLineItemProfileUrl } = await import('./settlement-line-items.mjs');
+        const { verifySettlementLineItems } = await import('./verify-settlement-line-items.mjs');
+        const profile = JSON.parse(await readFile(settlementLineItemProfileUrl, 'utf8'));
+        const checked = await verifySettlementLineItems(values.video, { profile, document: docs.video });
+        await save('settlement-line-item-validation.json', checked);
+        report.settlementLineItemValidation = { passed: checked.passed, holdout: checked.counts, exported: checked.emitted.counts };
+        assert(checked.passed, 'Independent settlement line and exported snapshot checks failed.');
       });
     }
 

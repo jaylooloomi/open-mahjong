@@ -1,0 +1,35 @@
+{
+  "sourceSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+  "development": [
+    {"round": 4, "timeMs": 368072.884, "frameIndex": 21978, "faces": ["8s", "8s", "8s"]},
+    {"round": 5, "timeMs": 478186.599, "frameIndex": 28553, "faces": ["S", "S", "S"]},
+    {"round": 9, "timeMs": 924201.571, "frameIndex": 55185, "faces": ["9p", "9p", "9p"]},
+    {"round": 10, "timeMs": 1111738.206, "frameIndex": 66383, "faces": ["4p", "3p", "5p"]},
+    {"round": 28, "timeMs": 3820409.958, "frameIndex": 228121, "faces": ["7p", "8p", "9p"]}
+  ],
+  "holdout": [
+    {"round": 3, "timeMs": 285056.355, "frameIndex": 17021, "faces": ["7s", "9s", "8s"]},
+    {"round": 8, "timeMs": 840196.949, "frameIndex": 50169, "faces": ["N", "N", "N"]},
+    {"round": 13, "timeMs": 1540084.742, "frameIndex": 91960, "faces": ["1s", "1s", "1s"]},
+    {"round": 17, "timeMs": 2201319.690, "frameIndex": 131443, "faces": ["3m", "4m", "2m"]},
+    {"round": 19, "timeMs": 2499129.122, "frameIndex": 149226, "faces": ["9p", "9p", "9p"]},
+    {"round": 21, "timeMs": 2787133.007, "frameIndex": 166423, "faces": ["1p", "1p", "1p"]},
+    {"round": 22, "timeMs": 2954204.401, "frameIndex": 176399, "faces": ["3s", "4s", "5s"]},
+    {"round": 23, "timeMs": 3141891.762, "frameIndex": 187606, "faces": ["F", "F", "F"]},
+    {"round": 27, "timeMs": 3732921.890, "frameIndex": 222897, "faces": ["8p", "7p", null], "occludedSlots": [2]},
+    {"round": 30, "timeMs": 4083979.485, "frameIndex": 243859, "faces": ["5p", "4p", "6p"]}
+  ],
+  "sameEventControls": [
+    {"round": 5, "timeMs": 460015.742, "frameIndex": 27468, "faces": ["S", "S", "S"]}
+  ],
+  "negativeControls": [
+    {"timeMs": 43476.076, "frameIndex": 2596, "kind": "large-overlay-and-backs"},
+    {"timeMs": 95007.620, "frameIndex": 5673, "kind": "concealed-backs"},
+    {"timeMs": 606002.244, "frameIndex": 36185, "kind": "empty-felt"},
+    {"timeMs": 1353017.032, "frameIndex": 80790, "kind": "large-overlay-and-backs"},
+    {"timeMs": 1700005.024, "frameIndex": 101509, "kind": "concealed-backs"},
+    {"timeMs": 1754132.404, "frameIndex": 104741, "kind": "large-overlay-and-backs"},
+    {"timeMs": 4191028.437, "frameIndex": 250251, "kind": "large-overlay-and-backs"}
+  ],
+  "minimumHoldoutLabels": 4
+}
