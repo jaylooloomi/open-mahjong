@@ -9,7 +9,7 @@ import { readSnapshotDocument } from './read-snapshots.mjs';
 import { createTimeline } from './timeline.mjs';
 import { recognizeInOrder } from './vision-pool.mjs';
 
-function replayWindows(document, durationMs) {
+function replayWindows(document, durationMs, extraWindows) {
   const audit = auditRounds(document);
   const proposed = [];
   function add(startMs, endMs) {
@@ -18,12 +18,17 @@ function replayWindows(document, durationMs) {
   for (const round of audit.rounds) {
     const opening = (round.start ?? round.firstObserved).timeMs;
     add(opening - 4500, opening + 750);
-    if (!round.end) {
+    if (round.outcomeEvidence === 'winner-badge') {
+      add(round.end.timeMs - 7500, round.end.timeMs + 500);
+    } else if (!round.end) {
       add(round.lastObserved.timeMs - 20000, round.lastObserved.timeMs + 1000);
     }
   }
   for (const candidate of audit.needsReview.setupCandidates) {
     add(candidate.source.timeMs - 500, candidate.firstObservedDiscard.timeMs + 750);
+  }
+  for (const { startMs, endMs } of extraWindows) {
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) add(startMs, endMs);
   }
   const merged = [];
   for (const window of proposed.sort((a, b) => a.startMs - b.startMs)) {
@@ -40,7 +45,7 @@ async function sourceHash(path) {
   return hash.digest('hex');
 }
 
-export async function refineVideo(document, original, { workers = 4, onWindow } = {}) {
+export async function refineVideo(document, original, { workers = 4, onWindow, extraWindows = [] } = {}) {
   readSnapshotDocument(document);
   if (document.source.kind !== 'video' || document.revisions.length) {
     throw new Error('Replay requires an unrevised video snapshot export.');
@@ -51,7 +56,7 @@ export async function refineVideo(document, original, { workers = 4, onWindow } 
   const media = await probeMedia(original);
   const durationMs = media.durationMs ?? document.snapshots.at(-1).source.timeMs + 1;
   const seekIndex = await buildVideoSeekIndex(original, { frameCount: media.frameCount });
-  const windows = replayWindows(document, durationMs);
+  const windows = replayWindows(document, durationMs, extraWindows);
   const timeline = createTimeline();
   let cursor = 0;
 

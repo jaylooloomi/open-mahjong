@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { auditRounds } from './audit-rounds.mjs';
 import { openCatalog, restoreCatalog } from './catalog.mjs';
 import { measureCoverage } from './coverage-report.mjs';
+import { checkCorrectionRoundTrip } from './correction-check.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
 import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
@@ -113,14 +114,19 @@ async function main() {
         docs.image = document;
       });
     }
+    await step('Synthetic correction preserves original evidence', () => {
+      report.correction = checkCorrectionRoundTrip(docs.image).proof;
+    });
     const reference = JSON.parse(await readFile(values.references, 'utf8'));
     let audit = auditRounds(docs.video);
     let semantic = evaluateReferences(docs, reference);
     const needsReplay = () => !semantic.passed || Object.values(audit.needsReview).some(entries => entries.length);
-    if (needsReplay()) {
+    if (needsReplay() || audit.rounds.some(round => round.outcomeEvidence === 'winner-badge')) {
       await step('Revisit exact source frames where the export needs review', async () => {
         const { refineVideo } = await import('./refine-video.mjs');
-        const replay = await refineVideo(docs.video, values.video);
+        const extraWindows = semantic.observations.filter(row => row.status !== 'correct' && row.reference.input === 'video')
+          .map(({ reference }) => ({ startMs: reference.fromMs - 750, endMs: reference.toMs + 750 }));
+        const replay = await refineVideo(docs.video, values.video, { extraWindows });
         docs.video = replay.document;
         report.replayedFrames = replay.report.replayedFrames;
         await save('replay-report.json', replay.report);
@@ -172,6 +178,7 @@ async function main() {
     report.rounds = review.rounds.length;
     report.referenceMatches = semantic.observations.filter(row => row.status === 'correct').length;
     report.referenceBoundaryMatches = semantic.boundaries.filter(row => row.matchedRound).length;
+    report.endsConfirmedAtSettlement = audit.rounds.filter(round => round.outcomeEvidence === 'winner-badge').length;
     report.needsReview = Object.fromEntries(Object.entries(audit.needsReview).map(([key, rows]) => [key, rows.length]));
     report.study = study;
     report.checks.push({ label: 'Reference matches and full round inventory', passed: !needsReplay() });

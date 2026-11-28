@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { classifyRoundScreen } from './round-screen.mjs';
+import { classifyExtraResultOverlay } from './extra-result-overlays.mjs';
 import { findDiscardAnimation } from './discard-animation.mjs';
 import { observeSidePanels } from './side-observations.mjs';
+import { readTopObservations } from './top-observations.mjs';
+import { observeActionPrompts } from './action-prompts.mjs';
 
 const WIDTH = 1150;
 const HEIGHT = 720;
@@ -359,7 +362,7 @@ function bottomMelds(frame, screenHasChrome) {
 }
 
 function result(frame) {
-  const confirmed = classifyRoundScreen(frame);
+  const confirmed = classifyRoundScreen(frame) ?? classifyExtraResultOverlay(frame);
   if (confirmed) return confirmed;
   const scorePanel = colored(frame, 40, 106, 1075, 24, red, 7) > 0.6 && colored(frame, 15, 105, 11, 554, red, 7) > 0.52 && colored(frame, 45, 440, 1050, 15, red, 7) > 0.58;
   if (scorePanel) return { outcome: null, badgeBounds: null, kind: 'score-panel', bounds: frame.bounds(15, 98, 1120, 581) };
@@ -415,7 +418,8 @@ export function recognizeFrame(input) {
   const settlement = frame ? result(frame) : null;
   const boardVisible = Boolean(frame && !settlement && colored(frame, 62, 14, 84, 39, red) > 0.47 && colored(frame, 765, 16, 19, 28, orange) > 0.35);
   const timer = boardVisible ? timerVisual(frame) : null;
-  const overlay = boardVisible && actionOverlay(frame);
+  const prompts = boardVisible ? observeActionPrompts(frame) : null;
+  const overlay = Boolean(prompts) || (boardVisible && actionOverlay(frame));
   const screenHasChrome = input.height - HEIGHT * input.width / WIDTH > 4;
   const raised = boardVisible && findDiscardAnimation(frame);
   const discardAnimation = raised ? {
@@ -429,10 +433,11 @@ export function recognizeFrame(input) {
   }
   const seats = POSITIONS.map((position, index) => {
     const bottom = position === 'bottom';
-    const side = boardVisible && (position === 'left' || position === 'right') ? observeSidePanels(frame, position) : null;
+    const display = !boardVisible || bottom ? null : position === 'top' ? readTopObservations(frame)
+      : observeSidePanels(frame, position);
     const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
     const concealedCount = bottom ? observedHand?.length ?? null
-      : position === 'top' && boardVisible ? topBacks(frame) : side?.concealedCount ?? null;
+      : position === 'top' && boardVisible ? topBacks(frame) : display?.concealedCount ?? null;
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
     observedHand?.forEach((tile, i) => {
@@ -443,10 +448,10 @@ export function recognizeFrame(input) {
     row?.out.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/discards/${i}`, reason: 'unknown' });
     });
-    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : side?.melds ?? null;
+    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : display?.melds ?? null;
     if (concealedCount === null) issues.push({ path: `${prefix}/concealedCount`, reason: 'unknown' });
     if (melds === null) issues.push({ path: `${prefix}/melds`, reason: 'unknown' });
-    const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : side?.flowers ?? null;
+    const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : display?.flowers ?? null;
     if (observedFlowers === null) issues.push({ path: `${prefix}/flowers`, reason: 'unknown' });
     observedFlowers?.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/flowers/${i}`, reason: 'unknown' });
@@ -458,10 +463,10 @@ export function recognizeFrame(input) {
       discards: row?.out ?? null,
       melds,
       flowers: observedFlowers,
-      ...(side ? {
-        visibleMeldGroups: side.visibleMeldGroups,
-        flowerDisplay: side.flowerDisplay,
-        panelBounds: side.bounds,
+      ...(display ? {
+        visibleMeldGroups: display.visibleMeldGroups,
+        flowerDisplay: display.flowerDisplay,
+        panelBounds: display.bounds,
       } : {}),
     };
   });
@@ -479,13 +484,19 @@ export function recognizeFrame(input) {
     activeSeat: timer?.seat ?? null,
     remainingTiles,
     countdownSeconds: timer?.digit != null ? Number(timer.digit) : null,
-    actionPrompts: overlay ? { visible: true, bounds: frame.bounds(85, 427, 1000, 123), labels: null } : null,
+    actionPrompts: prompts ?? (overlay ? {
+      visible: true, bounds: frame.bounds(85, 427, 1000, 123), labels: null,
+    } : null),
     discardMarker: boardVisible ? marker(frame, timer) : null,
     discardAnimation,
     settlement,
     seats,
     issues,
   };
+  for (const [index, button] of (prompts?.buttons ?? []).entries()) {
+    if (button.label === null) issues.push({ path: '/actionPrompts/buttons/' + index + '/label', reason: 'unknown' });
+    if (button.enabled === null) issues.push({ path: '/actionPrompts/buttons/' + index + '/enabled', reason: 'unknown' });
+  }
   for (const key of ['roundWind', 'roundDealerWind', 'seatWind', 'activeSeat', 'remainingTiles', 'countdownSeconds', 'actionPrompts', 'discardMarker', 'settlement']) {
     if (state[key] === null) issues.push({ path: `/${key}`, reason: 'unknown' });
   }

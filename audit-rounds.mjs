@@ -19,6 +19,7 @@ export function auditRounds(document) {
     const spanMs = last.source.timeMs - first.source.timeMs;
     return {
       ...round, firstObserved: first.source, lastObserved: last.source, spanMs,
+      outcomeEvidence: round.end ? last.state.settlement?.kind ?? 'recorded-terminal' : null,
       flags: [
         ...(!round.start ? ['missing-start'] : []),
         ...(!round.end ? ['missing-end'] : []),

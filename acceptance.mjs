@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
-import { applyCorrection } from './snapshot.mjs';
+import { checkCorrectionRoundTrip } from './correction-check.mjs';
 import { auditRounds } from './audit-rounds.mjs';
 import { measureCoverage } from './coverage-report.mjs';
-import { evaluateReferences, valueAt } from './evaluate-references.mjs';
+import { evaluateReferences } from './evaluate-references.mjs';
 
 const { values } = parseArgs({ options: {
   image: { type: 'string' }, video: { type: 'string' }, references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
@@ -92,21 +92,10 @@ async function run() {
   }
 
   await check('Correction preserves original evidence and is independently readable', async () => {
-    const original = docs.image;
-    assert(original, 'Image analysis output is unavailable.');
-    const snapshot = original.snapshots[0];
-    const position = snapshot.state.seats.findIndex(seat => seat.concealedCount === null);
-    assert(position >= 0, 'No unresolved concealed count is available for the test correction.');
-    const path = '/seats/' + position + '/concealedCount';
-    const corrected = applyCorrection(original, {
-      sequence: snapshot.sequence, path, value: 13, reason: 'Synthetic correction for round-trip verification only.',
-    });
-    const saved = await write('correction-test', corrected);
-    const reopened = readSnapshotDocument(await readFile(saved, 'utf8'));
-    assert.deepEqual(reopened.snapshots[0].source, snapshot.source);
-    assert.equal(valueAt(snapshot.state, path), null);
-    assert.equal(valueAt(reopened.snapshots[0].state, path), 13);
-    assert.equal(reopened.revisions.at(-1).before, null);
+    const corrected = checkCorrectionRoundTrip(docs.image);
+    const saved = await write('correction-test', corrected.document);
+    assert.deepEqual(readSnapshotDocument(await readFile(saved, 'utf8')), corrected.document);
+    result.correction = corrected.proof;
   });
 
   await check('Source-frame coverage', () => {

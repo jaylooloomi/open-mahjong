@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyCorrection, buildSnapshotDocument, emptyState } from './snapshot.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
+import { checkCorrectionRoundTrip } from './correction-check.mjs';
 
 function still() {
   return buildSnapshotDocument({
@@ -40,4 +41,14 @@ test('the reader accepts visible side observations and rejects malformed image e
   assert.equal(readSnapshotDocument(video), video);
   state.seats[1].flowerDisplay = 'true';
   assert.throws(() => readSnapshotDocument(video), /Invalid seat/);
+});
+test('synthetic correction still verifies when all concealed counts are visible', () => {
+  const input = still();
+  const { seats } = input.snapshots[0].state;
+  seats.forEach(seat => { seat.concealedCount = 13; });
+  seats[0].hand = ['1m', null, '3m'];
+  assert.deepEqual(checkCorrectionRoundTrip(input).proof, {
+    synthetic: true, path: '/seats/0/hand/1', before: null, after: 'E',
+  });
+  assert.deepEqual(seats[0].hand, ['1m', null, '3m']);
 });

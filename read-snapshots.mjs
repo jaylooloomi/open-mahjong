@@ -46,6 +46,14 @@ export function readSnapshotDocument(input) {
     check(animation == null || (positions.includes(animation.position) &&
       (animation.tile == null || typeof animation.tile === 'string') &&
       (animation.bounds == null || bounds(animation.bounds))), 'Invalid discard animation.');
+    const prompts = state.actionPrompts;
+    check(prompts == null || (typeof prompts.visible === 'boolean' &&
+      (prompts.labels == null || (Array.isArray(prompts.labels) && prompts.labels.every(label => typeof label === 'string'))) &&
+      (prompts.bounds == null || bounds(prompts.bounds)) &&
+      (prompts.buttons == null || (Array.isArray(prompts.buttons) && prompts.buttons.every(button =>
+        ['action', 'control'].includes(button?.kind) && (button.label === null || typeof button.label === 'string') &&
+        (button.enabled === null || typeof button.enabled === 'boolean') && bounds(button.bounds))))),
+    'Invalid action prompt.');
     bySequence.set(sequence, item);
     previous = item;
   }

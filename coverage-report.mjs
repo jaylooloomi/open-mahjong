@@ -32,7 +32,7 @@ export function measureCoverage(input) {
   }
   for (const key of shared) register('/' + key, 'table', state => state[key]);
   for (const [index, position] of ['bottom', 'left', 'top', 'right'].entries()) {
-    const keys = index === 1 || index === 3 ? [...personal, ...sideFields] : personal;
+    const keys = index === 0 ? personal : [...personal, ...sideFields];
     for (const key of keys) register('/seats/' + index + '/' + key, position, state => state.seats[index][key]);
   }
 

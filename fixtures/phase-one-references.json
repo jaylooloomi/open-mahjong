@@ -522,6 +522,174 @@
       "toMs": 1240300,
       "path": "/seats/3/concealedCount",
       "expected": null
+    },
+    {
+      "input": "image",
+      "path": "/seats/2/concealedCount",
+      "expected": 13
+    },
+    {
+      "input": "image",
+      "path": "/seats/2/visibleMeldGroups",
+      "expected": 1
+    },
+    {
+      "input": "image",
+      "path": "/seats/2/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "video",
+      "fromMs": 226019,
+      "toMs": 226539,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "碰"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 269227,
+      "toMs": 269747,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "聽"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 362677,
+      "toMs": 363197,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "補槓"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 1310241,
+      "toMs": 1310761,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "吃"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 2025687,
+      "toMs": 2026207,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "補聽"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 2411052,
+      "toMs": 2411572,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "吃",
+        "碰"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 2803944,
+      "toMs": 2804464,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "自摸"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 2933569,
+      "toMs": 2934089,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "槓"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 3834408,
+      "toMs": 3834928,
+      "path": "/actionPrompts/labels",
+      "expected": [
+        "碰",
+        "胡"
+      ]
+    },
+    {
+      "input": "video",
+      "fromMs": 391302,
+      "toMs": 392102,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 1274690,
+      "toMs": 1275490,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 2248397,
+      "toMs": 2249197,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 3166277,
+      "toMs": 3167077,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 4101699,
+      "toMs": 4102499,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 2345967,
+      "toMs": 2346767,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 3357816,
+      "toMs": 3358616,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 3605509,
+      "toMs": 3606309,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 3835684,
+      "toMs": 3836484,
+      "path": "/settlement/outcome",
+      "expected": "win"
+    },
+    {
+      "input": "video",
+      "fromMs": 4262624,
+      "toMs": 4263424,
+      "path": "/settlement/outcome",
+      "expected": "win"
     }
   ],
   "rounds": [
