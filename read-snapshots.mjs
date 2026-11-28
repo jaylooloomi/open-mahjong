@@ -38,7 +38,12 @@ export function readSnapshotDocument(input) {
         (seat.visibleMeldGroups == null || (Number.isInteger(seat.visibleMeldGroups) &&
           seat.visibleMeldGroups >= 0 && seat.visibleMeldGroups <= 5)) &&
         (seat.flowerDisplay == null || typeof seat.flowerDisplay === 'boolean') &&
-        (seat.panelBounds == null || bounds(seat.panelBounds))) &&
+        (seat.panelBounds == null || bounds(seat.panelBounds)) &&
+        (seat.visibleMeldFaces == null || (Array.isArray(seat.visibleMeldFaces) &&
+          seat.visibleMeldFaces.every(group => Number.isInteger(group?.groupIndex) && group.groupIndex >= 0 &&
+            group.groupIndex < 5 && typeof group.sizeConfirmed === 'boolean' &&
+            Array.isArray(group.faces) && group.faces.length >= 1 && group.faces.length <= 4 &&
+            group.faces.every(face => face === null || typeof face === 'string'))))) &&
       Array.isArray(state.issues) && state.issues.every(issue => typeof issue?.path === 'string' &&
         ['unknown', 'hidden', 'occluded', 'unsupported', 'uncertain'].includes(issue.reason)),
       'Invalid seat state or issue marker.');

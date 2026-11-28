@@ -4,6 +4,7 @@ import { classifyRoundScreen } from './round-screen.mjs';
 import { classifyExtraResultOverlay } from './extra-result-overlays.mjs';
 import { findDiscardAnimation } from './discard-animation.mjs';
 import { observeSidePanels } from './side-observations.mjs';
+import { observeSideMeldFaces } from './side-meld-faces.mjs';
 import { readTopObservations } from './top-observations.mjs';
 import { observeActionPrompts } from './action-prompts.mjs';
 
@@ -438,6 +439,8 @@ export function recognizeFrame(input) {
     const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
     const concealedCount = bottom ? observedHand?.length ?? null
       : position === 'top' && boardVisible ? topBacks(frame) : display?.concealedCount ?? null;
+    const faces = display && (position === 'left' || position === 'right')
+      ? observeSideMeldFaces(frame, position, display.visibleMeldGroups) : [];
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
     observedHand?.forEach((tile, i) => {
@@ -467,6 +470,9 @@ export function recognizeFrame(input) {
         visibleMeldGroups: display.visibleMeldGroups,
         flowerDisplay: display.flowerDisplay,
         panelBounds: display.bounds,
+        ...(position === 'left' || position === 'right' ? {
+          visibleMeldFaces: faces.length ? faces : display.visibleMeldGroups === 0 ? [] : null,
+        } : {}),
       } : {}),
     };
   });
@@ -512,7 +518,7 @@ export function recognizeFrame(input) {
       roundResult: settlement?.outcome ?? null,
       visualChangeKey: boardVisible || settlement ? badgeArt(frame, overlay, settlement) : null,
     },
-    evidence: frame ? { profile: PROFILE, recognitionRevision: 3, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
+    evidence: frame ? { profile: PROFILE, recognitionRevision: 4, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
   };
 }
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { probeMedia } from './media.mjs';
+import { prepareLocalProfiles } from './prepare-profiles.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { checkCorrectionRoundTrip } from './correction-check.mjs';
 import { auditRounds } from './audit-rounds.mjs';
@@ -50,16 +51,8 @@ async function run() {
   });
 
   await check('Local visual profile is available', async () => {
-    const profile = new URL('./vision-templates.local.json', import.meta.url);
-    try {
-      await access(profile);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      const builder = fileURLToPath(new URL('./build-vision-profile.mjs', import.meta.url));
-      const build = spawnSync(process.execPath, [builder, values.video], { encoding: 'utf8' });
-      assert.equal(build.status, 0, build.error?.message ?? build.stderr);
-      await access(profile);
-    }
+    result.profiles = await prepareLocalProfiles(values.video);
+    assert(result.profiles.base, 'The base visual profile is missing.');
   });
 
   const { analyze } = await import('./analyze.mjs');

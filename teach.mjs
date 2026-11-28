@@ -90,6 +90,26 @@ function stableVisibleGroups(bySequence, round) {
     row.lastObserved.timeMs - row.firstObserved.timeMs >= 500);
 }
 
+function partialFaceExamples(bySequence, round) {
+  const found = new Map();
+  for (let sequence = round.firstSnapshot; sequence <= round.lastSnapshot; sequence++) {
+    const snapshot = bySequence.get(sequence);
+    for (const seat of snapshot.state.seats) {
+      for (const group of seat.visibleMeldFaces ?? []) {
+        if (!group.faces.some(Boolean) || group.sizeConfirmed) continue;
+        const key = JSON.stringify([seat.position, group.groupIndex, group.faces]);
+        const previous = found.get(key);
+        if (!previous) found.set(key, {
+          position: seat.position, groupIndex: group.groupIndex,
+          faces: group.faces, source: snapshot.source, repeated: false,
+        });
+        else if (snapshot.source.timeMs - previous.source.timeMs >= 500) previous.repeated = true;
+      }
+    }
+  }
+  return [...found.values()].filter(row => row.repeated);
+}
+
 function visiblePromptExamples(bySequence, round) {
   const observed = new Map();
   for (let sequence = round.firstSnapshot; sequence <= round.lastSnapshot; sequence++) {
@@ -138,6 +158,7 @@ export function buildTeachingReview(document) {
         handShape: { status: 'unknown', reason: '影片輸出未提供足以驗證胡牌牌型的完整手牌與副露。' },
         visibleGroupExamples: stableVisibleGroups(bySequence, round),
         visiblePromptExamples: visiblePromptExamples(bySequence, round),
+        partialFaceExamples: partialFaceExamples(bySequence, round),
         topic: round.outcome === 'win' ? 'normal-win' : round.outcome === 'draw' ? 'draw' : null,
       };
     }),

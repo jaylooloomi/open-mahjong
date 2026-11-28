@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,8 @@ import { measureCoverage } from './coverage-report.mjs';
 import { checkCorrectionRoundTrip } from './correction-check.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
 import { probeMedia } from './media.mjs';
+import { prepareLocalProfiles } from './prepare-profiles.mjs';
+import { SIDE_MELD_SOURCE_SHA256 } from './side-meld-faces.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { buildPractice, buildTeachingReview } from './teach.mjs';
 
@@ -102,13 +104,7 @@ async function main() {
 
     if (values['scan-dir']) {
       await step('Refresh source screenshot with local recognition settings', async () => {
-        try {
-          await access(new URL('./vision-templates.local.json', import.meta.url));
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-          const built = await launch('build-vision-profile.mjs', [values.video]);
-          assert.equal(built, 0, 'Could not build the local visual profile.');
-        }
+        report.profiles = await prepareLocalProfiles(values.video);
         const { analyze } = await import('./analyze.mjs');
         const { document } = await analyze(values.image, { kind: 'image' });
         docs.image = document;
@@ -117,6 +113,15 @@ async function main() {
     await step('Synthetic correction preserves original evidence', () => {
       report.correction = checkCorrectionRoundTrip(docs.image).proof;
     });
+    if (docs.video.source.sha256 === SIDE_MELD_SOURCE_SHA256) {
+      await step('Side meld faces: independent source holdout', async () => {
+        const { verifySideFaces } = await import('./verify-side-faces.mjs');
+        const validated = await verifySideFaces(values.video);
+        await save('side-face-validation.json', validated);
+        report.sideFaceValidation = { ...validated.counts, passed: validated.passed };
+        assert(validated.passed, 'Independent side-face checks failed.');
+      });
+    }
     const reference = JSON.parse(await readFile(values.references, 'utf8'));
     let audit = auditRounds(docs.video);
     let semantic = evaluateReferences(docs, reference);

@@ -82,6 +82,13 @@ function roundPanel(round, index, lessons) {
     '<li><div><strong>' + escape(positions[example.position] ?? '位置未知') + ' · ' +
     escape(groups[example.type] ?? '牌組') + '</strong>' + tiles(example.tiles) + '</div>' +
     seekButton('跳至牌組', example.firstObserved) + '</li>').join('');
+  const faces = round.partialFaceExamples ?? [];
+  const partialSection = faces.length
+    ? '<h4>部分可見牌面</h4><p class="muted small">這些畫面可看見牌面。完整組別與是否有疊牌仍待核對。</p>' +
+      '<ul class="examples">' + faces.map(example =>
+        '<li><div><strong>' + escape(positions[example.position] ?? '位置未知') +
+        '</strong>' + tiles(example.faces) + '</div>' + seekButton('跳至牌面', example.source) + '</li>').join('') + '</ul>'
+    : '';
   const promptExamples = round.visiblePromptExamples ?? [];
   const promptList = promptExamples.map(example =>
     '<li><strong>' + escape(example.labels.join('、')) + '</strong>' +
@@ -98,7 +105,7 @@ function roundPanel(round, index, lessons) {
     escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
     '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
     (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
-    promptSection + uncertainty +
+    partialSection + promptSection + uncertainty +
     (lesson ? '<div class="rule-note"><strong>' + escape(topics[lesson.id]) + '</strong><p>' +
       escape(lesson.text) + '</p><small>' + escape(lesson.source) + '</small></div>' : '') +
     (handShape?.reason ? '<p class="muted small">' + escape(handShape.reason) + '</p>' : '') + '</section>';

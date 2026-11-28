@@ -31,7 +31,8 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   for (const name of ['round-audit', 'reference-report', 'review', 'practice', 'replay-report', 'coverage-report']) {
     await writeFile(file(name + '.json'), '{}\n');
   }
-  await writeFile(file('study.html'), '<p>Ready</p>\n');
+  const studyHtml = '<video id="source-video" src="' + encodeURIComponent('範例.mp4') + '"></video>\n';
+  await writeFile(file('study.html'), studyHtml);
   const report = file('delivery-report.json');
   await writeFile(report, '{"passed":false,"checks":[{"passed":false}]}\n');
   const catalog = openCatalog(file('library.sqlite'));
@@ -50,6 +51,11 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   await assert.rejects(sealDelivery(root, media), /Original video snapshot bytes/);
   await writeFile(file('video-snapshots.json'), originals.video);
 
+  await writeFile(file('study.html'), '<video id="source-video" src="' +
+    encodeURIComponent('範例.png') + '"></video>');
+  await assert.rejects(sealDelivery(root, media), /points to a different source video/);
+  await writeFile(file('study.html'), studyHtml);
+
   const summary = await sealDelivery(root, media);
   assert.equal(summary.files, 13);
   assert.deepEqual(summary.snapshots, { image: 1, video: 1 });
@@ -62,7 +68,7 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   await assert.rejects(verifyDelivery(root, { video: media.image }), /original video does not match/);
   await writeFile(file('study.html'), '<p>Other</p>\n');
   await assert.rejects(verifyDelivery(root), /changed since sealing: study\.html/);
-  await writeFile(file('study.html'), '<p>Ready</p>\n');
+  await writeFile(file('study.html'), studyHtml);
 
   const manifest = JSON.parse(manifestText);
   manifest.files['../outside.json'] = manifest.files['study.html'];

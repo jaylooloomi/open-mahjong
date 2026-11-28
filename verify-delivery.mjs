@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { link, lstat, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 
@@ -21,7 +21,7 @@ const required = [
   'library-backup.sqlite',
   'library-restored.sqlite',
 ];
-const optional = ['replay-report.json', 'coverage-report.json'];
+const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json'];
 const sha256 = /^[a-f0-9]{64}$/u;
 const applicationId = 0x4d4a5343;
 
@@ -146,6 +146,21 @@ async function checkBundle(directory, files, media) {
         throw new Error('The original ' + kind + ' does not match the source SHA-256.');
       }
       sourceMediaChecked.push(kind);
+    }
+  }
+  if (media.video) {
+    const studyPath = join(directory, 'study.html');
+    const html = await readFile(studyPath, 'utf8');
+    const videoTag = /<video\b[^>]*\bid="source-video"[^>]*>/iu.exec(html)?.[0];
+    const source = /\bsrc="([^"]+)"/u.exec(videoTag ?? '')?.[1];
+    if (!source) throw new Error('The study page does not declare a media source.');
+    const mediaUrl = new URL(source.replaceAll('&#39;', "'").replaceAll('&amp;', '&'), pathToFileURL(studyPath));
+    if (mediaUrl.protocol !== 'file:' || mediaUrl.hostname !== '') {
+      throw new Error('The study page media source is not a local file.');
+    }
+    const [linked, supplied] = await Promise.all([realpath(fileURLToPath(mediaUrl)), realpath(media.video)]);
+    if (linked !== supplied && (await digest(linked)).sha256 !== documents.video.source.sha256) {
+      throw new Error('The study page points to a different source video.');
     }
   }
   if (report.rounds != null && report.rounds !== documents.video.rounds) {
