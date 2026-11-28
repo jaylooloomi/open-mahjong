@@ -107,6 +107,36 @@
       "toMs": 119600,
       "path": "/discardAnimation/tile",
       "expected": "E"
+    },
+    {
+      "input": "image",
+      "path": "/seats/1/concealedCount",
+      "expected": 11
+    },
+    {
+      "input": "image",
+      "path": "/seats/1/visibleMeldGroups",
+      "expected": 2
+    },
+    {
+      "input": "image",
+      "path": "/seats/1/flowerDisplay",
+      "expected": false
+    },
+    {
+      "input": "image",
+      "path": "/seats/3/concealedCount",
+      "expected": 7
+    },
+    {
+      "input": "image",
+      "path": "/seats/3/visibleMeldGroups",
+      "expected": 3
+    },
+    {
+      "input": "image",
+      "path": "/seats/3/flowerDisplay",
+      "expected": true
     }
   ],
   "rounds": [

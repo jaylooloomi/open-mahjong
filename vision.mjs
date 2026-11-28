@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { classifyRoundScreen } from './round-screen.mjs';
 import { findDiscardAnimation } from './discard-animation.mjs';
+import { observeSidePanels } from './side-observations.mjs';
 
 const WIDTH = 1150;
 const HEIGHT = 720;
@@ -428,8 +429,10 @@ export function recognizeFrame(input) {
   }
   const seats = POSITIONS.map((position, index) => {
     const bottom = position === 'bottom';
+    const side = boardVisible && (position === 'left' || position === 'right') ? observeSidePanels(frame, position) : null;
     const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
-    const concealedCount = bottom ? observedHand?.length ?? null : position === 'top' && boardVisible ? topBacks(frame) : null;
+    const concealedCount = bottom ? observedHand?.length ?? null
+      : position === 'top' && boardVisible ? topBacks(frame) : side?.concealedCount ?? null;
     const prefix = `/seats/${index}`;
     if (observedHand === null) issues.push({ path: `${prefix}/hand`, reason: boardVisible && !bottom ? 'hidden' : 'unknown' });
     observedHand?.forEach((tile, i) => {
@@ -440,10 +443,10 @@ export function recognizeFrame(input) {
     row?.out.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/discards/${i}`, reason: 'unknown' });
     });
-    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : null;
+    const melds = bottom && boardVisible ? bottomMelds(frame, screenHasChrome) : side?.melds ?? null;
     if (concealedCount === null) issues.push({ path: `${prefix}/concealedCount`, reason: 'unknown' });
     if (melds === null) issues.push({ path: `${prefix}/melds`, reason: 'unknown' });
-    const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : null;
+    const observedFlowers = boardVisible && bottom && !overlay ? bottomFlowers(frame) : side?.flowers ?? null;
     if (observedFlowers === null) issues.push({ path: `${prefix}/flowers`, reason: 'unknown' });
     observedFlowers?.forEach((tile, i) => {
       if (tile === null) issues.push({ path: `${prefix}/flowers/${i}`, reason: 'unknown' });
@@ -455,6 +458,11 @@ export function recognizeFrame(input) {
       discards: row?.out ?? null,
       melds,
       flowers: observedFlowers,
+      ...(side ? {
+        visibleMeldGroups: side.visibleMeldGroups,
+        flowerDisplay: side.flowerDisplay,
+        panelBounds: side.bounds,
+      } : {}),
     };
   });
   const discardCounts = seats.map(({ discards }, index) => issues.some(issue => issue.path === `/seats/${index}/discards`) ? null : discards?.length ?? null);
