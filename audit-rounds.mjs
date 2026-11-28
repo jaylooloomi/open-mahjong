@@ -54,7 +54,8 @@ export function auditRounds(document) {
       origin.timeMs - lastPlayed.source.timeMs <= 60000 && wall - lastPlayed.wall >= 12) {
       pendingSetup ??= { source: origin, wall, previousPlay: lastPlayed };
     }
-    if (pendingSetup && total > 0) {
+    const visibleAnimation = ['bottom','left','top','right'].includes(state.discardAnimation?.position);
+    if (pendingSetup && (total > 0 || visibleAnimation)) {
       if (total <= 3 && wall >= Math.max(53, pendingSetup.wall - 5)) {
         setupCandidates.push({ ...pendingSetup, firstObservedDiscard: origin, roundId: null });
         lastPlayed = null;

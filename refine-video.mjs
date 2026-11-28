@@ -59,7 +59,7 @@ export async function refineVideo(document, original, { workers = 4, onWindow } 
     const { state, source, evidence, signals } = snapshot;
     timeline.push({
       state, source, evidence, retain: true,
-      signals: { ...signals, roundResult: signals?.roundResult ?? state.settlement?.outcome },
+      signals: { ...signals, retainedBoundary: true, roundResult: signals?.roundResult ?? state.settlement?.outcome },
     });
   }
 

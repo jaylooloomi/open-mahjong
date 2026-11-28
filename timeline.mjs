@@ -43,6 +43,7 @@ export function createTimeline() {
   let firstDiscardSeen = false;
   let lastPlayedWall = null;
   let freshSetup = null;
+  let lastVerifiedEmpty = null;
   let finished = false;
 
   function openRound(source) {
@@ -118,8 +119,12 @@ export function createTimeline() {
       freshSetup = null;
     }
 
-    const explicitStart = signals.firstDiscard === true && !firstDiscardSeen;
-    const inferredStart = !activeRound && previous?.allEmpty && anyDiscard && !result;
+    const explicitStart = signals.firstDiscard === true && !firstDiscardSeen &&
+      (!signals.retainedBoundary || !activeRound);
+    const animationFollowsEmpty = hasDiscardAnimation && lastVerifiedEmpty !== null &&
+      source.timeMs - lastVerifiedEmpty.timeMs <= 4000;
+    const inferredStart = !activeRound && !result && anyDiscard &&
+      (previous?.allEmpty || animationFollowsEmpty);
     const start = explicitStart || inferredStart;
 
     if (start) {
@@ -156,6 +161,8 @@ export function createTimeline() {
       terminalSeen = true;
       freshSetup = null;
     }
+    if (result || anyDiscard) lastVerifiedEmpty = null;
+    else if (allEmpty && state.observation === 'table') lastVerifiedEmpty = source;
     firstDiscardSeen = signals.firstDiscard === true;
     previous = observation;
   }
@@ -173,7 +180,9 @@ export function resegmentVideoDocument(document) {
   if (document.source?.kind !== 'video') throw new Error('Round segmentation requires a video document.');
   const timeline = createTimeline();
   for (const { source, state, signals, evidence } of document.snapshots) {
-    timeline.push({ source, state, signals, evidence, retain: true });
+    timeline.push({ source, state, evidence, retain: true,
+      signals: { ...signals, retainedBoundary: true, roundResult: signals?.roundResult ?? state.settlement?.outcome },
+    });
   }
   return { ...document, ...timeline.finish() };
 }

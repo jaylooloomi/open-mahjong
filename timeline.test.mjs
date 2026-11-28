@@ -85,3 +85,17 @@ test('a confirmed first discard animation opens a round before a claimed tile ca
   assert.equal(rounds[0].start.frameIndex, 3);
   assert.equal(snapshots.find(item => item.source.frameIndex === 3).state.seats[2].discards.length, 0);
 });
+test('a confirmed opening animation bridges a brief obscured setup', () => {
+  const timeline = createTimeline();
+  const origins = [
+    [0, state(0), {}], [300, emptyState(), { gap: true }],
+    [1500, { ...state(0), discardAnimation: { position: 'top', tile: '1s' } }, {}],
+    [3000, state(1), { firstDiscard: true, retainedBoundary: true }],
+    [4000, state(1), { roundResult: 'win' }],
+  ];
+  origins.forEach(([timeMs, state, signals], frameIndex) => timeline.push({ source: { timeMs, frameIndex }, state, signals }));
+  const { rounds } = timeline.finish();
+  assert.equal(rounds.length, 1);
+  assert.equal(rounds[0].start.timeMs, 1500);
+  assert.equal(rounds[0].outcome, 'win');
+});
