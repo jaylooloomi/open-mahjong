@@ -111,6 +111,13 @@ function roundPanel(round, index, lessons) {
     (handShape?.reason ? '<p class="muted small">' + escape(handShape.reason) + '</p>' : '') + '</section>';
 }
 
+function practiceChoices(answer, labels) {
+  const buttons = Object.entries(labels).map(([status, label]) =>
+    '<button type="button" data-choice="' + escape(status) + '" aria-pressed="false">' +
+      escape(label) + '</button>').join('');
+  return '<div class="practice-choices" role="group" aria-label="選擇判斷" data-answer="' +
+    escape(answer.status) + '">' + buttons + '</div><p class="practice-feedback small" role="status"></p>';
+}
 function practiceCard(exercise, index) {
   if (exercise.call) {
     const { title, call, answer } = exercise;
@@ -120,7 +127,7 @@ function practiceCard(exercise, index) {
       escape(positions[call.discardedBy] ?? '') + '</p>' + tiles([call.discardedTile]) : '';
     return '<article class="exercise"><span class="exercise-index">練習 ' + (index + 1) +
       '</span><h3>' + escape(title) + '</h3><p class="muted small">選用的手牌</p>' +
-      tiles(call.handTiles) + declared + discarded +
+      tiles(call.handTiles) + declared + discarded + practiceChoices(answer, labels) +
       '<details><summary>查看解答</summary><div class="answer"><strong>' +
       escape(labels[answer.status] ?? '結果未知') + '</strong><p>' + escape(answer.explanation) +
       '</p></div></details></article>';
@@ -131,6 +138,7 @@ function practiceCard(exercise, index) {
   return '<article class="exercise"><span class="exercise-index">練習 ' + (index + 1) + '</span><h3>' +
     escape(exercise.title) + '</h3><p class="muted small">手牌</p>' + tiles(exercise.concealed) +
     (exercise.melds.length ? '<p class="muted small">已副露</p>' + groupList(exercise.melds) : '') +
+    practiceChoices(exercise.answer, labels) +
     '<details><summary>查看解答</summary><div class="answer"><strong>' +
     escape(labels[exercise.answer.status] ?? '結果未知') + '</strong><p>' +
     escape(answerReasons[exercise.answer.reason] ?? '請參照這題列出的牌組。') + '</p>' +
@@ -202,6 +210,13 @@ const styles = `
   .exercise-index{color:var(--accent);font-size:.84rem;font-weight:700}
   .exercise h3{margin:.13rem 0 .5rem}
   .exercise>.small{margin:.45rem 0 .25rem}
+  .practice-choices{display:flex;flex-wrap:wrap;gap:.32rem;margin-top:.75rem}
+  .practice-choices button{background:#fffefa;color:#105a44;border:1px solid #759989;border-radius:6px;
+    font:inherit;font-size:.82rem;cursor:pointer;min-height:38px;padding:.25rem .46rem}
+  .practice-choices button[aria-pressed="true"]{background:#dcefe4;border-color:#126046;font-weight:650}
+  .practice-feedback{min-height:1.45rem;margin-top:.3rem}
+  .practice-feedback[data-correct="true"]{color:#105a44}
+  .practice-feedback[data-correct="false"]{color:#7a3020}
   details{margin-top:.8rem;border-top:1px solid var(--line)}
   summary{cursor:pointer;color:#105a44;font-weight:700;padding:.46rem .1rem}
   .answer{background:#edf3eb;border-radius:6px;padding:.6rem .7rem}
@@ -244,6 +259,18 @@ const behavior = `
     pending = button.dataset;
     status.textContent = player.readyState === 0 ? '正在載入原影片…' : '';
     jump();
+  });
+  document.querySelector('.practice-grid').addEventListener('click', event => {
+    const choice = event.target.closest('button[data-choice]');
+    if (!choice) return;
+    const group = choice.closest('.practice-choices');
+    for (const button of group.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button === choice));
+    }
+    const correct = choice.dataset.choice === group.dataset.answer;
+    const message = group.nextElementSibling;
+    message.dataset.correct = String(correct);
+    message.textContent = correct ? '判斷正確。' : '可以再試一次。';
   });
   player.addEventListener('loadedmetadata', () => {
     problem.hidden = true;

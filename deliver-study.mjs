@@ -12,6 +12,7 @@ import { measureCoverage } from './coverage-report.mjs';
 import { checkCorrectionRoundTrip } from './correction-check.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
 import { probeMedia } from './media.mjs';
+import { selectLocalMedia } from './local-media.mjs';
 import { prepareLocalProfiles } from './prepare-profiles.mjs';
 import { SIDE_MELD_SOURCE_SHA256 } from './side-meld-faces.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
@@ -20,7 +21,7 @@ import { buildPractice, buildTeachingReview } from './teach.mjs';
 const { values } = parseArgs({ options: {
   image: { type: 'string' }, video: { type: 'string' }, 'scan-dir': { type: 'string' },
   references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
-  output: { type: 'string', default: 'output/deliveries' },
+  output: { type: 'string', default: 'output/deliveries' }, help: { type: 'boolean' },
 } });
 
 function runNode(args, label, cwd = process.cwd()) {
@@ -43,7 +44,12 @@ async function hash(path) {
 }
 
 async function main() {
-  assert(values.image && values.video, 'Specify --image and --video.');
+  if (values.help) {
+    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <complete scan>] [--output <directory>]');
+    console.log('With one image and one video in doc, the source paths are optional.');
+    return;
+  }
+  Object.assign(values, await selectLocalMedia(values));
   const parent = resolve(values.output);
   await mkdir(parent, { recursive: true });
   const directory = await mkdtemp(join(parent, 'study-'));
