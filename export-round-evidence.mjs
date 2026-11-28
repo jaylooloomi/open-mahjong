@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildVideoSeekIndex, decodeVideo, mediaToolPath } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
+import { reviewRevealExamples } from './review-reveals.mjs';
 
 const { values } = parseArgs({ options: {
   input: { type: 'string' }, video: { type: 'string' }, output: { type: 'string' },
-  round: { type: 'string', multiple: true },
+  round: { type: 'string', multiple: true }, reveals: { type: 'string' },
 } });
 
 function png(frame) {
@@ -32,7 +33,7 @@ async function sourceHash(path) {
 
 async function main() {
   if (!values.input || !values.video || !values.output) {
-    throw new Error('Usage: node export-round-evidence.mjs --input <snapshots.json> --video <source> --output <directory> [--round <id>]');
+    throw new Error('Usage: node export-round-evidence.mjs --input <snapshots.json> --video <source> --output <directory> [--round <id>] [--reveals <post-round-reveals.json>]');
   }
   const video = readSnapshotDocument(await readFile(values.input, 'utf8'));
   if (video.source.kind !== 'video' || video.source.sha256 !== await sourceHash(values.video)) {
@@ -42,6 +43,15 @@ async function main() {
   if (!selected.length || (values.round && values.round.some(id => !selected.some(round => round.id === id)))) {
     throw new Error('One or more requested round IDs were not found.');
   }
+  const revealSources = new Map();
+  if (values.reveals !== undefined) {
+    const supplement = JSON.parse(await readFile(values.reveals, 'utf8'));
+    if (!supplement) throw new Error('A post-result reveal supplement is required.');
+    reviewRevealExamples(video, supplement);
+    for (const round of supplement.rounds) {
+      if (round.rows.length) revealSources.set(round.roundId, round.rows[0].source);
+    }
+  }
   await mkdir(values.output, { recursive: true });
   const seekIndex = await buildVideoSeekIndex(values.video);
   const manifest = { schemaVersion: 1, source: video.source, rounds: [] };
@@ -49,12 +59,19 @@ async function main() {
   for (const round of selected) {
     const ordinal = video.rounds.indexOf(round) + 1;
     const record = { id: round.id, outcome: round.outcome, start: null, end: null };
-    for (const kind of ['start', 'end']) {
-      const origin = round[kind];
+    const origins = { start: round.start, end: round.end };
+    if (values.reveals !== undefined) {
+      origins.reveal = revealSources.get(round.id);
+      record.reveal = null;
+    }
+    for (const [kind, origin] of Object.entries(origins)) {
       if (!origin || origin.frameIndex == null) continue;
-      const frames = decodeVideo(values.video, { seekIndex, startMs: origin.timeMs, endMs: origin.timeMs + 5, maxFrames: 1 });
+      // The decoder and container index can round the same timestamp in opposite directions.
+      const frames = decodeVideo(values.video, {
+        seekIndex, startMs: Math.max(0, origin.timeMs - 0.01), endMs: origin.timeMs + 0.01,
+      });
       for await (const frame of frames) {
-        assert.equal(frame.frameIndex, origin.frameIndex, 'Exact source frame could not be verified.');
+        if (frame.frameIndex !== origin.frameIndex) continue;
         assert(Math.abs(frame.timeMs - origin.timeMs) < 0.01, 'Source timestamp differs.');
         const image = png(frame);
         const file = 'round-' + String(ordinal).padStart(2, '0') + '-' + kind + '.png';
@@ -62,15 +79,18 @@ async function main() {
         record[kind] = {
           file, origin, sha256: createHash('sha256').update(image).digest('hex'),
         };
+        break;
       }
-      if (!record[kind]) throw new Error('Source decoder did not return the requested frame.');
+      if (!record[kind]) throw new Error('Source decoder did not return ' + round.id + ' ' + kind + ' frame ' + origin.frameIndex + '.');
     }
     manifest.rounds.push(record);
   }
 
   await writeFile(join(values.output, 'evidence.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({
-    rounds: selected.length, images: manifest.rounds.reduce((sum, round) => sum + Number(Boolean(round.start)) + Number(Boolean(round.end)), 0),
+    rounds: selected.length,
+    images: manifest.rounds.reduce((sum, round) =>
+      sum + [round.start, round.end, round.reveal].filter(Boolean).length, 0),
   }));
 }
 
