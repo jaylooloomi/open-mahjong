@@ -74,10 +74,20 @@ function roundPanel(round, index, lessons) {
   const openingDescription = opening ? [proofs[opening.proof] ?? '開局證據', positions[opening.position],
     opening.tile ? tileName(opening.tile) : null].filter(Boolean).join(' · ') : '未確認首張捨牌';
   const endingDescription = ending ? proofs[ending.proof] ?? '可見的終局畫面' : '未確認終局';
+  const uncertainty = ending?.proof === 'winner-badge'
+    ? '<div class="rule-note"><p>終局由結算畫面確認。胡牌動畫的起點未定位。</p>' +
+      (ending.priorTable ? seekButton('跳至最後一次辨識到牌桌', ending.priorTable) : '') + '</div>'
+    : '';
   const exampleList = examples.map(example =>
     '<li><div><strong>' + escape(positions[example.position] ?? '位置未知') + ' · ' +
     escape(groups[example.type] ?? '牌組') + '</strong>' + tiles(example.tiles) + '</div>' +
     seekButton('跳至牌組', example.firstObserved) + '</li>').join('');
+  const promptExamples = round.visiblePromptExamples ?? [];
+  const promptList = promptExamples.map(example =>
+    '<li><strong>' + escape(example.labels.join('、')) + '</strong>' +
+    seekButton('跳至畫面提示', example.source) + '</li>').join('');
+  const promptSection = promptList
+    ? '<h4>畫面出現的操作提示</h4><ul class="examples">' + promptList + '</ul>' : '';
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
     ' aria-labelledby="round-' + index + '-title">' +
     '<div class="panel-heading"><h3 id="round-' + index + '-title">第 ' + (index + 1) + ' 局</h3>' +
@@ -88,6 +98,7 @@ function roundPanel(round, index, lessons) {
     escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
     '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
     (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
+    promptSection + uncertainty +
     (lesson ? '<div class="rule-note"><strong>' + escape(topics[lesson.id]) + '</strong><p>' +
       escape(lesson.text) + '</p><small>' + escape(lesson.source) + '</small></div>' : '') +
     (handShape?.reason ? '<p class="muted small">' + escape(handShape.reason) + '</p>' : '') + '</section>';

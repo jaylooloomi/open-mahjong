@@ -13,7 +13,8 @@ test('practice answers and video source evidence survive the Phase 2 handoff', (
     rounds: [{ id: 'round-1', start, end, firstSnapshot: 0, lastSnapshot: 1, outcome: 'draw', status: 'complete' }],
     snapshots: [
       { sequence: 0, source: start, roundId: 'round-1',
-        state: { ...emptyState(), discardAnimation: { position: 'top', tile: 'E' } } },
+        state: { ...emptyState(), discardAnimation: { position: 'top', tile: 'E' },
+          actionPrompts: { visible: true, labels: ['碰'] } } },
       { sequence: 1, source: end, roundId: 'round-1',
         state: { ...emptyState(), settlement: { outcome: 'draw', kind: 'draw-overlay' } } },
     ],
@@ -21,6 +22,7 @@ test('practice answers and video source evidence survive the Phase 2 handoff', (
   const [round] = buildTeachingReview(JSON.stringify(video)).rounds;
   assert.deepEqual(round.opening.source, start);
   assert.equal(round.opening.tile, 'E');
+  assert.deepEqual(round.visiblePromptExamples, [{ labels: ['碰'], source: start }]);
   assert.deepEqual(round.ending.source, end);
   assert.equal(round.ending.proof, 'draw-overlay');
   assert.equal(round.handShape.status, 'unknown');

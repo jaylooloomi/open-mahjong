@@ -90,6 +90,36 @@ function stableVisibleGroups(bySequence, round) {
     row.lastObserved.timeMs - row.firstObserved.timeMs >= 500);
 }
 
+function visiblePromptExamples(bySequence, round) {
+  const observed = new Map();
+  for (let sequence = round.firstSnapshot; sequence <= round.lastSnapshot; sequence++) {
+    const snapshot = bySequence.get(sequence);
+    const prompts = snapshot.state.actionPrompts;
+    if (!prompts?.visible || !Array.isArray(prompts.labels)) continue;
+    const labels = [...new Set(prompts.labels.filter(label => typeof label === 'string' && label.length))].sort();
+    if (!labels.length) continue;
+    const key = JSON.stringify(labels);
+    if (!observed.has(key)) observed.set(key, { labels, source: snapshot.source });
+  }
+  return [...observed.values()];
+}
+
+function endingEvidence(bySequence, round) {
+  if (!round.end) return null;
+  const end = bySequence.get(round.lastSnapshot);
+  const proof = end.state.settlement?.kind ?? 'observed-outcome';
+  let priorTable = null;
+  if (proof === 'winner-badge') {
+    for (let sequence = round.lastSnapshot - 1; sequence >= round.firstSnapshot; sequence--) {
+      const snapshot = bySequence.get(sequence);
+      if (snapshot.state.observation !== 'table') continue;
+      priorTable = snapshot.source;
+      break;
+    }
+  }
+  return { source: end.source, proof, bounds: end.state.settlement?.badgeBounds ?? null, priorTable };
+}
+
 export function buildTeachingReview(document) {
   const input = readSnapshotDocument(document);
   if (input.source.kind !== 'video') throw new Error('The teaching review expects a finished video export.');
@@ -101,14 +131,13 @@ export function buildTeachingReview(document) {
     lessons,
     rounds: input.rounds.map(round => {
       const start = round.start ? bySequence.get(round.firstSnapshot) : null;
-      const end = round.end ? bySequence.get(round.lastSnapshot) : null;
       return {
         id: round.id, status: round.status, outcome: round.outcome,
         opening: openingEvidence(start),
-        ending: end ? { source: end.source, proof: end.state.settlement?.kind ?? 'observed-outcome',
-          bounds: end.state.settlement?.badgeBounds ?? null } : null,
+        ending: endingEvidence(bySequence, round),
         handShape: { status: 'unknown', reason: '影片輸出未提供足以驗證胡牌牌型的完整手牌與副露。' },
         visibleGroupExamples: stableVisibleGroups(bySequence, round),
+        visiblePromptExamples: visiblePromptExamples(bySequence, round),
         topic: round.outcome === 'win' ? 'normal-win' : round.outcome === 'draw' ? 'draw' : null,
       };
     }),
