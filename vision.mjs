@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { classifyRoundScreen } from './round-screen.mjs';
+import { findDiscardAnimation } from './discard-animation.mjs';
 
 const WIDTH = 1150;
 const HEIGHT = 720;
@@ -415,7 +416,16 @@ export function recognizeFrame(input) {
   const timer = boardVisible ? timerVisual(frame) : null;
   const overlay = boardVisible && actionOverlay(frame);
   const screenHasChrome = input.height - HEIGHT * input.width / WIDTH > 4;
+  const raised = boardVisible && findDiscardAnimation(frame);
+  const discardAnimation = raised ? {
+    position: raised.position,
+    tile: tileGlyph(frame, ...raised.tileRect),
+    bounds: raised.positionInFrame,
+  } : null;
   const issues = [];
+  if (discardAnimation && discardAnimation.tile === null) {
+    issues.push({ path: '/discardAnimation/tile', reason: 'unknown' });
+  }
   const seats = POSITIONS.map((position, index) => {
     const bottom = position === 'bottom';
     const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
@@ -463,6 +473,7 @@ export function recognizeFrame(input) {
     countdownSeconds: timer?.digit != null ? Number(timer.digit) : null,
     actionPrompts: overlay ? { visible: true, bounds: frame.bounds(85, 427, 1000, 123), labels: null } : null,
     discardMarker: boardVisible ? marker(frame, timer) : null,
+    discardAnimation,
     settlement,
     seats,
     issues,
@@ -478,6 +489,7 @@ export function recognizeFrame(input) {
       discardCounts,
       discardCount: discardCounts.every(value => value === null) ? null : discardCounts.reduce((sum, value) => sum + (value ?? 0), 0),
       countdownVisible: timer !== null,
+      discardAnimation,
       roundResult: settlement?.outcome ?? null,
       visualChangeKey: boardVisible || settlement ? badgeArt(frame, overlay, settlement) : null,
     },

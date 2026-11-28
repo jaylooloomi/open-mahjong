@@ -3,10 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { parseArgs } from 'node:util';
 import { probeMedia } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { applyCorrection } from './snapshot.mjs';
+import { auditRounds } from './audit-rounds.mjs';
+import { evaluateReferences, valueAt } from './evaluate-references.mjs';
 
 const { values } = parseArgs({ options: {
   image: { type: 'string' }, video: { type: 'string' }, references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
@@ -15,7 +17,7 @@ const { values } = parseArgs({ options: {
   'sample-ms': { type: 'string', default: '0' }, jobs: { type: 'string' },
 } });
 
-const result = { checks: [], sources: {}, semantic: { matching: 'Exact value on a labeled still or at least one retained snapshot in the labeled video window', fields: {}, boundaries: [] } };
+const result = { checks: [], sources: {}, semantic: null, roundAudit: null };
 
 async function check(name, execute) {
   try {
@@ -30,35 +32,6 @@ async function write(name, value) {
   const path = join(values.output, name + '.json');
   await writeFile(path, JSON.stringify(value, null, name === 'video-snapshots' ? 0 : 2) + '\n');
   return path;
-}
-
-function valueAt(object, path) {
-  assert(path.startsWith('/'), 'Reference paths must be JSON pointers.');
-  for (const segment of path.slice(1).split('/')) {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-    if (object === null || typeof object !== 'object' || !Object.hasOwn(object, key)) return undefined;
-    object = object[key];
-  }
-  return object;
-}
-
-function fieldReference(docs, reference) {
-  const document = docs[reference.input];
-  const start = reference.fromMs ?? 0;
-  const end = reference.toMs ?? start;
-  const range = document?.snapshots.filter(snapshot => snapshot.source.timeMs >= start && snapshot.source.timeMs <= end) ?? [];
-  const observations = range.map(snapshot => ({
-    timeMs: snapshot.source.timeMs, frameIndex: snapshot.source.frameIndex,
-    value: valueAt(snapshot.state, reference.path),
-  }));
-  const accepted = observations.find(observation => isDeepStrictEqual(observation.value, reference.expected));
-  const key = reference.input + ':' + reference.path;
-  const stats = result.semantic.fields[key] ??= { correct: 0, wrong: 0, unknown: 0, missing: 0 };
-  const status = accepted ? 'correct'
-    : observations.some(item => item.value !== undefined && item.value !== null) ? 'wrong'
-    : observations.some(item => item.value === null) ? 'unknown' : 'missing';
-  stats[status]++;
-  return { reference, status, actual: (accepted ?? observations[0]) || null };
 }
 
 async function run() {
@@ -148,24 +121,20 @@ async function run() {
     }
   });
 
+  await check('Whole-video round inventory audit', async () => {
+    const audit = auditRounds(docs.video);
+    await write('round-audit', audit);
+    result.roundAudit = {
+      rounds: audit.rounds.length, unresolvedRounds: audit.needsReview.rounds.length,
+      unmatchedTerminalRuns: audit.needsReview.terminalRuns.length,
+      unmatchedSetupCandidates: audit.needsReview.setupCandidates.length,
+    };
+  });
+
   await check('Independent labeled image, video changes and round boundaries', async () => {
     const reference = JSON.parse(await readFile(values.references, 'utf8'));
-    assert(Array.isArray(reference.fields) && Array.isArray(reference.rounds), 'Malformed reference annotations.');
-    result.semantic.notes = reference.notes ?? null;
-    for (const [input, expectedHash] of Object.entries(reference.sources ?? {})) {
-      assert.equal(docs[input]?.source.sha256, expectedHash, 'Reference annotations do not match the ' + input + ' source.');
-    }
-    result.semantic.observations = reference.fields.map(entry => fieldReference(docs, entry));
-    for (const expected of reference.rounds) {
-      const observed = docs[expected.input]?.rounds.find(round => round.outcome === expected.outcome &&
-        Math.abs((round.start?.timeMs ?? Infinity) - expected.startMs) <= expected.toleranceMs &&
-        Math.abs((round.end?.timeMs ?? Infinity) - expected.endMs) <= expected.toleranceMs);
-      result.semantic.boundaries.push({ expected, matchedRound: observed?.id ?? null });
-    }
-    assert(reference.fields.some(row => row.input === 'image') && reference.fields.some(row => row.input !== 'image') &&
-      reference.rounds.length > 0, 'References must cover the image, video changes and verified round boundaries.');
-    assert(result.semantic.observations.every(item => item.status === 'correct') &&
-      result.semantic.boundaries.every(item => item.matchedRound), 'One or more semantic references failed.');
+    result.semantic = evaluateReferences(docs, reference);
+    assert(result.semantic.passed, 'One or more semantic references failed.');
   });
 }
 
@@ -173,11 +142,6 @@ try {
   await run();
 } catch (error) {
   result.checks.push({ name: 'Acceptance setup', passed: false, error: error.message });
-}
-for (const counts of Object.values(result.semantic.fields)) {
-  counts.samples = counts.correct + counts.wrong + counts.unknown + counts.missing;
-  counts.accuracy = counts.correct / counts.samples;
-  counts.unknownRate = counts.unknown / counts.samples;
 }
 result.passed = result.checks.every(item => item.passed);
 await mkdir(values.output, { recursive: true });

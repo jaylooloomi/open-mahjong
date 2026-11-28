@@ -74,3 +74,14 @@ test('a sustained table reset separates an unresolved round without inventing it
   assert.deepEqual(audit.setupCandidates.map(candidate => candidate.roundId), ['round-2']);
   assert.deepEqual(audit.needsReview.rounds, ['round-1', 'round-2']);
 });
+test('a confirmed first discard animation opens a round before a claimed tile can land', () => {
+  const timeline = createTimeline();
+  const empty = state(0);
+  const animation = { position: 'top', tile: 'E', bounds: [100, 100, 20, 30] };
+  timeline.push({ source: { frameIndex: 2, timeMs: 100 }, state: empty });
+  timeline.push({ source: { frameIndex: 3, timeMs: 116 }, state: { ...empty, discardAnimation: animation } });
+  timeline.push({ source: { frameIndex: 4, timeMs: 140 }, state: empty });
+  const { rounds, snapshots } = timeline.finish();
+  assert.equal(rounds[0].start.frameIndex, 3);
+  assert.equal(snapshots.find(item => item.source.frameIndex === 3).state.seats[2].discards.length, 0);
+});

@@ -82,8 +82,10 @@ export function createTimeline() {
     checkSource(source, previous?.source);
 
     const counts = discardCounts(state, signals);
-    const allEmpty = counts.length === 4 && counts.every((count) => count === 0);
-    const anyDiscard = counts.some((count) => count > 0);
+    const animation = signals.discardAnimation ?? state.discardAnimation;
+    const hasDiscardAnimation = ['bottom', 'left', 'top', 'right'].includes(animation?.position);
+    const allEmpty = !hasDiscardAnimation && counts.length === 4 && counts.every(count => count === 0);
+    const anyDiscard = hasDiscardAnimation || counts.some(count => count > 0);
     const result = signals.roundResult === 'win' || signals.roundResult === 'draw'
       ? signals.roundResult : null;
     const wall = state.remainingTiles;

@@ -1,11 +1,13 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const runFile = promisify(execFile);
 const toolPaths = new Map();
+const seekIndexes = new WeakMap();
 
 export function mediaToolPath(name) {
   if (toolPaths.has(name)) return toolPaths.get(name);
@@ -53,18 +55,20 @@ function toolError(name, error) {
   return error;
 }
 
-export async function probeMedia(path) {
-  const file = resolve(path);
-  let result;
+async function probe(file, args, options = {}) {
   try {
     const { stdout } = await runFile(mediaToolPath('ffprobe'), [
-      '-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_format',
-      '-of', 'json', file,
-    ], { windowsHide: true });
-    result = JSON.parse(stdout);
+      '-v', 'error', '-select_streams', 'v:0', ...args, file,
+    ], { windowsHide: true, ...options });
+    return stdout;
   } catch (error) {
     throw toolError('ffprobe', error);
   }
+}
+
+export async function probeMedia(path) {
+  const file = resolve(path);
+  const result = JSON.parse(await probe(file, ['-show_streams', '-show_format', '-of', 'json']));
   const stream = result.streams?.[0];
   if (!stream?.width || !stream?.height) {
     throw new Error('No decodable video stream found in ' + file);
@@ -80,7 +84,101 @@ export async function probeMedia(path) {
   };
 }
 
-function createFrameMetadata(stderr, selectedOnly) {
+async function fileVersion(file) {
+  const result = await stat(file, { bigint: true });
+  return [result.size, result.mtimeNs, result.ctimeNs].join(':');
+}
+
+function roundedRatio(numerator, denominator) {
+  const magnitude = numerator < 0n ? -numerator : numerator;
+  const result = (magnitude + denominator / 2n) / denominator;
+  return Number(numerator < 0n ? -result : result);
+}
+
+export async function buildVideoSeekIndex(path, { frameCount } = {}) {
+  const file = resolve(path);
+  const version = await fileVersion(file);
+  const info = JSON.parse(await probe(file, [
+    '-show_entries', 'format=start_time:stream=time_base,nb_frames', '-of', 'json',
+  ]));
+  const stream = info.streams?.[0];
+  const declaredCount = Number(stream?.nb_frames);
+  const expectedCount = frameCount ?? declaredCount;
+  if (!Number.isSafeInteger(expectedCount) || expectedCount < 1) {
+    throw new Error('Source seeking needs an independently known video frame count.');
+  }
+  if (Number.isSafeInteger(declaredCount) && declaredCount > 0 && declaredCount !== expectedCount) {
+    throw new Error('The decoded video count disagrees with the container frame count.');
+  }
+  const [numerator, denominator] = stream?.time_base?.split('/').map(Number) ?? [];
+  if (!Number.isSafeInteger(numerator) || numerator < 1
+      || !Number.isSafeInteger(denominator) || denominator < 1) {
+    throw new Error('Source seeking needs a valid video time base.');
+  }
+  const startTime = Number(info.format?.start_time ?? 0);
+  if (!Number.isFinite(startTime)) throw new Error('The video timestamp origin is invalid.');
+  // FFmpeg's -start_at_zero subtracts the format start time, stored in microseconds.
+  const originPts = roundedRatio(
+    BigInt(Math.round(startTime * 1000000)) * BigInt(denominator),
+    1000000n * BigInt(numerator),
+  );
+  const packetPts = (await probe(file, ['-show_entries', 'packet=pts', '-of', 'csv=p=0'], {
+    maxBuffer: Math.max(1024 * 1024, expectedCount * 28),
+  })).trim().split(/\r?\n/).map((line) => (line.trim() ? Number(line) : NaN));
+  if (packetPts.length !== expectedCount || packetPts.some((pts) => !Number.isSafeInteger(pts))) {
+    throw new Error('The video packets do not provide one valid timestamp per source frame.');
+  }
+  packetPts.sort((a, b) => a - b);
+  const ordinals = new Map();
+  for (let index = 0; index < packetPts.length; index++) {
+    const pts = packetPts[index] - originPts;
+    if (!Number.isSafeInteger(pts) || ordinals.has(pts)) {
+      throw new Error('The video has ambiguous presentation timestamps.');
+    }
+    packetPts[index] = pts;
+    ordinals.set(pts, index);
+  }
+  if (version !== await fileVersion(file)) {
+    throw new Error('Source video changed while constructing the seek index.');
+  }
+  const seekIndex = Object.freeze({ frameCount: expectedCount });
+  seekIndexes.set(seekIndex, { file, version, numerator, denominator, packetPts, ordinals });
+  return seekIndex;
+}
+
+function seekCoverage(seek, { startMs, endMs, sampleIntervalMs, maxFrames }) {
+  const { packetPts, numerator, denominator } = seek;
+  const seconds = (index) => packetPts[index] * (numerator / denominator);
+  function lowerBound(targetSeconds) {
+    let low = 0;
+    let high = packetPts.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (seconds(middle) < targetSeconds) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+  let next = startMs > 0 ? lowerBound(startMs / 1000) : 0;
+  const end = endMs === undefined ? packetPts.length : lowerBound(endMs / 1000);
+  let count = 0;
+  return {
+    accept(index) {
+      if (!this.hasNext() || index !== next) {
+        throw new Error('Source seek did not decode the expected frame at index ' + next + '.');
+      }
+      const previousTime = seconds(next);
+      next++;
+      count++;
+      if (sampleIntervalMs > 0) {
+        while (next < end && (seconds(next) - previousTime) < sampleIntervalMs / 1000) next++;
+      }
+    },
+    hasNext() { return next < end && (maxFrames === undefined || count < maxFrames); },
+  };
+}
+
+function createFrameMetadata(stderr, selectedOnly, seek) {
   const interfaceLines = createInterface({ input: stderr, crlfDelay: Infinity });
   const queue = [];
   const diagnostics = [];
@@ -88,6 +186,8 @@ function createFrameMetadata(stderr, selectedOnly) {
   let closed = false;
   let metadataError;
   let timeBaseMs;
+  let timeBaseNumerator;
+  let timeBaseDenominator;
   let source;
 
   function publish(metadata) {
@@ -107,7 +207,9 @@ function createFrameMetadata(stderr, selectedOnly) {
     }
     const baseMatch = /^\[showinfo@source @ [^\]]+\] config in time_base: (\d+)\/(\d+)/.exec(line);
     if (baseMatch) {
-      timeBaseMs = Number(baseMatch[1]) * 1000 / Number(baseMatch[2]);
+      timeBaseNumerator = Number(baseMatch[1]);
+      timeBaseDenominator = Number(baseMatch[2]);
+      timeBaseMs = timeBaseNumerator * 1000 / timeBaseDenominator;
       return;
     }
     const frameMatch = /^\[showinfo@(source|selected) @ [^\]]+\]\s+n:\s*(\d+)\s+pts:\s*(\S+)/.exec(line);
@@ -115,9 +217,23 @@ function createFrameMetadata(stderr, selectedOnly) {
     const [, tag, index, rawPts] = frameMatch;
     if (tag === 'source') {
       const pts = Number(rawPts);
+      let frameIndex = Number(index);
+      if (seek && Number.isSafeInteger(pts) && Number.isFinite(timeBaseMs)) {
+        let indexedPts = pts;
+        if (timeBaseNumerator !== seek.numerator || timeBaseDenominator !== seek.denominator) {
+          const commonNumerator = BigInt(pts) * BigInt(timeBaseNumerator) * BigInt(seek.denominator);
+          const commonDenominator = BigInt(timeBaseDenominator) * BigInt(seek.numerator);
+          indexedPts = commonNumerator % commonDenominator === 0n
+            ? Number(commonNumerator / commonDenominator) : NaN;
+        }
+        frameIndex = seek.ordinals.get(indexedPts);
+        if (frameIndex === undefined) {
+          metadataError = new Error('Decoded presentation timestamp is absent from the seek index.');
+        }
+      }
       source = {
         pts,
-        frameIndex: Number(index),
+        frameIndex,
         timeMs: pts * timeBaseMs,
       };
       if (!Number.isFinite(source.timeMs)) {
@@ -170,7 +286,16 @@ function frameOptions(options, media) {
 export async function* decodeVideo(path, options = {}) {
   const file = resolve(path);
   const media = await probeMedia(file);
-  const { width, height, sampleIntervalMs, startMs, endMs, maxFrames } = frameOptions(options, media);
+  const config = frameOptions(options, media);
+  const { width, height, sampleIntervalMs, startMs, endMs, maxFrames } = config;
+  let seek;
+  if (options.seekIndex !== undefined) {
+    seek = seekIndexes.get(options.seekIndex);
+    if (!seek || seek.file !== file || seek.version !== await fileVersion(file)) {
+      throw new Error('Seek index does not match this version of the source video.');
+    }
+  }
+  const coverage = seek && seekCoverage(seek, config);
   const filters = ['showinfo@source=checksum=0'];
   const selection = [];
   if (startMs > 0) selection.push('gte(t,' + startMs / 1000 + ')');
@@ -187,7 +312,10 @@ export async function* decodeVideo(path, options = {}) {
 
   const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-xerror',
     '-filter_threads', '1', '-copyts', '-start_at_zero', '-noautorotate'];
-  if (endMs !== undefined) args.push('-t', String((endMs + 1) / 1000));
+  // Seek slightly before the window so FFmpeg's microsecond rounding cannot drop a boundary frame.
+  const inputSeekMs = seek ? Math.max(0, startMs - 1) : 0;
+  if (inputSeekMs) args.push('-ss', (inputSeekMs / 1000).toFixed(6));
+  if (endMs !== undefined) args.push('-t', String((endMs + 1 - inputSeekMs) / 1000));
   args.push('-i', file, '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', filters.join(','));
   if (maxFrames !== undefined) args.push('-frames:v', String(maxFrames));
   args.push('-fps_mode', 'passthrough', '-threads:v', '1', '-pix_fmt', 'rgb24',
@@ -201,7 +329,7 @@ export async function* decodeVideo(path, options = {}) {
     child.once('error', (error) => finish({ error: toolError('ffmpeg', error) }));
     child.once('close', (code) => finish({ code }));
   });
-  const metadata = createFrameMetadata(child.stderr, selection.length > 0);
+  const metadata = createFrameMetadata(child.stderr, selection.length > 0, seek);
   const size = width * height * 3;
   let frame;
   let used = 0;
@@ -225,6 +353,7 @@ export async function* decodeVideo(path, options = {}) {
             || origin.frameIndex <= previousOrigin.frameIndex)) {
           throw new Error('FFmpeg reported source frames outside presentation order.');
         }
+        coverage?.accept(origin.frameIndex);
         previousOrigin = origin;
         yield { data: frame, width, height, timeMs: origin.timeMs, frameIndex: origin.frameIndex };
         frame = undefined;
@@ -239,6 +368,7 @@ export async function* decodeVideo(path, options = {}) {
     if (result.error) throw result.error;
     if (result.code !== 0) throw new Error('FFmpeg could not decode the media.\n' + metadata.diagnostics);
     if (used !== 0) throw new Error('FFmpeg returned an incomplete image frame.');
+    if (coverage?.hasNext()) throw new Error('Source seek ended before decoding the requested frames.');
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     metadata.close();

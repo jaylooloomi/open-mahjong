@@ -28,13 +28,6 @@
       "expected": 1
     },
     {
-      "input": "video",
-      "fromMs": 119000,
-      "toMs": 121000,
-      "path": "/seats/2/discards/length",
-      "expected": 1
-    },
-    {
       "input": "image",
       "path": "/seats/0/discards/0",
       "expected": "1m"
@@ -100,6 +93,20 @@
       "toMs": 118700,
       "path": "/countdownSeconds",
       "expected": 3
+    },
+    {
+      "input": "video",
+      "fromMs": 118850,
+      "toMs": 119600,
+      "path": "/discardAnimation/position",
+      "expected": "top"
+    },
+    {
+      "input": "video",
+      "fromMs": 118850,
+      "toMs": 119600,
+      "path": "/discardAnimation/tile",
+      "expected": "E"
     }
   ],
   "rounds": [
