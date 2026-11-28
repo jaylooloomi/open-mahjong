@@ -210,7 +210,13 @@ async function main() {
         const { observeRevealedHands } = await import('./revealed-rows.mjs');
         const { replayReveals } = await import('./post-round-replay.mjs');
         const { verifyRevealFaces, verifyRevealWindows } = await import('./verify-reveal-windows.mjs');
-        const revealed = await replayReveals(docs.video, values.video, observeRevealedHands);
+        let reviewedRounds = 0;
+        const revealed = await replayReveals(docs.video, values.video, observeRevealedHands, {
+          onRound: () => {
+            reviewedRounds++;
+            if (reviewedRounds % 5 === 0) console.log('Replayed ' + reviewedRounds + ' post-result windows.');
+          },
+        });
         revealed.validation = await verifyRevealWindows(revealed);
         revealed.faceValidation = await verifyRevealFaces(values.video, observeRevealedHands);
         report.postResultReveals = {

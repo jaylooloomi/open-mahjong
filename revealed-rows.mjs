@@ -90,9 +90,15 @@ function occupancy(frame, [left, top, width, height], step, test) {
 }
 
 function reviewControls(frame) {
-  return occupancy(frame, [13, 10, 43, 42], 5, gold) >= 0.43 &&
-    occupancy(frame, [64, 10, 42, 42], 5, gold) >= 0.43 &&
-    occupancy(frame, [360, 502, 475, 53], 11, greenReview) >= 0.68;
+  const hasBack = occupancy(frame, [13, 10, 43, 42], 5, gold) >= 0.43;
+  const hasCamera = occupancy(frame, [64, 10, 42, 42], 5, gold) >= 0.43;
+  if (!hasBack || !hasCamera) return false;
+  if (occupancy(frame, [360, 502, 475, 53], 11, greenReview) >= 0.68) return true;
+
+  // The review view overlays discards on its green panels. A populated bottom
+  // panel can be covered, while independent top and side margins stay visible.
+  const alternateMargins = [[310, 153, 470, 20], [189, 83, 67, 53], [896, 154, 64, 39]];
+  return alternateMargins.filter(bounds => occupancy(frame, bounds, 5, greenReview) >= 0.82).length >= 2;
 }
 
 function readLane(frame, lane) {

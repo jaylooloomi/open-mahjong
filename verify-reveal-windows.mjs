@@ -17,9 +17,12 @@ export async function verifyRevealWindows(supplement) {
       passed: required.every(position => positions.includes(position)) };
   });
   const negatives = fixture.noReveal.map(timeMs => ({ timeMs, passed: at(timeMs) == null }));
+  const expected = fixture.expectedRoundsWithReveals;
+  const found = supplement.rounds.filter(round => round.rows.length > 0).length;
+  const roundCoverage = { expected, found, passed: expected == null || found === expected };
   return {
-    geometry, negatives,
-    passed: [...geometry, ...negatives].every(row => row.passed),
+    geometry, negatives, roundCoverage,
+    passed: roundCoverage.passed && [...geometry, ...negatives].every(row => row.passed),
     scope: 'Checks explicit face-up table geometry. It does not claim that every visible face is accurately labeled.',
   };
 }
