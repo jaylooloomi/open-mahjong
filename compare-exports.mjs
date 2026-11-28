@@ -41,11 +41,14 @@ export function compareVideoExports(before, after, { startToleranceMs = 8000 } =
       candidateOnly.push(later[j++].id);
       continue;
     }
+    const endingShiftMs = first.end && second.end ? second.end.timeMs - first.end.timeMs : null;
+    const timingReview = Math.abs(openingShiftMs) > 1750 ||
+      (endingShiftMs !== null && (endingShiftMs > 1500 || endingShiftMs < -8000));
     rounds.push({
       baseline: first.id, candidate: second.id,
       outcomeBefore: first.outcome, outcomeAfter: second.outcome,
       openingShiftMs,
-      endingShiftMs: first.end && second.end ? second.end.timeMs - first.end.timeMs : null,
+      endingShiftMs, timingReview,
       endEvidenceBefore: first.outcomeEvidence, endEvidenceAfter: second.outcomeEvidence,
       regression: (first.outcome !== 'unknown' && second.outcome !== first.outcome) ||
         (first.status === 'complete' && second.status !== 'complete'),
@@ -63,6 +66,7 @@ export function compareVideoExports(before, after, { startToleranceMs = 8000 } =
     source: baseline.source, startToleranceMs, baselineOnly, candidateOnly, rounds, coverage,
     improvedOutcomeTiming: rounds.filter(row => row.endEvidenceBefore === 'winner-badge' &&
       row.endEvidenceAfter !== 'winner-badge' && row.endingShiftMs < 0).length,
+    timingReview: rounds.filter(round => round.timingReview),
     regressionCount, noRoundRegressions: regressionCount === 0 && baselineOnly.length === 0 && candidateOnly.length === 0,
     scope: 'Pairs round boundaries by source timestamps. Coverage is available evidence, not visual accuracy.',
   };
@@ -77,7 +81,8 @@ async function main() {
   console.log(JSON.stringify({
     matchedRounds: result.rounds.length, baselineOnly: result.baselineOnly.length,
     candidateOnly: result.candidateOnly.length, regressionCount: result.regressionCount,
-    improvedOutcomeTiming: result.improvedOutcomeTiming, noRoundRegressions: result.noRoundRegressions,
+    improvedOutcomeTiming: result.improvedOutcomeTiming, timingReview: result.timingReview.length,
+    noRoundRegressions: result.noRoundRegressions,
   }));
   if (!result.noRoundRegressions) process.exitCode = 1;
 }
