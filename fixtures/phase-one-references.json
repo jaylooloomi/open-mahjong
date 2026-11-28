@@ -105,10 +105,10 @@
   "rounds": [
     {
       "input": "video",
-      "startMs": 21000,
-      "endMs": 99000,
+      "startMs": 22500,
+      "endMs": 98500,
       "outcome": "win",
-      "toleranceMs": 2000
+      "toleranceMs": 1000
     },
     {
       "input": "video",
@@ -116,6 +116,20 @@
       "endMs": 186000,
       "outcome": "win",
       "toleranceMs": 2000
+    },
+    {
+      "input": "video",
+      "startMs": 969000,
+      "endMs": 1150500,
+      "outcome": "draw",
+      "toleranceMs": 1500
+    },
+    {
+      "input": "video",
+      "startMs": 1851250,
+      "endMs": 2029000,
+      "outcome": "draw",
+      "toleranceMs": 1500
     }
   ]
 }
