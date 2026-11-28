@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { applyCorrection, buildSnapshotDocument, emptyState } from './snapshot.mjs';
+import { readSnapshotDocument } from './read-snapshots.mjs';
+
+function still() {
+  return buildSnapshotDocument({
+    source: { kind: 'image', name: 'fixture.png', sha256: '0'.repeat(64) },
+    snapshots: [{ sequence: 0, source: { timeMs: 0, frameIndex: null }, state: emptyState(), roundId: null }],
+  });
+}
+
+test('a still and its correction round-trip through the independent reader', () => {
+  const original = still();
+  const result = applyCorrection(original, {
+    sequence: 0, path: '/seats/0/hand', value: ['E'], reason: 'Checked source crop.',
+  });
+  assert.deepEqual(readSnapshotDocument(JSON.stringify(result)), result);
+  assert.equal(original.snapshots[0].state.seats[0].hand, null);
+  assert.equal(result.revisions[0].before, null);
+  assert.deepEqual(result.revisions[0].after, ['E']);
+  assert.equal(result.snapshots[0].state.issues.some(issue => issue.path === '/seats/0/hand'), false);
+});
+
+test('the independent reader rejects unordered video snapshots and unrecognized versions', () => {
+  const value = still();
+  value.source.kind = 'video';
+  value.snapshots[0].source.timeMs = 10;
+  value.snapshots.push({ ...value.snapshots[0], sequence: 1, source: { timeMs: 0 } });
+  assert.throws(() => readSnapshotDocument(value), /order/);
+  value.schemaVersion = 2;
+  assert.throws(() => readSnapshotDocument(value), /schema version/);
+});
