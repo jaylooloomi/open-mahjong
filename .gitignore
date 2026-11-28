@@ -23,3 +23,4 @@
 *.db
 *.db-*
 /side-face-profile.local.json
+/revealed-face-profile.local.json

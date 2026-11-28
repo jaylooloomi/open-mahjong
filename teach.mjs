@@ -5,6 +5,7 @@ import { readSnapshotDocument } from './read-snapshots.mjs';
 import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from './rules-tw16.mjs';
 import { evaluateCallEvidence } from './study-calls.mjs';
 import { generateSyntheticExercises } from './synthetic-study.mjs';
+import { reviewRevealExamples } from './review-reveals.mjs';
 
 const lessons = [
   { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
@@ -140,10 +141,11 @@ function endingEvidence(bySequence, round) {
   return { source: end.source, proof, bounds: end.state.settlement?.badgeBounds ?? null, priorTable };
 }
 
-export function buildTeachingReview(document) {
+export function buildTeachingReview(document, { reveals } = {}) {
   const input = readSnapshotDocument(document);
   if (input.source.kind !== 'video') throw new Error('The teaching review expects a finished video export.');
   const bySequence = new Map(input.snapshots.map(snapshot => [snapshot.sequence, snapshot]));
+  const revealExamples = reviewRevealExamples(input, reveals);
   return {
     profile: RULE_PROFILE,
     source: input.source,
@@ -155,6 +157,7 @@ export function buildTeachingReview(document) {
         id: round.id, status: round.status, outcome: round.outcome,
         opening: openingEvidence(start),
         ending: endingEvidence(bySequence, round),
+        postResultReveal: revealExamples.get(round.id) ?? null,
         handShape: { status: 'unknown', reason: '影片輸出未提供足以驗證胡牌牌型的完整手牌與副露。' },
         visibleGroupExamples: stableVisibleGroups(bySequence, round),
         visiblePromptExamples: visiblePromptExamples(bySequence, round),
@@ -169,7 +172,7 @@ async function main() {
   const [, , command, first, second, third] = process.argv;
   const output = command === 'review' ? second : first;
   if (!output || !['practice', 'review', 'generate'].includes(command)) {
-    throw new Error('Usage: node teach.mjs practice <output.json> OR review <video.json> <output.json> OR generate <output.json> <seed> <count>');
+    throw new Error('Usage: node teach.mjs practice <output.json> OR review <video.json> <output.json> [post-round-reveals.json] OR generate <output.json> <seed> <count>');
   }
   let report;
   if (command === 'generate') {
@@ -180,7 +183,8 @@ async function main() {
     report = { profile: RULE_PROFILE, lessons, seed,
       exercises: generateSyntheticExercises({ seed, count: Number(third) }) };
   } else {
-    report = command === 'practice' ? buildPractice() : buildTeachingReview(await readFile(first, 'utf8'));
+    const reveals = command === 'review' && third ? JSON.parse(await readFile(third, 'utf8')) : null;
+    report = command === 'practice' ? buildPractice() : buildTeachingReview(await readFile(first, 'utf8'), { reveals });
   }
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify(report, null, 2) + '\n');

@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { readSnapshotDocument } from './read-snapshots.mjs';
+import { reviewRevealExamples } from './review-reveals.mjs';
 
 const manifestName = 'delivery-manifest.json';
 const required = [
@@ -21,7 +22,7 @@ const required = [
   'library-backup.sqlite',
   'library-restored.sqlite',
 ];
-const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json'];
+const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json'];
 const sha256 = /^[a-f0-9]{64}$/u;
 const applicationId = 0x4d4a5343;
 
@@ -90,12 +91,14 @@ async function checkReport(directory) {
   return report;
 }
 
-async function snapshotSummary(directory, kind, expected) {
+async function snapshotSummary(directory, kind, expected, reveals) {
   const bytes = await readFile(join(directory, kind + '-snapshots.json'));
   if (!sameContent(digestBytes(bytes), expected)) throw new Error('Snapshot file changed during verification.');
   const document = readSnapshotDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (document.source.kind !== kind) throw new Error('Snapshot source has the wrong kind: ' + kind);
-  return { source: document.source, snapshots: document.snapshots.length, rounds: document.rounds.length };
+  const summary = { source: document.source, snapshots: document.snapshots.length, rounds: document.rounds.length };
+  if (kind === 'video' && reveals) summary.revealRounds = reviewRevealExamples(document, reveals).size;
+  return summary;
 }
 
 async function checkCatalog(directory, documents, files) {
@@ -136,10 +139,15 @@ async function checkCatalog(directory, documents, files) {
 
 async function checkBundle(directory, files, media) {
   const report = await checkReport(directory);
+  const revealName = 'post-round-reveals.json';
+  const reveals = files[revealName] ? JSON.parse(await readFile(join(directory, revealName), 'utf8')) : null;
+  if (reveals && (reveals.validation?.passed !== true || reveals.faceValidation?.passed !== true)) {
+    throw new Error('The post-result reveal evidence did not pass validation.');
+  }
   const documents = {};
   const sourceMediaChecked = [];
   for (const kind of ['image', 'video']) {
-    const summary = await snapshotSummary(directory, kind, files[kind + '-snapshots.json']);
+    const summary = await snapshotSummary(directory, kind, files[kind + '-snapshots.json'], reveals);
     documents[kind] = summary;
     if (media[kind]) {
       if ((await digest(media[kind])).sha256 !== summary.source.sha256) {
@@ -165,6 +173,9 @@ async function checkBundle(directory, files, media) {
   }
   if (report.rounds != null && report.rounds !== documents.video.rounds) {
     throw new Error('The reported round count differs from the video snapshot document.');
+  }
+  if (reveals && report.postResultReveals?.roundsWithReveals !== documents.video.revealRounds) {
+    throw new Error('The reported reveal count does not match the verified round evidence.');
   }
   await checkCatalog(directory, documents, files);
   return {

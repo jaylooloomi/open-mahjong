@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,8 +196,40 @@ async function main() {
       }
     });
 
+    let revealPath;
+    if (docs.video.source.sha256 === SIDE_MELD_SOURCE_SHA256) {
+      revealPath = await step('Read face-up information after confirmed results', async () => {
+        const profile = new URL('./revealed-face-profile.local.json', import.meta.url);
+        try {
+          await access(profile);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          assert.equal(await launch('build-revealed-face-profile.mjs', [values.video]), 0,
+            'Could not build the local reveal profile.');
+        }
+        const { observeRevealedHands } = await import('./revealed-rows.mjs');
+        const { replayReveals } = await import('./post-round-replay.mjs');
+        const { verifyRevealFaces, verifyRevealWindows } = await import('./verify-reveal-windows.mjs');
+        const revealed = await replayReveals(docs.video, values.video, observeRevealedHands);
+        revealed.validation = await verifyRevealWindows(revealed);
+        revealed.faceValidation = await verifyRevealFaces(values.video, observeRevealedHands);
+        report.postResultReveals = {
+          reviewedFrames: revealed.reviewedFrames,
+          roundsWithReveals: revealed.rounds.filter(round => round.rows.length > 0).length,
+          positiveChecks: revealed.validation.geometry.filter(row => row.passed).length,
+          negativeChecks: revealed.validation.negatives.filter(row => row.passed).length,
+          labeledFaces: revealed.faceValidation.labeled,
+          correctlyLabeledFaces: revealed.faceValidation.correct,
+        };
+        const saved = await save('post-round-reveals.json', revealed);
+        assert(revealed.validation.passed && revealed.faceValidation.passed, 'One or more source reveal checks failed.');
+        return saved;
+      });
+    }
+
     const { study, review } = await step('Independent Phase 2 read and offline study page', async () => {
-      const review = buildTeachingReview(await readFile(savedVideo, 'utf8'));
+      const reveals = revealPath ? JSON.parse(await readFile(revealPath, 'utf8')) : null;
+      const review = buildTeachingReview(await readFile(savedVideo, 'utf8'), { reveals });
       const practice = buildPractice();
       const reviewPath = await save('review.json', review);
       const practicePath = await save('practice.json', practice);
