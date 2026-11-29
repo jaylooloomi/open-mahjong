@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "fixtureKind": "offline-oracle",
+  "roundId": "round-1",
+  "source": {
+    "delivery": "round-01-flow-delivery-final",
+    "originalVideoSha256": "3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450",
+    "files": {
+      "round.mp4": "0e6a34392d3b5cc5a6ccdddf4488d861f9dd208a5e178fd5c5a9ae1a2a27c003",
+      "events.json": "e6d40b551c7ef2e317adc79b096e0dc653defc865735d052ba536b746b81ebd7",
+      "clip-snapshots.json": "596b0bbd1017bb77e4b7d3bb98b6bd4d5673f65b27533db1c833c63de46dacea"
+    },
+    "offsets": { "timeMs": 20498.735576359464, "frameIndex": 1224 }
+  },
+  "limitations": [
+    "這是第一階段離線辨識與匯出的查對樣本。只標出特定畫面中的觀察與時序，不能當即時輸入或推斷未觀測牌面。",
+    "source.timeMs 與 frameIndex 定位裁切影片，originalTimeMs 與 originalFrameIndex 定位原片。它們記錄畫面中的時點，沒有量測介面呈現或辨識完成時間。",
+    "離線牌河事件回標到候選畫面。heldMs 使用後續畫面確認穩定時間，不能把確認結果提前供策略使用。identified 也可能指向動畫開始之後才足以辨識的影格。",
+    "offlineConfirmation 只標示離線匯出使用的支持影格。即時可用時間須由當下已呈現影格和辨識完成時間測量。"
+  ],
+  "cases": {
+    "openingDiscard": {
+      "expected": "右家首張發財的動畫與牌河逐步確認的是同一筆捨牌。確認後仍只計一筆。",
+      "expectedDiscard": { "position": "right", "tile": "F", "count": 1 },
+      "observations": [
+        {
+          "eventSequence": 0,
+          "type": "round-start",
+          "source": { "timeMs": 1976.1852924921704, "frameIndex": 118, "originalTimeMs": 22474.920868851634, "originalFrameIndex": 1342, "snapshotSequence": 3 }
+        },
+        {
+          "eventSequence": 1,
+          "type": "discard-animation",
+          "source": { "timeMs": 1976.1852924921704, "frameIndex": 118, "originalTimeMs": 22474.920868851634, "originalFrameIndex": 1342, "snapshotSequence": 3 },
+          "position": "right",
+          "tile": "F"
+        },
+        {
+          "eventSequence": 3,
+          "type": "discard-row-change",
+          "source": { "timeMs": 2411.615950159937, "frameIndex": 144, "originalTimeMs": 22910.3515265194, "originalFrameIndex": 1368, "snapshotSequence": 17 },
+          "position": "right",
+          "before": [],
+          "after": ["F"],
+          "heldMs": 150.72599688499622,
+          "offlineConfirmation": { "timeMs": 2562.341947044933, "frameIndex": 153, "originalTimeMs": 23061.077523404398, "originalFrameIndex": 1377, "snapshotSequence": 21 }
+        }
+      ]
+    },
+    "lateDiscardFace": {
+      "expected": "右家捨牌動畫第一個觀測的牌面未知。九筒最早可由標註的後一影格查到，牌河再予以支持。動畫期間牌河有暫時空列的觀察，保留原觀察，勿把它當作先前發財被撤回。",
+      "expectedDiscard": { "position": "right", "tileBeforeIdentification": null, "tileFromIdentification": "9p", "count": 1 },
+      "observations": [
+        {
+          "eventSequence": 67,
+          "type": "discard-animation",
+          "source": { "timeMs": 18321.582288020632, "frameIndex": 1094, "originalTimeMs": 38820.31786438009, "originalFrameIndex": 2318, "snapshotSequence": 359 },
+          "position": "right",
+          "tile": null,
+          "identified": {
+            "tile": "9p",
+            "source": { "timeMs": 18338.32962100785, "frameIndex": 1095, "originalTimeMs": 38837.065197367316, "originalFrameIndex": 2319, "snapshotSequence": 360 },
+            "bounds": [818, 255, 130, 130]
+          }
+        },
+        {
+          "eventSequence": 68,
+          "type": "discard-row-change",
+          "source": { "timeMs": 18338.32962100785, "frameIndex": 1095, "originalTimeMs": 38837.065197367316, "originalFrameIndex": 2319, "snapshotSequence": 360 },
+          "position": "right",
+          "before": null,
+          "after": [],
+          "heldMs": 167.47332987222035
+        },
+        {
+          "eventSequence": 69,
+          "type": "discard-row-change",
+          "source": { "timeMs": 18706.770946726734, "frameIndex": 1117, "originalTimeMs": 39205.506523086195, "originalFrameIndex": 2341, "snapshotSequence": 374 },
+          "position": "right",
+          "before": null,
+          "after": ["F", "9p"],
+          "heldMs": 200.9679958466586,
+          "offlineConfirmation": { "timeMs": 18907.738942573393, "frameIndex": 1129, "originalTimeMs": 39406.47451893285, "originalFrameIndex": 2353, "snapshotSequence": 378 }
+        }
+      ]
+    },
+    "resultAfterGap": {
+      "expected": "先看到觀測缺口，缺口結束後才看到自摸結果。再後面的獲勝明細可補充同一局，不能提前套用或算作第二次結算。",
+      "expectedSettlementCount": 1,
+      "observations": [
+        {
+          "eventSequence": 283,
+          "type": "observation-gap-start",
+          "source": { "timeMs": 77138.21573914353, "frameIndex": 4606, "originalTimeMs": 97636.951315503, "originalFrameIndex": 5830, "snapshotSequence": 1624 }
+        },
+        {
+          "eventSequence": 288,
+          "type": "observation-gap-end",
+          "source": { "timeMs": 77992.32972149184, "frameIndex": 4657, "originalTimeMs": 98491.06529785131, "originalFrameIndex": 5881, "snapshotSequence": 1625 }
+        },
+        {
+          "eventSequence": 289,
+          "type": "round-end",
+          "source": { "timeMs": 77992.32972149184, "frameIndex": 4657, "originalTimeMs": 98491.06529785131, "originalFrameIndex": 5881, "snapshotSequence": 1625 },
+          "outcome": "win",
+          "settlementKind": "self-draw-overlay"
+        },
+        {
+          "eventSequence": 290,
+          "type": "post-result-settlement",
+          "source": { "timeMs": 82681.58295791394, "frameIndex": 4937, "originalTimeMs": 103180.3185342734, "originalFrameIndex": 6161, "snapshotSequence": 1657 },
+          "phase": "post-result",
+          "settlement": { "outcome": "win", "kind": "winner-badge" }
+        }
+      ]
+    }
+  }
+}
