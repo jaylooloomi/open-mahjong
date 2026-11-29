@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { buildRoundEvents } from './export-round-events.mjs';
+import { renderRoundFlow } from './render-round-flow.mjs';
 import { mediaToolPath } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 import { readRoundClipReference, verifyRoundClip } from './verify-round-clip.mjs';
@@ -190,6 +191,9 @@ export async function deliverRoundClip({ original, referenceDir, round, output, 
     firstFrame: plan.firstFrame, endFrame: plan.endFrame, events: eventStream ? eventPath : undefined,
   });
   await writeNewJson(validation, report);
+  const review = report.passed && eventStream
+    ? await renderRoundFlow({ input: eventPath, video: clip, output: join(directory, 'review.html') })
+    : null;
   const engineVerification = before ? join(directory, 'engine-verification.json') : null;
   if (engineVerification) {
     await writeNewJson(engineVerification, {
@@ -208,6 +212,7 @@ export async function deliverRoundClip({ original, referenceDir, round, output, 
     eventCount: eventStream?.events.length ?? 0,
     frameCount: report.technical.mapping.framesCompared,
     differences: report.recognition.differences,
+    ...(review ? { review: review.output } : {}),
     ...(engineVerification ? { engineVerification } : {}),
   };
 }
