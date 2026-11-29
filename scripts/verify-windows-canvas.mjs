@@ -271,16 +271,21 @@ try {
   capture = createWindowsWindowSource({ handle, processId, region: { x: 0, y: 0, width: 1190, height: 775 } });
   await page.bringToFront();
   const activationAccepted = activateChromeFixture(title, fixtureWindow);
+  let lastCapture = 'no frame';
   const frame = await until(async () => {
     try {
       const candidate = await capture.capture();
+      lastCapture = candidate.geometry.foreground ? 'foreground' : 'not foreground';
       return candidate.geometry.foreground ? candidate : null;
     } catch (error) {
       if (error.message !== 'capture-region-occluded') throw error;
+      lastCapture = error.message;
       return null;
     }
   }, 'Chrome fixture stayed behind another window during launch (Windows activation ' +
-    (activationAccepted ? 'accepted' : 'declined') + ').');
+    (activationAccepted ? 'accepted' : 'declined') + ').').catch(error => {
+    throw new Error(`${error.message} Capture: ${lastCapture}.`, { cause: error });
+  });
   const crop = findCanvasOrigin(frame);
   capture.close();
   capture = null;

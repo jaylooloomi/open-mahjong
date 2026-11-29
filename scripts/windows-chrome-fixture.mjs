@@ -60,6 +60,8 @@ Add-Type -Name CanvasFixtureFocus -Namespace OpenMahjongTest -MemberDefinition @
     public static bool Activate(IntPtr window, uint expectedPid) {
         uint pid;
         if (GetWindowThreadProcessId(window, out pid) == 0 || pid != expectedPid) return false;
+        // Keep the isolated test window above unrelated desktop tools during physical capture.
+        SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
         if (GetForegroundWindow() == window || SetForegroundWindow(window)) return true;
         NativeMessage unused;
         PeekMessage(out unused, IntPtr.Zero, 0, 0, 0);
@@ -69,8 +71,6 @@ Add-Type -Name CanvasFixtureFocus -Namespace OpenMahjongTest -MemberDefinition @
         if (foregroundThread == 0 || foregroundThread == thread || !AttachThreadInput(thread, foregroundThread, true)) return false;
         try {
             if (GetWindowThreadProcessId(window, out pid) == 0 || pid != expectedPid) return false;
-            // HWND_TOP brings the explicitly selected fixture forward without changing its topmost status.
-            SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0003);
             return GetForegroundWindow() == window || SetForegroundWindow(window);
         } finally {
             AttachThreadInput(thread, foregroundThread, false);
