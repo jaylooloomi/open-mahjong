@@ -28,7 +28,10 @@ const media = {
     sha256: '3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450',
     offset: 0,
     frames: { nextOpening: 7102, nextMeld: 7191, nextDiscard: 7264, nextOpponent: 7270,
-      nextBeforeDraw: 7709, nextDraw: 7710, nextSeparator: 7812, nextLaterDraw: 8209 },
+      nextBeforeDraw: 7709, nextDraw: 7710, nextSeparator: 7812, nextLaterDraw: 8209,
+      carryInProgress: 23169, carryGap: 23348, carryLossRole: 23587, carryLossDetail: 23676,
+      carryDealt: 24387, carryOpponent: 24487, carryClaimPrompt: 24556, carryMeld: 24690,
+      carryWaiting: 24779, carryPreliminary: 25056, carryOwnTurn: 25072 },
   },
 };
 
@@ -122,18 +125,12 @@ async function untilReady(check, message) {
   throw new Error(message);
 }
 
-async function verifyTurns({ tab, live, frames }) {
-  const checks = [];
-  const observedSettlements = [];
-  const expectedInputs = [];
-  const issuedActions = [];
-  const countInputs = () => tab.evaluate(() => window.fixtureInput.length);
-
+function observeFixture({ tab, live, frames, collect = () => {} }) {
   async function readTick() {
     const result = await live.tick();
     assert.equal(result.blocked, null);
     assert.ok(result.frame.geometry.foreground, 'Only the foreground fixture may be involved.');
-    observedSettlements.push(...result.messages.flatMap(event => event.type === 'settlement' ? [event.settlement] : []));
+    collect(result.messages);
     return { ...result, table: result.messages.at(-1) };
   }
 
@@ -160,6 +157,19 @@ async function verifyTurns({ tab, live, frames }) {
     }
     throw new Error(`Native pixels did not match presented ${id} (${different} mismatches of ${witness.length / 5}).`);
   }
+
+  return { readTick, present, capturePresented };
+}
+
+async function verifyTurns({ tab, live, frames }) {
+  const checks = [];
+  const observedSettlements = [];
+  const expectedInputs = [];
+  const issuedActions = [];
+  const countInputs = () => tab.evaluate(() => window.fixtureInput.length);
+  const { readTick, present, capturePresented } = observeFixture({ tab, live, frames, collect(messages) {
+    observedSettlements.push(...messages.flatMap(event => event.type === 'settlement' ? [event.settlement] : []));
+  } });
 
   async function noClick(id, check, repeats = 1) {
     const witness = await present(id);
@@ -280,6 +290,82 @@ async function verifyTurns({ tab, live, frames }) {
   return { checks, issuedActions, observedSettlements };
 }
 
+async function verifyStrategyCarry({ tab, live, frames }) {
+  // This is a separate live attachment. Its first observed round is the
+  // original recording's fourth round. The next dealt scene is round five.
+  const settlements = [];
+  const initialInputCount = await tab.evaluate(() => window.fixtureInput.length);
+  const { present, capturePresented } = observeFixture({ tab, live, frames, collect(messages) {
+    settlements.push(...messages.flatMap(message => message.type === 'settlement' ? [message.settlement] : []));
+  } });
+
+  async function sample(id) {
+    const result = await capturePresented(await present(id), id);
+    assert.equal(result.armed, false);
+    assert.equal(result.action, null);
+    return result;
+  }
+
+  const initial = await sample('carryInProgress');
+  assert.equal(initial.table.roundId, 'round-1');
+  assert.equal(initial.strategy.mode, 'offense');
+  const gap = await sample('carryGap');
+  assert.equal(gap.strategy.mode, 'offense');
+  assert.equal(gap.strategy.nextMode, 'offense');
+  assert.equal(settlements.length, 0);
+
+  const role = await sample('carryLossRole');
+  assert.equal(role.table.roundId, 'round-1');
+  assert.equal(role.strategy.mode, 'offense');
+  assert.equal(role.strategy.nextMode, 'defense');
+  assert.equal(settlements.at(-1)?.selfResult, 'loss');
+  const loss = await sample('carryLossDetail');
+  assert.equal(loss.strategy.mode, 'offense');
+  assert.equal(loss.strategy.nextMode, 'defense');
+  assert.match(loss.strategy.nextReason, /輸局或淨損/u);
+  assert.equal(loss.strategy.nextWinningStreak, 0);
+  const lossEvidence = settlements.at(-1);
+  assert.deepEqual(lossEvidence, { id: 'round-1/settlement', outcome: 'win', selfResult: 'loss', netDelta: -1100 });
+
+  const seenCount = settlements.length;
+  const repeated = await sample('carryLossDetail');
+  assert.equal(repeated.strategy.nextMode, 'defense');
+  assert.equal(repeated.strategy.nextWinningStreak, 0);
+  assert.equal(settlements.length, seenCount, 'The same payout must not emit a new settlement.');
+  assert.equal(new Set(settlements.map(result => result.id)).size, 1);
+
+  const firstDealt = await sample('carryDealt');
+  assert.equal(firstDealt.table.roundId, 'round-1');
+  assert.equal(firstDealt.strategy.mode, 'offense');
+  await setTimeout(140);
+  const confirmedDealt = await sample('carryDealt');
+  assert.equal(confirmedDealt.table.roundId, 'round-2');
+  assert.equal(confirmedDealt.strategy.mode, 'defense');
+  assert.match(confirmedDealt.strategy.reason, /輸局或淨損/u);
+
+  for (const id of ['carryOpponent', 'carryClaimPrompt', 'carryMeld', 'carryWaiting', 'carryPreliminary']) {
+    const frame = await sample(id);
+    assert.equal(frame.table.roundId, 'round-2');
+    assert.equal(frame.strategy.mode, 'defense');
+  }
+  const ownTurn = await sample('carryOwnTurn');
+  assert.equal(ownTurn.table.turnId, 'round-2/turn-1');
+  assert.equal(ownTurn.decision?.strategyMode, 'defense');
+  assert.equal(ownTurn.decision.candidates.length, 14);
+  assert.ok(ownTurn.decision.candidates.every(candidate => candidate.tile));
+  assert.ok(ownTurn.decision.recommendedSlotId);
+  const selected = ownTurn.table.turn.candidateSlots.find(slot => slot.id === ownTurn.decision.recommendedSlotId);
+  assert.equal(await tab.evaluate(() => window.fixtureInput.length), initialInputCount);
+  return {
+    originalRounds: [4, 5], initialMode: initial.strategy.mode, settlementUpdates: settlements,
+    settlementMode: loss.strategy.mode, plannedNextMode: loss.strategy.nextMode, repeatedSettlementDidNotAdvance: true,
+    nextRoundMode: confirmedDealt.strategy.mode, nextRoundReason: confirmedDealt.strategy.reason,
+    firstOwnTurn: { roundId: ownTurn.table.roundId, turnId: ownTurn.table.turnId, strategyMode: ownTurn.decision.strategyMode,
+      candidateCount: ownTurn.decision.candidates.length, recommended: selected.tile },
+    nativeActions: 0,
+  };
+}
+
 async function verify(paths) {
   const root = resolve(tmpdir());
   const prefix = 'open-mahjong-multiple-rounds-';
@@ -319,9 +405,12 @@ async function verify(paths) {
     discovery = null;
     live = createWindowsPhaseTwoLive({ ...target, region: crop });
     const evidence = await verifyTurns({ tab, live, frames });
+    live.close();
+    live = createWindowsPhaseTwoLive({ ...target, region: crop });
+    const strategyCarry = await verifyStrategyCarry({ tab, live, frames });
     return { passed: true, target: 'controlled loopback Chrome Canvas with retained frame transitions',
       sourceHashes: Object.fromEntries(Object.entries(media).map(([name, item]) => [name, item.sha256])),
-      crop, frames: Object.fromEntries([...frames].map(([name, { bytes, ...origin }]) => [name, origin])), ...evidence };
+      crop, frames: Object.fromEntries([...frames].map(([name, { bytes, ...origin }]) => [name, origin])), ...evidence, strategyCarry };
   } finally {
     discovery?.close();
     live?.close();
