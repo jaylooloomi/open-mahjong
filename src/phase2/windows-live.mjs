@@ -2,19 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { createWindowsWindowSource } from './windows-source.mjs';
 import { recognizePhaseTwoFrame } from './phase2-live-frame.mjs';
 import { createPhaseTwoVision } from './phase2-vision.mjs';
-import { createStrategyRuntime } from './phase2-strategy.mjs';
+import { createStrategyRuntime, DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision } from './phase2-contract.mjs';
 
 export function pickWindowsNativeSlot(table, decision) {
   if (!decision?.recommendedSlotId || table.turn.canDiscard !== true || table.turn.deadlineAtMs === null ||
       table.turn.advisoryOnly === true || table.state.actionPrompts?.visible) return null;
   readPhaseTwoDecision(decision, table);
+  if (table.turn.candidateSlots.some(slot => slot.tile === null || slot.bounds === null) ||
+      decision.candidates.some(candidate => candidate.legal === 'unknown')) return null;
   const slot = table.turn.candidateSlots.find(candidate => candidate.id === decision.recommendedSlotId);
   const legal = decision.candidates.find(candidate => candidate.slotId === slot?.id)?.legal;
   return slot?.bounds && legal === 'valid' ? slot : null;
 }
 
-export function createWindowsPhaseTwoLive({ handle, region, processId, profile, style, now = () => performance.now() }) {
+export function createWindowsPhaseTwoLive({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, style,
+  now = () => performance.now() }) {
   const runId = randomUUID();
   const mediaId = `windows:${handle}:${runId}`;
   const start = now();
@@ -24,6 +27,14 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile, 
   let armed = false;
   let lastTimeMs = -1;
   let active = false;
+  let lastTurn = null;
+  let requestedStyle = style ?? profile.defaultStyle;
+
+  function setStyle(name) {
+    if (!Object.hasOwn(profile.styles, name)) throw new Error('Unknown strategy style.');
+    requestedStyle = name;
+    if (lastTurn === null) strategy.setStyle(name);
+  }
 
   function setAutoEnabled(value) {
     armed = value === true;
@@ -75,6 +86,11 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile, 
       availableAtMs: now(), geometry: { version, width, height }, observation,
     });
     for (const message of messages) strategy.observe(message);
+    const table = messages.at(-1);
+    if (table.turn.canDiscard === true && table.turnId !== lastTurn) {
+      lastTurn = table.turnId;
+      strategy.setStyle(requestedStyle);
+    }
     return messages;
   }
 
@@ -85,7 +101,9 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile, 
       try { return await tick(); }
       finally { active = false; }
     },
-    setAutoEnabled,
+    setAutoEnabled, setStyle,
+    setMode: strategy.setMode,
+    strategyStatus: () => ({ ...strategy.status(), requestedStyle }),
     close() {
       setAutoEnabled(false);
       source.close();

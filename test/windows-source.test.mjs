@@ -67,13 +67,23 @@ test('an expired frame is inert and only a fresh frame can recover from a confir
 });
 
 test('native selection withholds a known recommendation when advice is observational or a prompt is still visible', () => {
+  const complete = { ...table, turn: { ...table.turn,
+    candidateSlots: table.turn.candidateSlots.map(slot => ({ ...slot, tile: slot.tile ?? '6m' })),
+  } };
   const recommended = { ...decision, recommendedSlotId: 'slot-1',
     candidates: decision.candidates.map(candidate => ({ ...candidate, legal: 'valid' })) };
-  assert.deepEqual(pickWindowsNativeSlot(table, recommended), table.turn.candidateSlots[0]);
-  const advisory = { ...table, turn: { ...table.turn, advisoryOnly: true } };
+  assert.deepEqual(pickWindowsNativeSlot(complete, recommended), complete.turn.candidateSlots[0]);
+  const advisory = { ...complete, turn: { ...complete.turn, advisoryOnly: true } };
   assert.equal(pickWindowsNativeSlot(advisory, recommended), null);
-  const actionPrompt = { ...table, state: { ...table.state, actionPrompts: { visible: true } } };
+  const actionPrompt = { ...complete, state: { ...complete.state, actionPrompts: { visible: true } } };
   assert.equal(pickWindowsNativeSlot(actionPrompt, recommended), null);
-  const unknownClock = { ...table, turn: { ...table.turn, deadlineAtMs: null } };
+  const unknownClock = { ...complete, turn: { ...complete.turn, deadlineAtMs: null } };
   assert.equal(pickWindowsNativeSlot(unknownClock, recommended), null);
+});
+
+test('native selection waits for a complete hand even when one candidate could be legally recommended', () => {
+  const partial = { ...decision, recommendedSlotId: 'slot-1',
+    candidates: decision.candidates.map((candidate, index) => ({ ...candidate, legal: index === 2 ? 'unknown' : 'valid' })),
+  };
+  assert.equal(pickWindowsNativeSlot(table, partial), null);
 });

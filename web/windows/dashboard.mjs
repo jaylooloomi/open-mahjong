@@ -3,6 +3,7 @@ const unknown = '未知';
 const honors = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' };
 const suits = { m: '萬', p: '筒', s: '索' };
 const seatNames = { bottom: '底家', left: '左家', top: '對家', right: '右家' };
+const modes = { offense: '偏進攻', defense: '偏防守' };
 const riskLevels = { low: '低', medium: '中', moderate: '中', high: '高', severe: '很高', critical: '很高' };
 const blockedReasons = {
   'window-identity-changed': '找不到選定的視窗', 'window-hidden-or-minimized': '視窗已隱藏或最小化',
@@ -160,6 +161,7 @@ function render(state) {
   if (!pendingControl) control.checked = state?.armed === true;
   control.disabled = pendingControl || !(state?.controller && state.status === 'live' && !state.paused);
   $('pause').disabled = pendingControl || !state?.controller;
+  $('mode').disabled = $('style').disabled = pendingControl || !state?.controller || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
   setText('control-status', state?.controller === false ? '另一個分頁正在控制。' : state?.armed
     ? state.foreground ? '已開啟。' + (refusedReasons[state.refusal] ?? '只有目前可驗證的出牌機會才會點擊。')
@@ -169,7 +171,14 @@ function render(state) {
   setText('countdown', Number.isInteger(remaining) ? remaining + ' 秒' : unknown);
   setText('turn', seatNames[state?.turn?.activeSeat] ?? unknown);
   const strategy = state?.strategy;
-  setText('strategy', strategy ? `${strategy.styleName} · ${strategy.mode === 'defense' ? '偏防守' : '偏進攻'}` : unknown);
+  if (!pendingControl) {
+    $('mode').value = strategy?.mode ?? 'offense';
+    if (strategy) $('style').value = strategy.requestedStyle;
+  }
+  setText('strategy', strategy ? `${strategy.styleName} · ${modes[strategy.mode]}` : unknown);
+  setText('strategy-reason', strategy?.reason ?? '');
+  const changes = strategy?.requestedStyle !== strategy?.styleName ? `下一手使用「${strategy.requestedStyle}」。` : '';
+  setText('strategy-next', strategy ? `下局${modes[strategy.nextMode]} · ${strategy.nextReason}${changes}` : '');
   const source = state?.source;
   setText('source', source ? `影格 ${source.frameIndex} · ${(source.timeMs / 1000).toFixed(2)} 秒` : '等待影格');
   const action = state?.lastAction;
@@ -197,24 +206,24 @@ function render(state) {
   }
 }
 
-async function command(commandName, enabled) {
+async function command(commandName, value) {
   if (!endpoint) return;
   const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: commandName, enabled }) });
+    body: JSON.stringify({ command: commandName, ...(typeof value === 'boolean' ? { enabled: value } : { value }) }) });
   if (!response.ok) throw new Error('控制暫時無法使用。');
   return response.json();
 }
 
-async function control(commandName, enabled) {
+async function control(commandName, value) {
   if (pendingControl) return;
   pendingControl = true;
-  $('auto').disabled = true;
-  $('pause').disabled = true;
+  for (const id of ['auto', 'pause', 'mode', 'style']) $(id).disabled = true;
   let error;
   try {
-    const ack = await command(commandName, enabled);
-    if (latest && ack && latest.revision <= ack.revision) {
-      latest = { ...latest, armed: ack.armed, paused: ack.paused, revision: ack.revision };
+    const ack = await command(commandName, value);
+    if (latest && ack && latest.revision <= ack.revision) latest = ack;
+    if (ack && commandName === 'style') {
+      try { localStorage.setItem(preferenceKey, value); } catch { /* The live selection still applies. */ }
     }
   } catch (failure) {
     error = failure;
@@ -227,10 +236,19 @@ async function control(commandName, enabled) {
 
 $('auto').addEventListener('change', event => void control('auto', event.target.checked));
 $('pause').addEventListener('click', () => void control('pause', !latest?.paused));
+$('mode').addEventListener('change', event => void control('mode', event.target.value));
+$('style').addEventListener('change', event => void control('style', event.target.value));
 const config = await (await fetch('/config')).json();
+const preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
+$('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
+$('style-picker').hidden = config.strategy.styles.length < 2;
 function connect() {
   if (stream || document.hidden) return;
   const query = new URLSearchParams({ key: config.key, id: crypto.randomUUID() });
+  try {
+    const saved = localStorage.getItem(preferenceKey);
+    if (config.strategy.styles.includes(saved)) query.set('style', saved);
+  } catch { /* Local storage can be unavailable in a restricted browser. */ }
   endpoint = `/control?${query}`;
   stream = new EventSource(`/stream?${query}`);
   stream.onmessage = event => render(JSON.parse(event.data));

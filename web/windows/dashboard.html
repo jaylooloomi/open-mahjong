@@ -37,6 +37,14 @@
             <div><dt>輪到</dt><dd id="turn">未知</dd></div>
             <div><dt>目前打法</dt><dd id="strategy">未知</dd></div>
           </dl>
+          <div class="phase2-switches">
+            <label id="style-picker" hidden>打法 <select id="style" disabled></select></label>
+            <label>攻守 <select id="mode" disabled>
+              <option value="offense">偏進攻</option><option value="defense">偏防守</option>
+            </select></label>
+          </div>
+          <p id="strategy-reason" class="phase2-reason"></p>
+          <p id="strategy-next" class="phase2-reason"></p>
           <p id="recommendation" class="phase2-recommendation" aria-live="polite">總推薦　未知</p>
           <p id="categories" class="phase2-reason"></p>
           <div class="phase2-comparison native-comparison" tabindex="0" aria-label="各候選牌比較">

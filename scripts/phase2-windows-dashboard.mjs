@@ -1,10 +1,11 @@
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-const usage = 'node scripts/phase2-windows-dashboard.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--port <port>]';
+const usage = 'node scripts/phase2-windows-dashboard.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--events <new.ndjson>] [--port <port>]';
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
-  'profile-source': { type: 'string' }, profile: { type: 'string' }, port: { type: 'string' }, help: { type: 'boolean' },
+  'profile-source': { type: 'string' }, profile: { type: 'string' }, events: { type: 'string' },
+  port: { type: 'string' }, help: { type: 'boolean' },
 } });
 
 if (values.help) {
@@ -23,11 +24,20 @@ if (values.help) {
   const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
   const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
   const profile = values.profile === undefined ? undefined : await compileStrategyProfile(await readFile(values.profile, 'utf8'));
-  const dashboard = await serveWindowsDashboard({ handle, processId, region: { x, y, width, height }, profile, port });
+  const log = values.events === undefined ? null : await open(values.events, 'wx');
+  const record = log ? entries => log.appendFile(entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', 'utf8') : undefined;
+  let dashboard;
+  try {
+    dashboard = await serveWindowsDashboard({ handle, processId, region: { x, y, width, height }, profile, port, record });
+  } catch (error) {
+    await log?.close();
+    throw error;
+  }
   console.log(dashboard.url);
   const stop = async () => {
     process.off('SIGINT', stop);
-    await dashboard.close();
+    try { await dashboard.close(); }
+    finally { await log?.close(); }
   };
   process.on('SIGINT', stop);
 }

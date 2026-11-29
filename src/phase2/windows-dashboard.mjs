@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
+import { DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
 import { createWindowsPhaseTwoLive } from './windows-live.mjs';
 
 const staticFiles = {
@@ -15,7 +16,8 @@ const assets = new URL('../../web/windows/', import.meta.url);
 const leaseMs = 3500;
 const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
 
-export async function serveWindowsDashboard({ handle, region, processId, profile, port = 43183 }) {
+export async function serveWindowsDashboard({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, port = 43183,
+  record } = {}) {
   const live = createWindowsPhaseTwoLive({ handle, region, processId, profile });
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
@@ -30,6 +32,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
   let current = null;
   let lastAction = null;
   let lastResult = null;
+  let lastRecordedDecision = null;
   let status = 'waiting';
 
   function setArmed(value) {
@@ -52,7 +55,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     const { preview = null, table = null } = current ?? {};
     return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult,
       foreground: current?.foreground ?? false,
-      turn: table?.turn ?? null, source: table?.source ?? null, strategy: current?.strategy ?? null,
+      turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
       validMs: active ? cutoff - now : 0,
       decision: active ? current?.decision : null, blocked: current?.blocked ?? null, refusal: current?.refusal ?? null };
   }
@@ -79,6 +82,22 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     if (!response.destroyed && !response.writableEnded) response.end();
   }
 
+  async function recordOutcome({ messages, decision, action }) {
+    if (!record) return;
+    const records = messages.filter(message => message.type !== 'table')
+      .map(observation => ({ type: 'observation', observation }));
+    if (decision) {
+      const id = JSON.stringify([decision.roundId, decision.turnId, decision.strategyVersion,
+        decision.strategyMode, decision.recommendedSlotId]);
+      if (id !== lastRecordedDecision) {
+        records.push({ type: 'decision', decision });
+        lastRecordedDecision = id;
+      }
+    }
+    if (action?.performed) records.push({ type: 'action', action });
+    if (records.length) await record(records);
+  }
+
   async function monitor() {
     while (!abort.signal.aborted) {
       if (controller && performance.now() - lastHeartbeat > leaseMs)
@@ -92,19 +111,20 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
               invalidate('blocked');
               current = { blocked: outcome.blocked };
             } else {
-              const { frame, messages, decision, action, strategy } = outcome;
+              const { frame, messages, decision, action } = outcome;
               const index = frame.frameIndex;
               previews.set(index, Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
               if (previews.size > 3) previews.delete(previews.keys().next().value);
               const table = messages.at(-1);
               current = { preview: { index, width: frame.width, height: frame.height }, table,
-                foreground: frame.geometry.foreground, decision, strategy, refusal: action?.reason ?? null };
+                foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null };
               status = 'live';
               if (action?.performed) lastAction = action;
               for (const event of messages.filter(event => event.type === 'settlement')) lastResult = event.settlement;
             }
             publish();
           }
+          await recordOutcome(outcome);
         } catch (error) {
           if (!abort.signal.aborted && generation === version) {
             invalidate('blocked');
@@ -137,7 +157,9 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
         const [file, type] = staticFiles[url.pathname];
         return send(response, 200, await readFile(new URL(file, assets)), type);
       }
-      if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, { key, leaseMs });
+      if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, {
+        key, leaseMs, strategy: { profileVersion: profile.version, styles: Object.keys(profile.styles) },
+      });
       if (request.method === 'GET' && url.pathname.startsWith('/preview/')) {
         const preview = previews.get(Number(url.pathname.slice('/preview/'.length)));
         return preview ? send(response, 200, preview, 'application/octet-stream') : json(response, 404, { error: 'expired' });
@@ -153,6 +175,8 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
         if (!controller) {
           controller = id;
           lastHeartbeat = performance.now();
+          const style = url.searchParams.get('style');
+          if (style !== null && Object.hasOwn(profile.styles, style)) live.setStyle(style);
           invalidate('starting');
         }
         response.once('close', () => release(id, response, 'waiting'));
@@ -174,7 +198,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
         if (body.length > 512) return json(response, 413, { error: 'oversized-control-message' });
       }
       if (id !== controller || !viewers.has(id)) return json(response, 409, { error: 'controller-released' });
-      const { command, enabled } = JSON.parse(body);
+      const { command, enabled, value } = JSON.parse(body);
       lastHeartbeat = performance.now();
       if (command === 'release') release(id, viewers.get(id).response, 'waiting');
       else if (command === 'pause' && typeof enabled === 'boolean') {
@@ -183,9 +207,15 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
       } else if (command === 'auto' && typeof enabled === 'boolean') {
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         setArmed(enabled);
+      } else if (command === 'mode' && (value === 'offense' || value === 'defense')) {
+        live.setMode(value);
+        invalidate(paused ? 'paused' : 'starting');
+      } else if (command === 'style' && typeof value === 'string' && Object.hasOwn(profile.styles, value)) {
+        live.setStyle(value);
+        invalidate(paused ? 'paused' : 'starting');
       } else if (command !== 'heartbeat') return json(response, 400, { error: 'unknown-control' });
       publish();
-      return json(response, 200, { armed, paused, revision });
+      return json(response, 200, snapshot(id));
     } catch {
       if (!response.headersSent) json(response, 400, { error: 'invalid-request' });
       else response.end();

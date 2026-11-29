@@ -80,12 +80,22 @@ function findCanvasOrigin(frame) {
 
 async function verifyDashboard(page, { handle, processId, crop }) {
   const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
-  const startDashboard = () => serveWindowsDashboard({ handle, processId, region: crop, port: 0 });
+  const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
+  const profile = compileStrategyProfile([
+    '\x60\x60\x60mahjong-strategy',
+    '{"name":"受控牌桌驗收","defaultStyle":"均衡","styles":{"均衡":{},"保守":{"weights":{"risk":6}}}}',
+    '\x60\x60\x60',
+  ].join('\n'));
+  const records = [];
+  const startDashboard = port => serveWindowsDashboard({
+    handle, processId, region: crop, profile, port, record: entries => records.push(...entries),
+  });
   let dashboard, observer;
   try {
     observer = await chromium.launch({ executablePath: chrome, headless: true });
+    const viewing = await observer.newContext({ viewport: { width: 1380, height: 1080 } });
     async function openViewer() {
-      const viewer = await observer.newPage({ viewport: { width: 1380, height: 1080 } });
+      const viewer = await viewing.newPage();
       let address;
       viewer.on('request', request => {
         const url = new URL(request.url());
@@ -99,7 +109,8 @@ async function verifyDashboard(page, { handle, processId, crop }) {
       assert.ok(address);
       return { viewer, address };
     }
-    dashboard = await startDashboard();
+    dashboard = await startDashboard(0);
+    const port = Number(new URL(dashboard.url).port);
     const { viewer: preview, address } = await openViewer();
     const denied = await fetch(address, {
       method: 'POST', headers: { Origin: 'https://not-local.invalid', 'Content-Type': 'application/json' },
@@ -134,20 +145,37 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     assert.equal(appearance.color, 'rgb(255, 225, 92)');
     assert.ok(appearance.finalRowFits && appearance.dx < 2 && appearance.dy < 2);
     assert.deepEqual(await page.evaluate(() => window.inputAt), []);
+    await preview.locator('#style').selectOption('保守');
+    await preview.waitForFunction(() => document.getElementById('strategy-next').textContent.includes('下一手使用「保守」') &&
+      document.getElementById('strategy').textContent.includes('均衡'));
     await preview.close();
     await dashboard.close();
 
     await page.evaluate(() => window.clearBoard());
-    dashboard = await startDashboard();
+    dashboard = await startDashboard(port);
     const { viewer } = await openViewer();
     const auto = viewer.locator('#auto');
     assert.equal(await auto.isChecked(), false);
+    assert.match(await viewer.locator('#strategy').textContent(), /保守.*偏進攻/u);
+    await auto.check();
+    await viewer.waitForFunction(() => document.getElementById('control-status').textContent.startsWith('已開啟'));
+    await viewer.locator('#mode').selectOption('defense');
+    await viewer.waitForFunction(() => document.getElementById('strategy').textContent.includes('偏防守') &&
+      document.getElementById('strategy-reason').textContent.includes('手動') && !document.getElementById('auto').checked);
+    await viewer.locator('#mode').selectOption('offense');
+    await viewer.waitForFunction(() => document.getElementById('strategy').textContent.includes('偏進攻') &&
+      !document.getElementById('auto').disabled);
     await auto.check();
     await viewer.waitForFunction(() => document.getElementById('control-status').textContent.startsWith('已開啟'));
     assert.deepEqual(await page.evaluate(() => window.inputAt), []);
     await page.evaluate(() => window.paintBoard());
     await viewer.waitForFunction(() => document.getElementById('action').textContent.includes('6萬'));
     assert.deepEqual(await page.evaluate(() => window.inputAt), [{ x: 39, y: 618, trusted: true }]);
+    const recordedActions = records.filter(record => record.type === 'action');
+    assert.equal(recordedActions.length, 1);
+    assert.equal(recordedActions[0].action.tile, '6m');
+    assert.ok(records.some(record => record.type === 'decision' && record.decision.strategyVersion.endsWith(':保守')));
+    assert.ok(records.some(record => record.type === 'observation' && record.observation.type === 'gap'));
 
     await viewer.locator('#pause').click();
     await viewer.waitForFunction(() => document.getElementById('state').textContent === '擷取已暫停' &&
@@ -170,6 +198,7 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     console.log(JSON.stringify({ passed: true, target: 'controlled local visible Chrome Canvas',
       candidates: 17, markers: 17, recommendation: '6m', countdown: 3, riskWhenUnseen: 'unknown', nativeClicks: 1,
       defaultOff: true, pausedOff: true, closedAndReopenedOff: true, windowLostOff: true, foreignOriginDenied: true,
+      modeChangeDisarmed: true, styleRestored: true, recorded: records.map(record => record.type),
       displayLatencyMs, screenshot: dashboardScreenshot }, null, 2));
   } finally {
     await observer?.close();
