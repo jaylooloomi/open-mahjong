@@ -134,7 +134,7 @@ async function launch(root) {
       active?.frames.clear();
       const run = {
         id: runId, cancel: new AbortController(), latestTurn: null,
-        strategy: createStrategyRuntime(profile, selectedStyle),
+        strategy: createStrategyRuntime(profile, selectedStyle, { calibrationModel: config.calibrationModel }),
         vision: createPhaseTwoVision({
           runId, mediaId, matchId: mediaId, originalOffsetMs: config.originalOffsetMs,
           originalOffsetFrame: config.originalOffsetFrame,

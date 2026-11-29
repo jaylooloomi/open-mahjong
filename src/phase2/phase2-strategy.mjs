@@ -1,6 +1,7 @@
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision, readPhaseTwoObservation } from './phase2-contract.mjs';
 import { createHandAnalyzer, createOffenseEvaluator, knownVisibleCounts } from './phase2-hand-efficiency.mjs';
 import { createRiskEvaluator } from './phase2-risk.mjs';
+import { compileRiskCalibration } from './phase2-calibration.mjs';
 import { DEFAULT_STRATEGY_PROFILE, RISK_LEVELS } from './phase2-strategy-profile.mjs';
 import { evaluatePhaseTwoDiscard } from './phase2-strategy-rules.mjs';
 
@@ -71,11 +72,11 @@ function rankCandidates(candidates, style) {
   return { attack, defense, balanced };
 }
 
-function assessCandidates(table, style) {
+function assessCandidates(table, style, calibration) {
   const analyzer = createHandAnalyzer();
   const visible = knownVisibleCounts(table.state.seats);
   const getOffense = createOffenseEvaluator(table, analyzer, visible);
-  const getRisk = createRiskEvaluator(table, analyzer, style.rules);
+  const getRisk = createRiskEvaluator(table, analyzer, style.rules, calibration);
   return table.turn.candidateSlots.map(slot => {
     const legal = evaluatePhaseTwoDiscard(slot, table.turn);
     if (legal.status !== 'valid') return {
@@ -92,19 +93,22 @@ function assessCandidates(table, style) {
     if (dealInRisk?.bySeat.some(seat => seat.evidence.includes('reading-discard'))) {
       reasons.push('有玩家曾捨此牌（reading-discard），仍須看當前牌形與碰胡條件。');
     }
-    if (dealInRisk?.level == null) reasons.push('可見證據不足，整體放槍風險未知。');
+    if (dealInRisk?.calibrated) reasons.push('放槍百分比為獨立保留樣本驗收過的相似局面估計。');
+    else if (dealInRisk?.level == null) reasons.push('可見證據不足，整體放槍風險未知。');
     else if (dealInRisk.level === 'high') reasons.push('有對手可見牌形已等待此牌，且未過水。');
     else if (dealInRisk.level === 'medium') reasons.push('有聽牌及搭型證據，但可否胡牌仍未確認。');
     else reasons.push('目前對每家均有排除胡牌的可見證據。');
-    if (nextSeatImpact?.level == null) reasons.push('下家的手牌或實際叫牌機會未能確認。');
+    if (nextSeatImpact?.calibrated) reasons.push('下家百分比估計具備合法吃碰條件的機會。');
+    else if (nextSeatImpact?.level == null) reasons.push('下家的手牌或實際叫牌機會未能確認。');
     else if (nextSeatImpact.level === 'high') reasons.push(`下家可見搭型可配合此牌${nextSeatImpact.possibleCalls.map(call => call === 'chi' ? '吃' : '碰').join('或')}。`);
     else reasons.push('依已知牌面或剩餘牌數，目前可排除下家的吃碰。');
     return { slotId: slot.id, tile: slot.tile, legal: legal.status, offense, dealInRisk, nextSeatImpact, reasons };
   });
 }
 
-export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, selectedStyle = profile.defaultStyle) {
+export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, selectedStyle = profile.defaultStyle, { calibrationModel = null } = {}) {
   if (!Object.hasOwn(profile.styles, selectedStyle)) throw new Error(`未知打法「${selectedStyle}」。`);
+  const calibration = compileRiskCalibration(calibrationModel);
   let styleName = selectedStyle;
   let activeStyle = profile.styles[styleName];
   let effective = { mode: 'offense', reason: '新場或中途接入，初始偏攻。', winningStreak: 0 };
@@ -120,7 +124,8 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
   const retiredScopes = new Set();
 
   function version() {
-    return `${profile.version}:${styleName}`;
+    const strategy = profile.version + ':' + styleName;
+    return calibration ? strategy + ':' + calibration.version : strategy;
   }
 
   function status() {
@@ -194,7 +199,7 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     if (scope !== keys([table.runId, table.matchId]) || effectiveRoundId !== table.roundId) return null;
     const turnKey = keys([table.roundId, table.turnId]);
     if (turnKey !== latestRiskTurn) return null;
-    const candidates = table.turn.candidateSlots === null ? null : assessCandidates(table, activeStyle);
+    const candidates = table.turn.candidateSlots === null ? null : assessCandidates(table, activeStyle, calibration);
     const { attack, defense, balanced } = candidates ? rankCandidates(candidates, activeStyle) : {};
     const threshold = riskRank(activeStyle.autoDefense.threshold);
     const highRisk = riskRank(attack?.dealInRisk?.level) >= threshold;
