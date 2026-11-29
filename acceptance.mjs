@@ -46,7 +46,7 @@ async function run() {
   await mkdir(values.output, { recursive: true });
 
   await check('Automated unit and contract tests', () => {
-    const run = spawnSync(process.execPath, ['--test'], { cwd: new URL('.', import.meta.url), encoding: 'utf8' });
+    const run = spawnSync(process.execPath, ['--test', 'test/**/*.test.mjs'], { cwd: new URL('.', import.meta.url), encoding: 'utf8' });
     assert.equal(run.status, 0, run.error?.message ?? run.stdout + run.stderr);
   });
 

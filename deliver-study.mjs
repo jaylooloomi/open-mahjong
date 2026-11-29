@@ -97,7 +97,7 @@ async function main() {
     });
     if (reuse) {
       await step('Automated unit and contract tests', async () => {
-        assert.equal(await runNode(['--test'], 'Tests', fileURLToPath(new URL('.', import.meta.url))), 0,
+        assert.equal(await runNode(['--test', 'test/**/*.test.mjs'], 'Tests', fileURLToPath(new URL('.', import.meta.url))), 0,
           'Automated checks did not pass.');
       });
     }

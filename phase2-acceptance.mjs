@@ -43,7 +43,7 @@ function verifyNodeTests({ manifest, profileSource, pdfDirectory }) {
     env.OPEN_MAHJONG_PHASE2_PDF_DIR = pdfDirectory || dirname(resolve(profileSource));
   }
   if (!env.OPEN_MAHJONG_PHASE2_PROFILE_SOURCE && profileSource) env.OPEN_MAHJONG_PHASE2_PROFILE_SOURCE = resolve(profileSource);
-  const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
+  const run = spawnSync(process.execPath, ['--test', 'test/**/*.test.mjs', '--test-reporter=tap'], {
     cwd: new URL('.', import.meta.url), env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true,
   });
   assert.equal(run.status, 0, run.error?.message ?? run.stdout + run.stderr);
