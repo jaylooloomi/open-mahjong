@@ -138,10 +138,11 @@ function controlEvidence(frame) {
       if (frame.pixel(x, y, orangeRed)) count++;
     }
   }
-  if (count < 11) return null;
-  return glyphMatch(describeActionGlyph(frame, cancelX, true))?.label === '取消'
+  const surface = count >= 11;
+  const button = surface && glyphMatch(describeActionGlyph(frame, cancelX, true))?.label === '取消'
     ? { label: '取消', enabled: true, bounds: frame.bounds(984, 465, 104, 49), kind: 'control' }
     : null;
+  return { surface, button };
 }
 
 function rowEvidence(frame) {
@@ -153,8 +154,15 @@ function rowEvidence(frame) {
 }
 
 export function observeActionPrompts(frame) {
-  const cancel = controlEvidence(frame);
-  if (!cancel || !rowEvidence(frame)) return null;
+  const { surface, button: cancel } = controlEvidence(frame);
+  const row = rowEvidence(frame);
+  const unknownTray = () => ({ visible: true, bounds: frame.bounds(84, 426, 1005, 120), labels: null,
+    buttons: cancel ? [cancel] : [], layout: null });
+  if (!row) return cancel ? unknownTray() : null;
+  // During tray animation or occlusion, one landmark may disappear before the
+  // buttons are gone. Independent evidence may block discards, never enable an
+  // action or classify the tray as the optional ready-only layout.
+  if (!cancel && surface) return unknownTray();
   const candidates = new Map();
   function identify(center) {
     if (!candidates.has(center)) {
@@ -184,8 +192,12 @@ export function observeActionPrompts(frame) {
   }).sort((a, b) => b.rating - a.rating);
 
   const [best, runnerUp] = ranked;
+  if (!cancel) {
+    return ranked.some(layout => layout.buttons.some(button => button.label !== null && button.enabled !== null))
+      ? unknownTray() : null;
+  }
   if (best.known < 1 || best.rating <= runnerUp.rating) {
-    return { visible: true, bounds: frame.bounds(84, 426, 1005, 120), labels: null, buttons: [cancel], layout: null };
+    return unknownTray();
   }
   const labels = best.buttons.filter(button => button.enabled === true).map(button => button.label);
   const unknown = best.buttons.filter(button => button.label === null || button.enabled === null).length;

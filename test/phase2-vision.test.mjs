@@ -6,6 +6,7 @@ import { decodeVideo } from '../src/shared/media.mjs';
 import { recognizePhaseTwoFrame } from '../src/phase2/phase2-live-frame.mjs';
 import { createPhaseTwoVision } from '../src/phase2/phase2-vision.mjs';
 import { recognizeFrame } from '../src/phase1/vision.mjs';
+import { createWindowsPhaseTwoLive } from '../src/phase2/windows-live.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const frameGeometry = { width: 1150, height: 720, version: 'size-1' };
@@ -239,6 +240,96 @@ test('a proven normal draw clears an ambiguous pre-existing meld, while a possib
 
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
 const actual = delivery && existsSync(new URL('../vision-templates.local.json', import.meta.url));
+
+function copyPixels(target, source, [x, y, width, height]) {
+  for (let row = y; row < y + height; row++) {
+    const start = (row * target.width + x) * 3;
+    target.data.set(source.data.subarray(start, start + width * 3), start);
+  }
+}
+
+function removeColor(frame, [x, y, width, height]) {
+  for (let row = y; row < y + height; row++) {
+    for (let column = x; column < x + width; column++) {
+      const at = (row * frame.width + column) * 3;
+      const grey = Math.round((frame.data[at] + frame.data[at + 1] + frame.data[at + 2]) / 3);
+      frame.data[at] = frame.data[at + 1] = frame.data[at + 2] = grey;
+    }
+  }
+}
+
+async function readFrame(frameIndex, timeMs) {
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: timeMs - 1, endMs: timeMs + 1 })) {
+    if (frame.frameIndex === frameIndex) return frame;
+  }
+  assert.fail(`Could not decode frozen clip frame ${frameIndex}.`);
+}
+
+async function verifyNativeCapture(frame, mayClick) {
+  const { width, height } = frame;
+  const clicks = [];
+  const live = createWindowsPhaseTwoLive({
+    handle: 123, processId: 77, region: { x: 0, y: 0, width, height },
+    worker: {
+      async request(command) {
+        if (command.op === 'capture') return { tickMs: 56000, rgb: Buffer.from(frame.data).toString('base64'),
+          geometry: { width, height, processId: 77, foreground: true, version: 'recorded-pixels' } };
+        assert.equal(command.op, 'click');
+        clicks.push(command);
+        return { x: command.x, y: command.y, tickMs: 56001 };
+      },
+      close() {},
+    },
+    now: () => 1000,
+  });
+  try {
+    live.setAutoEnabled(true);
+    const result = await live.tick();
+    const table = result.messages.at(-1);
+    assert.equal(result.blocked, null);
+    assert.equal(table.turn.activeSeat, 'bottom');
+    assert.equal(table.turn.countdownSeconds, 3);
+    assert.equal(table.state.seats[0].hand.length, 17);
+    assert.equal(clicks.length, mayClick ? 1 : 0);
+    assert.equal(table.turn.canDiscard, mayClick);
+    assert.equal(result.action?.performed, mayClick ? true : undefined);
+    return table.state.actionPrompts;
+  } finally {
+    live.close();
+  }
+}
+
+test('partial real-pixel claim and supplement trays suppress native clicks despite a complete own rack', { skip: !actual }, async () => {
+  const clean = await readFrame(501, 8390.414);
+  assert.deepEqual([clean.width, clean.height], [1150, 720]);
+  assert.equal(await verifyNativeCapture(clean, true), null);
+  const templates = [
+    [1400, 23446.266, '碰'],
+    [3503, 58665.907, '補聽'],
+  ];
+  for (const [frameIndex, timeMs, label] of templates) {
+    const captured = await readFrame(frameIndex, timeMs);
+    const tray = { ...clean, data: Buffer.from(clean.data) };
+    copyPixels(tray, captured, [84, 426, 1005, 120]);
+    // Preserve the independently witnessed own countdown under the test tray.
+    copyPixels(tray, clean, [535, 430, 80, 82]);
+    const full = await verifyNativeCapture(tray, false);
+    assert.ok(full.labels.includes(label), `${label} full tray`);
+    for (const [name, mutate] of [
+      ['covered row stripe', frame => copyPixels(frame, clean, [84, 426, 1005, 7])],
+      ['covered cancel button', frame => copyPixels(frame, clean, [984, 465, 104, 49])],
+      ['desaturated cancel button', frame => removeColor(frame, [984, 465, 104, 49])],
+    ]) {
+      const partial = { ...tray, data: Buffer.from(tray.data) };
+      mutate(partial);
+      const prompt = await verifyNativeCapture(partial, false);
+      assert.equal(prompt?.visible, true, `${label} ${name}`);
+      assert.equal(prompt.layout, null);
+      assert.equal(prompt.labels, null);
+      assert.ok(prompt.buttons.every(button => button.kind !== 'action'));
+    }
+  }
+});
 
 test('the briefly clear opening hand classifies the same after different observation sequences', { skip: !actual }, async () => {
   const media = join(delivery, 'round.mp4');
