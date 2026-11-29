@@ -1,0 +1,111 @@
+param([string]$ImagePath)
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+
+Add-Type -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll' -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+public static class NativeCaptureFixture
+{
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint first, uint second, bool attach);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+    private static void FocusFixture(Form board)
+    {
+        var active = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+        var own = GetCurrentThreadId();
+        var attached = active != 0 && active != own && AttachThreadInput(own, active, true);
+        try { board.Activate(); SetForegroundWindow(board.Handle); }
+        finally { if (attached) AttachThreadInput(own, active, false); }
+    }
+
+    public static void Run(string imagePath)
+    {
+        SetThreadDpiAwarenessContext(new IntPtr(-4));
+        var area = Screen.PrimaryScreen.WorkingArea;
+        using (var board = new Form())
+        using (var cover = new Form())
+        using (var image = String.IsNullOrWhiteSpace(imagePath) ? null : new Bitmap(imagePath))
+        {
+            board.Text = "Open Mahjong capture fixture";
+            board.StartPosition = FormStartPosition.Manual;
+            board.FormBorderStyle = FormBorderStyle.None;
+            board.Bounds = new Rectangle(area.Left + 80, area.Top + 80, image == null ? 320 : image.Width, image == null ? 220 : image.Height);
+            board.TopMost = true;
+            board.BackColor = Color.FromArgb(18, 73, 138);
+            var tile = new Rectangle(100, 140, 40, 45);
+            var originalTile = Color.FromArgb(250, 229, 177);
+            var tileColor = originalTile;
+            board.Paint += (sender, args) => {
+                if (image != null) args.Graphics.DrawImageUnscaled(image, 0, 0);
+                else using (var brush = new SolidBrush(tileColor)) args.Graphics.FillRectangle(brush, tile);
+            };
+            board.MouseDown += (sender, args) =>
+                Console.WriteLine("clicked " + args.X + " " + args.Y);
+            cover.StartPosition = FormStartPosition.Manual;
+            cover.FormBorderStyle = FormBorderStyle.None;
+            cover.TopMost = true;
+            cover.BackColor = Color.DarkMagenta;
+            board.Shown += (sender, args) => {
+                FocusFixture(board);
+                board.Update();
+                Console.WriteLine("ready " + board.Handle.ToInt64() + " " + board.Width + " " + board.Height + " " + Screen.AllScreens.Length);
+                var reader = new Thread(() => {
+                    string input;
+                    while ((input = Console.ReadLine()) != null)
+                    {
+                        var command = input;
+                        board.BeginInvoke(new Action(() => {
+                            switch (command)
+                            {
+                                case "cover":
+                                    cover.Bounds = new Rectangle(board.Left + 110, board.Top + 150, 20, 20);
+                                    cover.Show(board);
+                                    break;
+                                case "uncover": cover.Hide(); FocusFixture(board); break;
+                                case "defocus":
+                                    cover.Bounds = new Rectangle(board.Right + 20, board.Top, 25, 25);
+                                    cover.Show(board);
+                                    FocusFixture(cover);
+                                    break;
+                                case "move": board.Left += 47; board.Top += 26; break;
+                                case "other-monitor":
+                                    var current = Screen.FromHandle(board.Handle);
+                                    foreach (var next in Screen.AllScreens)
+                                        if (next.DeviceName != current.DeviceName) {
+                                            board.Location = new Point(next.WorkingArea.Left + 100, next.WorkingArea.Top + 80);
+                                            break;
+                                        }
+                                    break;
+                                case "mutate": tileColor = Color.RosyBrown; break;
+                                case "restore-tile": tileColor = originalTile; break;
+                                case "mutate-board": board.BackColor = Color.Navy; break;
+                                case "restore-board": board.BackColor = Color.FromArgb(18, 73, 138); break;
+                                case "minimize": board.WindowState = FormWindowState.Minimized; break;
+                                case "restore": board.WindowState = FormWindowState.Normal; FocusFixture(board); break;
+                                case "close": board.Close(); break;
+                            }
+                            if (!board.IsDisposed) { board.Invalidate(); board.Update(); }
+                            Console.WriteLine("done " + command);
+                        }));
+                        if (command == "close") break;
+                    }
+                });
+                reader.IsBackground = true;
+                reader.Start();
+            };
+            Application.Run(board);
+        }
+    }
+}
+'@
+[NativeCaptureFixture]::Run($ImagePath)

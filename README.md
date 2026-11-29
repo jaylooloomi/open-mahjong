@@ -14,6 +14,7 @@
 | 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](build-vision-profile.mjs)、[`acceptance.mjs`](acceptance.mjs)、[`fixtures/`](fixtures/) |
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](PHASE2.md#本機播放與驗收) |
+| 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](PHASE2.md#windows-視窗來源) |
 | 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
 
 ### 目錄整理計畫
