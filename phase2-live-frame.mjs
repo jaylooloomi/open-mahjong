@@ -1,0 +1,21 @@
+import { recognizeFrame } from './vision.mjs';
+
+export function recognizePhaseTwoFrame({ width, height, data }) {
+  if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1 ||
+      !(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) {
+    throw new TypeError('Provide positive image dimensions and packed byte pixels.');
+  }
+  const pixels = width * height;
+  let rgb = data;
+  if (data.length === pixels * 4) {
+    rgb = new Uint8Array(pixels * 3);
+    for (let index = 0, input = 0; index < rgb.length; index += 3, input += 4) {
+      rgb[index] = data[input];
+      rgb[index + 1] = data[input + 1];
+      rgb[index + 2] = data[input + 2];
+    }
+  } else if (data.length !== pixels * 3) {
+    throw new TypeError('Image pixels must be packed RGB24 or RGBA32.');
+  }
+  return recognizeFrame({ width, height, rgb, includeHandSlots: true });
+}

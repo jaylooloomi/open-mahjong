@@ -243,16 +243,18 @@ function recordTile(frame, x, y, w, h, adaptive = false) {
   return tileGlyph(frame, x, y, w, h);
 }
 
-function hand(frame, screenHasChrome) {
+function hand(frame, screenHasChrome, includeHandSlots) {
   const found = [];
-  for (const x of [...Array.from({ length: 16 }, (_, i) => Math.round(7 + 65.625 * i)), 1076]) {
+  const starts = [...Array.from({ length: 16 }, (_, i) => Math.round(7 + 65.625 * i)), 1076];
+  for (const [index, x] of starts.entries()) {
     const rim = colored(frame, x + 4, 556, 57, 7, (r, g, b) => orange(r, g, b) || yellow(r, g, b));
     const tile = rim >= 0.34 ? recordTile(frame, x, 575, 65, 91, screenHasChrome) : undefined;
     if (tile !== undefined) {
       // The player's white text overlaid across the bottom is not part of the tile.
       const glare = screenHasChrome ? colored(frame, x + 4, 625, 57, 33, (r, g, b) => Math.min(r, g, b) > 185 && Math.max(r, g, b) - Math.min(r, g, b) < 22, 2) : 0;
       const covered = glare > 0.035 && glare < 0.48;
-      found.push(covered ? null : tile);
+      const face = covered ? null : tile;
+      found.push(includeHandSlots ? { id: `hand-${index}`, tile: face, bounds: frame.bounds(x, 568, 65, 101) } : face);
     }
   }
   return found.length ? found : null;
@@ -469,6 +471,7 @@ export function recognizeFrame(input) {
     bounds: raised.positionInFrame,
   } : null;
   const issues = [];
+  let handSlots = null;
   if (discardAnimation && discardAnimation.tile === null) {
     issues.push({ path: '/discardAnimation/tile', reason: 'unknown' });
   }
@@ -476,7 +479,9 @@ export function recognizeFrame(input) {
     const bottom = position === 'bottom';
     const display = !boardVisible || bottom ? null : position === 'top' ? readTopObservations(frame)
       : observeSidePanels(frame, position);
-    const observedHand = boardVisible && bottom ? hand(frame, screenHasChrome) : null;
+    const recognizedHand = boardVisible && bottom ? hand(frame, screenHasChrome, input.includeHandSlots === true) : null;
+    if (bottom && input.includeHandSlots === true) handSlots = recognizedHand;
+    const observedHand = input.includeHandSlots === true ? recognizedHand?.map(slot => slot.tile) ?? null : recognizedHand;
     const concealedCount = bottom ? observedHand?.length ?? null
       : position === 'top' && boardVisible ? topBacks(frame) : display?.concealedCount ?? null;
     const faces = !display ? [] : position === 'top'
@@ -570,6 +575,7 @@ export function recognizeFrame(input) {
       visualChangeKey: boardVisible || settlement ? badgeArt(frame, overlay, settlement) : null,
     },
     evidence: frame ? { profile: PROFILE, recognitionRevision: 4, calibrated: tiles.length > 0, tableBounds: frame.bounds(0, 0, WIDTH, HEIGHT) } : null,
+    ...(input.includeHandSlots === true ? { handSlots } : {}),
   };
 }
 
