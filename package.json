@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "accept": "node acceptance.mjs"
+    "accept": "node acceptance.mjs",
+    "phase2": "node phase2-server.mjs",
+    "accept:phase2": "node phase2-acceptance.mjs"
   }
 }

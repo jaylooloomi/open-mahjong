@@ -178,6 +178,26 @@ test('a cold attach, unresolved source, or a declaration prompt stays unknown un
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
 const actual = delivery && existsSync(new URL('./vision-templates.local.json', import.meta.url));
 
+test('the briefly clear opening hand classifies the same after different observation sequences', { skip: !actual }, async () => {
+  const media = join(delivery, 'round.mp4');
+  let clear;
+  for await (const frame of decodeVideo(media, { startMs: 8389, endMs: 8400 })) clear = frame;
+  assert.ok(clear);
+  assert.equal(clear.frameIndex, 501);
+  const read = () => recognizePhaseTwoFrame(clear).handSlots.map(slot => slot.tile);
+  const baseline = read();
+  assert.equal(baseline.length, 17);
+  assert.ok(baseline.every(Boolean));
+  const lastFrames = [];
+  for await (const frame of decodeVideo(media, { startMs: 5950, endMs: 8400 })) {
+    recognizePhaseTwoFrame(frame);
+    if (frame.frameIndex >= 490) lastFrames.push(frame);
+  }
+  assert.deepEqual(read(), baseline);
+  for (const frame of lastFrames.toReversed()) recognizePhaseTwoFrame(frame);
+  assert.deepEqual(read(), baseline);
+});
+
 test('real clip pixels expose hand slots at opening and a cold mid-round attach while preserving Phase 1', { skip: !actual }, async () => {
   const media = join(delivery, 'round.mp4');
   for (const [startMs, expectedSlots] of [[6020, 17], [38180, 14]]) {

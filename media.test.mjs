@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildVideoSeekIndex, decodeVideo, mediaToolPath, probeMedia } from './media.mjs';
+import { buildVideoSeekIndex, decodeVideo, mediaToolPath, probeMedia, videoPresentationTimes } from './media.mjs';
 
 async function collect(frames) {
   const result = [];
@@ -34,6 +34,9 @@ test('seeked variable-rate frames equal a linear decode byte for byte', async t 
     assert(all.length > 10);
     assert.notEqual(all[1].timeMs - all[0].timeMs, all[2].timeMs - all[1].timeMs);
     const seekIndex = await buildVideoSeekIndex(video);
+    const times = videoPresentationTimes(seekIndex);
+    assert.equal(times.length, all.length);
+    assert.ok(times.every((timeMs, index) => Math.abs(all[index].timeMs - timeMs) < 0.001));
     const startMs = all[4].timeMs;
     const endMs = all[9].timeMs;
     const fast = await collect(decodeVideo(video, { startMs, endMs, seekIndex }));

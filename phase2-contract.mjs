@@ -114,7 +114,8 @@ export function readPhaseTwoDecision(decision, table) {
     decision.candidates.every((candidate, index) => candidate?.slotId === slots[index].id &&
       ['offense', 'dealInRisk', 'nextSeatImpact'].every(field => nullable(candidate[field], isObject)) &&
       Array.isArray(candidate.reasons) && candidate.reasons.every(isId)) &&
-    nullable(decision.recommendedSlotId, value => slots.some(slot => slot.id === value && slot.tile !== null)),
+    nullable(decision.recommendedSlotId, value => slots.some((slot, index) => slot.id === value && slot.tile !== null &&
+      !['invalid', 'unknown'].includes(decision.candidates[index].legal))),
   'Decision must describe every candidate slot and can recommend only a known face.');
   return decision;
 }

@@ -206,11 +206,21 @@ function match(shape, templates, threshold, minGap) {
   return best && best.error <= threshold && second - best.error >= minGap ? best.label : null;
 }
 
-function tileGlyph(frame, x, y, width, height) {
+function tileGlyph(frame, x, y, width, height, exact = false) {
   if (!tiles.length) return null;
   const xMargin = Math.round(width * 0.09);
   const left = x + xMargin;
   const span = width - xMargin * 2;
+  if (exact) {
+    const shape = describe(frame, [left, y, span, height], 'tile');
+    if (!shape) return null;
+    const key = 'exact:' + Buffer.from(shape).toString('base64');
+    if (tileCache.has(key)) return tileCache.get(key);
+    const result = match(shape, tiles, 0.22, 0.025);
+    if (tileCache.size === 16000) tileCache.clear();
+    tileCache.set(key, result);
+    return result;
+  }
   const background = median([frame.pixel(left, y, light), frame.pixel(left + span / 2, y, light), frame.pixel(left + span - 1, y, light)]);
   let key = `${width}/${height}/`;
   for (let j = 0; j < 15; j++) {
@@ -234,13 +244,13 @@ function present(frame, x, y, width) {
   return Math.min(left, right) >= 0.46 && (left + right) / 2 >= 0.68;
 }
 
-function recordTile(frame, x, y, w, h, adaptive = false) {
+function recordTile(frame, x, y, w, h, adaptive = false, exact = false) {
   if (!present(frame, x, y, w) && (!adaptive || colored(frame, x + 3, y, w - 6, 3, dimWhite, 2) < 0.59)) return undefined;
   if (adaptive) {
     const margin = Math.round(w * 0.09);
     return match(describe(frame, [x + margin, y, w - 2 * margin, h], 'tile-adaptive'), tiles, 0.24, 0.035);
   }
-  return tileGlyph(frame, x, y, w, h);
+  return tileGlyph(frame, x, y, w, h, exact);
 }
 
 function hand(frame, screenHasChrome, includeHandSlots) {
@@ -248,7 +258,7 @@ function hand(frame, screenHasChrome, includeHandSlots) {
   const starts = [...Array.from({ length: 16 }, (_, i) => Math.round(7 + 65.625 * i)), 1076];
   for (const [index, x] of starts.entries()) {
     const rim = colored(frame, x + 4, 556, 57, 7, (r, g, b) => orange(r, g, b) || yellow(r, g, b));
-    const tile = rim >= 0.34 ? recordTile(frame, x, 575, 65, 91, screenHasChrome) : undefined;
+    const tile = rim >= 0.34 ? recordTile(frame, x, 575, 65, 91, screenHasChrome, includeHandSlots) : undefined;
     if (tile !== undefined) {
       // The player's white text overlaid across the bottom is not part of the tile.
       const glare = screenHasChrome ? colored(frame, x + 4, 625, 57, 33, (r, g, b) => Math.min(r, g, b) > 185 && Math.max(r, g, b) - Math.min(r, g, b) < 22, 2) : 0;

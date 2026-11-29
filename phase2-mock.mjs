@@ -58,7 +58,8 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
     if (!current(inputTable, at) || played.has(key) ||
       (mode === 'automatic' && (!autoEnabled || observation.turn.deadlineAtMs === null))) return null;
     const slot = observation.turn.candidateSlots.find(candidate => candidate.id === slotId);
-    if (!slot || !slot.tile || !slot.bounds) return null;
+    const legality = advice?.decision.candidates.find(candidate => candidate.slotId === slotId)?.legal;
+    if (!slot || !slot.tile || !slot.bounds || legality === 'invalid' || legality === 'unknown') return null;
 
     const record = {
       mode, runId, matchId: observation.matchId, roundId: observation.roundId, turnId: observation.turnId,
@@ -160,7 +161,8 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
     bindingFor(slotId) {
       if (!observation || autoEnabled || !current(observation, now()) || played.has(turnKey(observation))) return null;
       const slot = observation.turn.candidateSlots.find(candidate => candidate.id === slotId);
-      if (!slot?.tile || !slot.bounds) return null;
+      const legality = advice?.decision.candidates.find(candidate => candidate.slotId === slotId)?.legal;
+      if (!slot?.tile || !slot.bounds || legality === 'invalid' || legality === 'unknown') return null;
       return { turnKey: turnKey(observation), geometryVersion: observation.geometry.version, tile: slot.tile, bounds: [...slot.bounds] };
     },
     invalidate(reason) {

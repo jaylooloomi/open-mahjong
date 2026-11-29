@@ -105,6 +105,16 @@ test('unknown deadline or masked coordinates leave automatic selection idle', ()
   }
 });
 
+test('a candidate explicitly ruled out by the Taiwan decision cannot be selected', () => {
+  const { router } = playback();
+  const blocked = { ...chosen, candidates: chosen.candidates.map(candidate =>
+    candidate.slotId === 'slot-1' ? { ...candidate, legal: 'invalid' } : candidate) };
+  assert.equal(router.receiveDecision(blocked, table), true);
+  assert.equal(router.bindingFor('slot-1'), null);
+  assert.equal(router.receiveDecision({ ...blocked, recommendedSlotId: 'slot-1' }, table), false);
+  assert.deepEqual(router.readState().actions, []);
+});
+
 test('pausing and resuming never creates a second choice for the same physical turn', () => {
   const { router, flush } = playback();
   router.setAuto(true);

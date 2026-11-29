@@ -146,6 +146,12 @@ export async function buildVideoSeekIndex(path, { frameCount } = {}) {
   return seekIndex;
 }
 
+export function videoPresentationTimes(index) {
+  const seek = seekIndexes.get(index);
+  if (!seek) throw new Error('Video presentation times require a source seek index.');
+  return seek.packetPts.map(pts => pts * seek.numerator * 1000 / seek.denominator);
+}
+
 function seekCoverage(seek, { startMs, endMs, sampleIntervalMs, maxFrames }) {
   const { packetPts, numerator, denominator } = seek;
   const seconds = (index) => packetPts[index] * (numerator / denominator);
