@@ -116,6 +116,16 @@ npm run phase2:window -- --handle <HWND> --process-id <PID> --region <x,y,寬,�
 
 有可用於校準的同幀標註後，執行 `node scripts/phase2-calibrate.mjs <標註.json> <新模型.json>`，再把通過驗收的觀測模型以 `--calibration <模型.json>` 帶入影片播放器、Windows 命令或即時面板。
 
+取得有權使用的四家同幀資料後，可在本機建立審閱表及彙整標註。以 `node scripts/phase2-calibration-review.mjs --help` 查看輸入格式。
+
+```powershell
+node scripts/phase2-calibration-review.mjs draft output/same-frame.json output/review-sheet.json
+node scripts/phase2-calibration-review.mjs collect output/same-frame.json output/review-sheet.json output/labeled-decisions.json
+node scripts/phase2-calibrate.mjs output/labeled-decisions.json output/risk-model.json
+```
+
+審閱表會固定來源雜湊和影格，給出牌型可證的等待牌供查對。審閱者補上合法胡牌、下家叫牌與查對依據。未確認欄位維持未知並記原因。彙整時重新核對同幀手牌、審閱證據及訓練與保留組的隔離，四家暗手與輸出資料可留在忽略追蹤的 `output/` 目錄。
+
 - 標註檔採 `schemaVersion: 1`、`ruleset: gamesofa-tw16`、`dataKind: observed` 和 `decisions` 陣列。每筆保留 split、場局及回合識別、原片 SHA-256 和幀號、決策前的公開局面、合法候選及同幀標註。模型依牌局期程、公開副露與牌類分組，訓練和保留驗收依完整場次與來源影像隔離。資料類型和來源識別須由標註者如實提供。
 - 標註區分各家聽牌、逐牌等待、可合法胡牌與下家可用於吃碰的牌。空陣列表示確認沒有，`null` 表示無法確認。輸出包含樣本覆蓋率、保留樣本的 Brier 分數及與基準比較。樣本或表現不足的局面保持未知。
 - 已用合成事件驗證擬合、保留集隔離、拒絕樣本不足及前端顯示門檻。正式執行拒絕載入合成模型。通過門檻的百分比標為估計，同一手的合法候選均有相同估計項目時納入個人打法的相對比較。自動攻守切換的高風險等級仍以可見證據判定。
