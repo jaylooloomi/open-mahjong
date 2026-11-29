@@ -41,7 +41,8 @@ function checkDecision(record, position) {
     check(label.legalWins === null || label.waits === null || label.legalWins.every(tile => label.waits.includes(tile)),
       fail('合法胡牌必須屬於該家的等待牌。'));
   }
-  check(labels.nextSeatCalls === null || uniqueTiles(labels.nextSeatCalls), fail('下家可吃碰牌種無效。'));
+  check(labels.nextSeatCalls === null || uniqueTiles(labels.nextSeatCalls) && labels.nextSeatCalls.every(tile => candidates.includes(tile)),
+    fail('下家可吃碰牌種須屬於該回合的合法候選。'));
   check(labels.nextSeatCalls === null || publicState.remainingTiles === null || publicState.remainingTiles > 3 ||
     labels.nextSeatCalls.length === 0, fail('剩餘三張以下不可以標註吃碰。'));
   return opponents;

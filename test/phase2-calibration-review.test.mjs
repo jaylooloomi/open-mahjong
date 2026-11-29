@@ -54,6 +54,10 @@ test('draft binds same-frame evidence and leaves all label fields blank for huma
   const sheet = draftCalibrationReview(source);
   assert.equal(sheet.sourceBundleSha256, digest(source));
   assert.deepEqual(sheet.reviews[0].suggestedWaits, { left: ['W'], top: ['N'], right: ['E'] });
+  assert.deepEqual(sheet.reviews[0].suggestedNextSeatCalls['1m'], {
+    chi: { shapeSupported: true, status: 'shape-supported', reason: 'basic-evidence-consistent' },
+    pon: { shapeSupported: false, status: 'ruled-out', reason: 'no-call-shape' },
+  });
   assert.deepEqual(sheet.reviews[0].labels, {
     source: sheet.reviews[0].source,
     opponents: Object.fromEntries(['left', 'top', 'right'].map(position => [position, { waits: null, legalWins: null }])),
@@ -99,6 +103,7 @@ test('rejects partial hands, invalid inventory or candidates, label contradictio
   assert.throws(invalidReview(sheet => { sheet.reviews[0].labels.opponents.right.waits = []; }), /正常牌型/u);
   assert.throws(invalidReview(sheet => { sheet.reviews[0].labels.opponents.right.legalWins = ['1m']; }), /屬於其等待牌/u);
   assert.throws(invalidReview(sheet => { sheet.reviews[0].labels.nextSeatCalls = ['E']; }), /符合候選及其同幀手牌/u);
+  assert.throws(invalidReview(sheet => { sheet.reviews[0].suggestedNextSeatCalls['1m'].chi.status = 'unknown'; }), /同幀資料有變更/u);
   const reviewed = fillSyntheticReview(draftCalibrationReview(source));
   assert.throws(() => collectCalibrationReview(Buffer.concat([source, Buffer.from(' ')]), reviewed), /來源摘要/u);
 
@@ -107,6 +112,63 @@ test('rejects partial hands, invalid inventory or candidates, label contradictio
   const contaminatedBytes = encode(contaminated);
   assert.throws(() => collectCalibrationReview(contaminatedBytes,
     fillSyntheticReview(draftCalibrationReview(contaminatedBytes))), /同一來源/u);
+});
+
+test('late-wall legality applies to completed reviews even when an older sheet lacks call suggestions', () => {
+  for (const remainingTiles of [0, 1, 2, 3]) {
+    const raw = fixture();
+    raw.decisions[0].publicState.remainingTiles = remainingTiles;
+    const source = encode(raw);
+    const sheet = fillSyntheticReview(draftCalibrationReview(source));
+    assert.deepEqual(sheet.reviews[0].suggestedNextSeatCalls['1m'].chi,
+      { shapeSupported: true, status: 'ruled-out', reason: 'final-three-tiles' });
+    assert.throws(() => collectCalibrationReview(source, sheet), /剩餘三張以下/u);
+    delete sheet.reviews[0].suggestedNextSeatCalls;
+    assert.throws(() => collectCalibrationReview(source, sheet), /剩餘三張以下/u);
+    sheet.reviews[0].labels.nextSeatCalls = [];
+    assert.deepEqual(collectCalibrationReview(source, sheet).decisions[0].labels.nextSeatCalls, []);
+    sheet.reviews[0].labels.nextSeatCalls = null;
+    sheet.reviews[0].review.unknownReason = '合成測試保留未審閱標註。';
+    assert.equal(collectCalibrationReview(source, sheet).decisions[0].labels.nextSeatCalls, null);
+  }
+  const raw = fixture();
+  raw.decisions[0].publicState.remainingTiles = 4;
+  const source = encode(raw);
+  const earlierSheet = fillSyntheticReview(draftCalibrationReview(source));
+  earlierSheet.reviews.forEach(row => { delete row.suggestedNextSeatCalls; });
+  assert.deepEqual(collectCalibrationReview(source, earlierSheet).decisions[0].labels.nextSeatCalls, ['1m']);
+});
+
+test('the full hand may support pong while passed-pung is unknown, allowed, or explicitly blocked', () => {
+  const raw = fixture();
+  const decision = raw.decisions[0];
+  decision.seats.right.hand[8] = 'E';
+  let source = encode(raw);
+  let sheet = draftCalibrationReview(source);
+  assert.deepEqual(sheet.reviews[0].suggestedNextSeatCalls.E.pon,
+    { shapeSupported: true, status: 'unknown', reason: 'missing-table-context' });
+  assert.equal(sheet.reviews[0].labels.nextSeatCalls, null);
+
+  decision.callContext = { passedPung: true, evidence: '合成回合記錄確認下家本巡已過水碰。' };
+  source = encode(raw);
+  sheet = fillSyntheticReview(draftCalibrationReview(source));
+  const row = sheet.reviews[0];
+  row.labels.opponents.right.waits = row.suggestedWaits.right;
+  row.labels.nextSeatCalls = ['E'];
+  assert.deepEqual(row.suggestedNextSeatCalls.E.pon,
+    { shapeSupported: true, status: 'ruled-out', reason: 'passed-pung' });
+  assert.throws(() => collectCalibrationReview(source, sheet), /行牌禁制/u);
+  row.labels.nextSeatCalls = ['1m'];
+  assert.deepEqual(collectCalibrationReview(source, sheet).decisions[0].callContext, decision.callContext);
+
+  decision.callContext.passedPung = false;
+  assert.equal(draftCalibrationReview(encode(raw)).reviews[0].suggestedNextSeatCalls.E.pon.status, 'shape-supported');
+  decision.publicState.remainingTiles = null;
+  const missingWall = draftCalibrationReview(encode(raw)).reviews[0].suggestedNextSeatCalls;
+  assert.equal(missingWall.E.pon.status, 'unknown');
+  assert.equal(missingWall['1m'].chi.status, 'unknown');
+  decision.callContext.evidence = '';
+  assert.throws(() => draftCalibrationReview(encode(raw)), /過水碰狀態及其來源證據/u);
 });
 
 test('reviewed calibration preserves aligned locators and fits the same model directly or via the saved dataset', async t => {

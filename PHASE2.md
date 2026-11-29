@@ -136,7 +136,7 @@ node scripts/phase2-calibrate.mjs output/labeled-decisions.json output/risk-mode
 
 已審閱後也可直接執行 `node scripts/phase2-calibration-review.mjs fit output/same-frame.json output/review-sheet.json output/risk-model.json`。同一份審閱資料會產出與兩步流程相同的模型，終端列出各預測項目的合格分組與保留集指標。多視角來源定位會保留在審閱表，供核對各視角的原片位置。
 
-審閱表會固定來源雜湊和影格，給出牌型可證的等待牌供查對。審閱者補上合法胡牌、下家叫牌與查對依據。未確認欄位維持未知並記原因。彙整時重新核對同幀手牌、審閱證據及訓練與保留組的隔離，四家暗手與輸出資料可留在忽略追蹤的 `output/` 目錄。
+審閱表會固定來源雜湊和影格，列出牌型支持的等待牌，也逐一顯示候選是否支持下家吃碰、已被規則排除或仍缺當巡情境。若同幀資料已附有過水碰的證據，可以選填 `callContext`，其中 `passedPung` 記錄已確認的狀態，`evidence` 記錄原片位置或其他查對依據。審閱者補上合法胡牌、下家叫牌與查對依據。最後三張不能吃碰，與牌型或已確認桌規衝突的標註會被拒絕。未確認欄位維持未知並記原因。彙整時重新核對同幀手牌、審閱證據及訓練與保留組的隔離，四家暗手與輸出資料可留在忽略追蹤的 `output/` 目錄。 [神來也行牌禁制](https://www.gamesofa.com/mj/?op=rule_guide&t=1&topic=j) · [神來也吃碰規則](https://www.gamesofa.com/mj/?op=rule_guide&t=2e&topic=j)
 
 - 標註檔採 `schemaVersion: 1`、`ruleset: gamesofa-tw16`、`dataKind: observed` 和 `decisions` 陣列。每筆保留 split、場局及回合識別、原片 SHA-256 和幀號、決策前的公開局面、合法候選及同幀標註。模型依牌局期程、公開副露與牌類分組，訓練和保留驗收依完整場次與來源影像隔離。資料類型和來源識別須由標註者如實提供。
 - 標註區分各家聽牌、逐牌等待、可合法胡牌與下家可用於吃碰的牌。空陣列表示確認沒有，`null` 表示無法確認。輸出包含樣本覆蓋率、保留樣本的 Brier 分數及與基準比較。樣本或表現不足的局面保持未知。

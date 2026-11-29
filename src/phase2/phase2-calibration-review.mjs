@@ -5,7 +5,7 @@ import { evaluateCallEvidence } from '../shared/study-calls.mjs';
 import { fitRiskCalibration } from './phase2-calibration-fit.mjs';
 import { CALIBRATION_RULESET, CALIBRATION_SEATS, isCalibrationDigest, isCalibrationTile } from './phase2-calibration.mjs';
 import { FACE_ORDER, knownMelds, tileCounts } from './phase2-hand-efficiency.mjs';
-import { nextSeatOf } from './phase2-strategy-rules.mjs';
+import { evaluatePhaseTwoCall, nextSeatOf } from './phase2-strategy-rules.mjs';
 
 const sheetKind = 'phase-two-calibration-review';
 const splitOptions = ['train', 'holdout'];
@@ -24,13 +24,39 @@ function shapeWaits({ hand, melds }) {
   return FACE_ORDER.filter(tile => evaluateHandShape({ concealed: [...hand, tile], melds: groups }).status === 'valid');
 }
 
+function callSuggestions({ selfSeat, remainingTiles }, seats, candidates, passedPung) {
+  const actorSeat = nextSeatOf(selfSeat);
+  const { hand } = seats[actorSeat];
+  return Object.fromEntries(candidates.map(tile => {
+    const candidatesByType = new Map();
+    for (const [index, first] of hand.entries()) {
+      for (const second of hand.slice(index + 1)) {
+        const type = first === second ? 'pon' : 'chi';
+        if (candidatesByType.has(type)) continue;
+        const action = { type, actorSeat, discardedBy: selfSeat, discardedTile: tile, handTiles: [first, second] };
+        if (evaluateCallEvidence(action).status === 'valid') candidatesByType.set(type, action);
+      }
+    }
+    return [tile, Object.fromEntries(['chi', 'pon'].map(type => {
+      const action = candidatesByType.get(type);
+      if (!action) return [type, { shapeSupported: false, status: 'ruled-out', reason: 'no-call-shape' }];
+      const { status, reason } = evaluatePhaseTwoCall({ ...action, remainingTiles, passedPung });
+      const suggestion = status === 'valid' ? 'shape-supported' : status === 'invalid' ? 'ruled-out' : 'unknown';
+      return [type, { shapeSupported: true, status: suggestion, reason }];
+    }))];
+  }));
+}
+
 function rowEvidence(record, index) {
   const where = 'decisions[' + index + '] ';
   check(isObject(record) && splitOptions.includes(record.split) &&
     [record.matchId, record.roundId, record.turnId].every(id => text(id, 200)), where + '缺少組別、場、局或回合識別。');
-  const { split, matchId, roundId, turnId, source, publicState, candidates, seats, alignment } = record;
+  const { split, matchId, roundId, turnId, source, publicState, candidates, seats, alignment, callContext } = record;
   check(isCalibrationDigest(source?.sha256) && count(source.frameIndex), where + '缺少來源 SHA-256 或影格。');
   check(alignment === undefined || isObject(alignment), where + '多視角來源紀錄格式無效。');
+  check(callContext === undefined || isObject(callContext) &&
+    (callContext.passedPung === null || typeof callContext.passedPung === 'boolean') && text(callContext.evidence, 2000),
+  where + '須提供同一巡過水碰狀態及其來源證據。');
   const selfSeat = publicState?.selfSeat;
   check(CALIBRATION_SEATS.includes(selfSeat) && (publicState.remainingTiles === null ||
     count(publicState.remainingTiles) && publicState.remainingTiles <= 144) &&
@@ -52,8 +78,9 @@ function rowEvidence(record, index) {
   const opponents = CALIBRATION_SEATS.filter(position => position !== selfSeat);
   return { split, matchId, roundId, turnId, source: { sha256: source.sha256, frameIndex: source.frameIndex },
     publicState: { selfSeat, remainingTiles: publicState.remainingTiles, openMelds: publicState.openMelds },
-    seats: completeSeats, candidates, ...(alignment && { alignment }), suggestedWaits: Object.fromEntries(opponents.map(position =>
-      [position, shapeWaits(completeSeats[position])])) };
+    seats: completeSeats, candidates, ...(alignment && { alignment }), ...(callContext && { callContext }),
+    suggestedWaits: Object.fromEntries(opponents.map(position => [position, shapeWaits(completeSeats[position])])),
+    suggestedNextSeatCalls: callSuggestions(publicState, completeSeats, candidates, callContext?.passedPung ?? null) };
 }
 
 export function draftCalibrationReview(sourceBytes) {
@@ -79,26 +106,13 @@ export function draftCalibrationReview(sourceBytes) {
   };
 }
 
-function hasCallShape(row, tile) {
-  const discardedBy = row.publicState.selfSeat;
-  const actorSeat = nextSeatOf(discardedBy);
-  const { hand } = row.seats[actorSeat];
-  for (const [index, first] of hand.entries()) {
-    for (const second of hand.slice(index + 1)) {
-      const type = first === second ? 'pon' : 'chi';
-      if (evaluateCallEvidence({ type, actorSeat, discardedBy, discardedTile: tile,
-        handTiles: [first, second] }).status === 'valid') return true;
-    }
-  }
-  return false;
-}
-
 function collectRow(expected, supplied, index) {
   const where = 'reviews[' + index + '] ';
   check(isObject(supplied), where + '缺少審閱資料。');
-  const { review, labels, ...copiedEvidence } = supplied;
-  const { review: _review, labels: _labels, ...originalEvidence } = expected;
-  check(isDeepStrictEqual(copiedEvidence, originalEvidence) && isDeepStrictEqual(labels?.source, expected.labels.source),
+  const { review, labels, suggestedNextSeatCalls: suppliedSuggestions, ...copiedEvidence } = supplied;
+  const { review: _review, labels: _labels, suggestedNextSeatCalls, ...originalEvidence } = expected;
+  check(isDeepStrictEqual(copiedEvidence, originalEvidence) && isDeepStrictEqual(labels?.source, expected.labels.source) &&
+    (!Object.hasOwn(supplied, 'suggestedNextSeatCalls') || isDeepStrictEqual(suppliedSuggestions, suggestedNextSeatCalls)),
     where + '來源識別、影格或審閱所附的同幀資料有變更。');
   check(text(review?.reviewer, 200) && text(review.evidence, 2000) &&
     (review.unknownReason === null || text(review.unknownReason, 2000)), where + '須填寫審閱者及核對依據。');
@@ -115,12 +129,18 @@ function collectRow(expected, supplied, index) {
     return [position, { waits, legalWins }];
   }));
   const { nextSeatCalls } = labels;
-  check(nextSeatCalls === null || tileSet(nextSeatCalls) && nextSeatCalls.every(tile =>
-    expected.candidates.includes(tile) && hasCallShape(expected, tile)), where + '下家可吃碰標註須符合候選及其同幀手牌。');
+  const { remainingTiles } = expected.publicState;
+  check(nextSeatCalls === null || tileSet(nextSeatCalls), where + '下家可吃碰牌種無效。');
+  check(!nextSeatCalls?.length || remainingTiles === null || remainingTiles > 3,
+    where + '剩餘三張以下不可以標註吃碰。');
+  check(nextSeatCalls === null || nextSeatCalls.every(tile => expected.candidates.includes(tile) &&
+    Object.values(suggestedNextSeatCalls[tile]).some(suggestion => suggestion.status !== 'ruled-out')),
+  where + '下家可吃碰標註須符合候選及其同幀手牌，也須符合已知的行牌禁制。');
   const unknown = nextSeatCalls === null || Object.values(opponents).some(({ waits, legalWins }) => waits === null || legalWins === null);
   check(!unknown || text(review.unknownReason, 2000), where + '未知欄位須附上無法確認的原因。');
-  const { split, matchId, roundId, turnId, source, publicState, candidates, alignment } = expected;
+  const { split, matchId, roundId, turnId, source, publicState, candidates, alignment, callContext } = expected;
   return { split, matchId, roundId, turnId, source, publicState, candidates, ...(alignment && { alignment }),
+    ...(callContext && { callContext }),
     labels: { source: { ...source }, opponents, nextSeatCalls },
     review: { reviewer: review.reviewer, evidence: review.evidence, unknownReason: review.unknownReason },
   };

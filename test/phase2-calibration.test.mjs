@@ -76,7 +76,24 @@ test('training and holdout cannot share matches or film sources, and future labe
     first.labels.opponents.right = { waits: [], legalWins: ['5m'] };
   }), /屬於該家的等待牌/u);
   assert.throws(modify(([first]) => { first.publicState.remainingTiles = 3; }), /三張以下/u);
+  assert.throws(modify(([first]) => { first.labels.nextSeatCalls = ['E']; }), /該回合的合法候選/u);
   assert.throws(modify(([first]) => { first.candidates = ['5m', '5m']; }), /不重複/u);
+});
+
+test('direct calibration refuses final-three call positives and retains reviewed empty or unknown labels', () => {
+  for (const remainingTiles of [0, 1, 2, 3]) {
+    const data = syntheticCalibrationData();
+    const first = data.decisions[0];
+    first.publicState.remainingTiles = remainingTiles;
+    assert.throws(() => fit(data), /三張以下/u);
+    first.labels.nextSeatCalls = [];
+    const confirmedNone = fit(data).targets.nextSeat.metrics.train.labeled;
+    first.labels.nextSeatCalls = null;
+    assert.equal(fit(data).targets.nextSeat.metrics.train.labeled, confirmedNone - first.candidates.length);
+  }
+  const data = syntheticCalibrationData();
+  data.decisions[0].publicState.remainingTiles = 4;
+  assert.doesNotThrow(() => fit(data));
 });
 
 test('insufficient matches, unmeasured labels and drifting holdout are not allowed to emit a probability', () => {
