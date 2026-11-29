@@ -1,0 +1,217 @@
+import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { setTimeout } from 'node:timers/promises';
+import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
+import { createWindowsPhaseTwoLive } from './windows-live.mjs';
+
+const staticFiles = {
+  '/': ['dashboard.html', 'text/html; charset=utf-8'],
+  '/dashboard.mjs': ['dashboard.mjs', 'text/javascript; charset=utf-8'],
+  '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
+  '/phase2-interface.css': ['../phase2/phase2-interface.css', 'text/css; charset=utf-8'],
+};
+const assets = new URL('../../web/windows/', import.meta.url);
+const leaseMs = 3500;
+const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
+
+export async function serveWindowsDashboard({ handle, region, processId, profile, port = 43183 }) {
+  const live = createWindowsPhaseTwoLive({ handle, region, processId, profile });
+  const key = randomBytes(32).toString('base64url');
+  const viewers = new Map();
+  const previews = new Map();
+  const abort = new AbortController();
+  let controller = null;
+  let lastHeartbeat = 0;
+  let paused = false;
+  let armed = false;
+  let generation = 0;
+  let revision = 0;
+  let current = null;
+  let lastAction = null;
+  let lastResult = null;
+  let status = 'waiting';
+
+  function setArmed(value) {
+    armed = value === true;
+    live.setAutoEnabled(armed);
+  }
+
+  function invalidate(reason) {
+    generation++;
+    setArmed(false);
+    current = null;
+    previews.clear();
+    status = reason;
+  }
+
+  function snapshot(id) {
+    const now = performance.now();
+    const cutoff = current?.table ? phaseTwoAdviceDeadline(current.table) : null;
+    const active = cutoff !== null && now < cutoff;
+    const { preview = null, table = null } = current ?? {};
+    return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult,
+      foreground: current?.foreground ?? false,
+      turn: table?.turn ?? null, source: table?.source ?? null, strategy: current?.strategy ?? null,
+      validMs: active ? cutoff - now : 0,
+      decision: active ? current?.decision : null, blocked: current?.blocked ?? null, refusal: current?.refusal ?? null };
+  }
+
+  function publish() {
+    revision++;
+    for (const [id, viewer] of viewers) {
+      if (!viewer.response.destroyed && !viewer.writeBlocked) {
+        viewer.writeBlocked = !viewer.response.write(`data: ${JSON.stringify(snapshot(id))}\n\n`);
+      }
+    }
+  }
+
+  function release(id, response, reason) {
+    const viewer = viewers.get(id);
+    if (!viewer || viewer.response !== response) return;
+    viewers.delete(id);
+    if (controller === id) {
+      controller = null;
+      paused = false;
+      invalidate(reason);
+      publish();
+    }
+    if (!response.destroyed && !response.writableEnded) response.end();
+  }
+
+  async function monitor() {
+    while (!abort.signal.aborted) {
+      if (controller && performance.now() - lastHeartbeat > leaseMs)
+        release(controller, viewers.get(controller).response, 'waiting');
+      if (controller && !paused) {
+        const version = generation;
+        try {
+          const outcome = await live.tick();
+          if (generation === version && !abort.signal.aborted) {
+            if (outcome.blocked) {
+              invalidate('blocked');
+              current = { blocked: outcome.blocked };
+            } else {
+              const { frame, messages, decision, action, strategy } = outcome;
+              const index = frame.frameIndex;
+              previews.set(index, Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
+              if (previews.size > 3) previews.delete(previews.keys().next().value);
+              const table = messages.at(-1);
+              current = { preview: { index, width: frame.width, height: frame.height }, table,
+                foreground: frame.geometry.foreground, decision, strategy, refusal: action?.reason ?? null };
+              status = 'live';
+              if (action?.performed) lastAction = action;
+              for (const event of messages.filter(event => event.type === 'settlement')) lastResult = event.settlement;
+            }
+            publish();
+          }
+        } catch (error) {
+          if (!abort.signal.aborted && generation === version) {
+            invalidate('blocked');
+            current = { blocked: error.message };
+            publish();
+          }
+        }
+      }
+      await setTimeout(110, undefined, { signal: abort.signal }).catch(() => {});
+    }
+  }
+
+  function send(response, code, payload, type = 'application/json; charset=utf-8') {
+    response.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }).end(payload);
+  }
+
+  function json(response, code, value) {
+    send(response, code, JSON.stringify(value));
+  }
+
+  let origin;
+  const server = createServer(async (request, response) => {
+    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    try {
+      if (request.headers.host !== new URL(origin).host) return json(response, 403, { error: 'local-origin-required' });
+      const url = new URL(request.url, origin);
+      if (request.method === 'GET' && Object.hasOwn(staticFiles, url.pathname)) {
+        const [file, type] = staticFiles[url.pathname];
+        return send(response, 200, await readFile(new URL(file, assets)), type);
+      }
+      if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, { key, leaseMs });
+      if (request.method === 'GET' && url.pathname.startsWith('/preview/')) {
+        const preview = previews.get(Number(url.pathname.slice('/preview/'.length)));
+        return preview ? send(response, 200, preview, 'application/octet-stream') : json(response, 404, { error: 'expired' });
+      }
+      if (url.pathname !== '/stream' && url.pathname !== '/control') return json(response, 404, { error: 'unknown-resource' });
+      const id = url.searchParams.get('id');
+      if (url.searchParams.get('key') !== key || !validViewer(id)) return json(response, 403, { error: 'viewer-authentication' });
+      if (request.method === 'GET' && url.pathname === '/stream') {
+        if (viewers.size >= 8 || viewers.has(id)) return json(response, 409, { error: 'viewer-already-connected' });
+        response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
+        response.flushHeaders();
+        viewers.set(id, { response, writeBlocked: false });
+        if (!controller) {
+          controller = id;
+          lastHeartbeat = performance.now();
+          invalidate('starting');
+        }
+        response.once('close', () => release(id, response, 'waiting'));
+        response.once('error', () => release(id, response, 'waiting'));
+        response.on('drain', () => {
+          const viewer = viewers.get(id);
+          if (!viewer) return;
+          viewer.writeBlocked = false;
+          publish();
+        });
+        publish();
+        return;
+      }
+      if (request.method !== 'POST' || url.pathname !== '/control' || request.headers.origin !== origin ||
+          !viewers.has(id) || id !== controller) return json(response, 403, { error: 'controller-origin-required' });
+      let body = '';
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 512) return json(response, 413, { error: 'oversized-control-message' });
+      }
+      if (id !== controller || !viewers.has(id)) return json(response, 409, { error: 'controller-released' });
+      const { command, enabled } = JSON.parse(body);
+      lastHeartbeat = performance.now();
+      if (command === 'release') release(id, viewers.get(id).response, 'waiting');
+      else if (command === 'pause' && typeof enabled === 'boolean') {
+        paused = enabled;
+        invalidate(paused ? 'paused' : 'starting');
+      } else if (command === 'auto' && typeof enabled === 'boolean') {
+        if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
+        setArmed(enabled);
+      } else if (command !== 'heartbeat') return json(response, 400, { error: 'unknown-control' });
+      publish();
+      return json(response, 200, { armed, paused, revision });
+    } catch {
+      if (!response.headersSent) json(response, 400, { error: 'invalid-request' });
+      else response.end();
+    }
+  });
+
+  try {
+    await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
+  } catch (error) {
+    live.close();
+    throw error;
+  }
+  origin = `http://127.0.0.1:${server.address().port}`;
+  const running = monitor();
+
+  return Object.freeze({
+    url: origin + '/',
+    async close() {
+      abort.abort();
+      invalidate('closed');
+      live.close();
+      for (const [id, viewer] of viewers) release(id, viewer.response, 'closed');
+      const closed = new Promise(resolve => server.close(resolve));
+      server.closeAllConnections();
+      await closed;
+      await running;
+    },
+  });
+}

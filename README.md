@@ -15,6 +15,7 @@
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](PHASE2.md#本機播放與驗收) |
 | 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](PHASE2.md#windows-視窗來源) |
+| 開啟 Windows 即時牌桌面板 | `npm run phase2:dashboard -- --help`，詳見 [Windows 即時面板](PHASE2.md#windows-即時面板) |
 | 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
 
 ### 目錄整理計畫
@@ -29,7 +30,8 @@ open-mahjong/
 │   └── phase2/           # 即時局面、規則與策略、影片服務及模擬操作
 ├── web/
 │   ├── replay/           # 單局事件回放與教材復盤
-│   └── phase2/           # 影片模擬頁、浮窗及牌旁標註
+│   ├── phase2/           # 影片模擬頁、浮窗及牌旁標註
+│   └── windows/          # Windows 即時牌桌預覽、候選與點牌控制
 ├── scripts/             # CLI、模板建置與自動驗收命令
 ├── test/                # 單元、整合及瀏覽器測試
 ├── fixtures/            # 可提交的小型基準 JSON 與合成範例
@@ -38,7 +40,7 @@ open-mahjong/
 └── .tmp/                # 本機外部原始碼、辨識設定及暫存檔
 ```
 
-- 共用模組在 [`src/shared/`](src/shared/)，第一階段在 [`src/phase1/`](src/phase1/)，第二階段在 [`src/phase2/`](src/phase2/)。命令實作在 [`scripts/`](scripts/)，瀏覽器資源在 [`web/replay/`](web/replay/) 和 [`web/phase2/`](web/phase2/)。
+- 共用模組在 [`src/shared/`](src/shared/)，第一階段在 [`src/phase1/`](src/phase1/)，第二階段在 [`src/phase2/`](src/phase2/)。命令實作在 [`scripts/`](scripts/)，瀏覽器資源在 [`web/replay/`](web/replay/)、[`web/phase2/`](web/phase2/) 和 [`web/windows/`](web/windows/)。
 - `npm test` 及兩階段驗收從 `test/` 收集測試。新增命令時，把實作放進 `scripts/`，瀏覽器資源透過第二階段服務的資源清單發佈。
 - 掃描快取依實際引擎模組的相對路徑與內容雜湊辨識版本。封存剪片可指定原有引擎工作目錄及 Git 提交。新剪片和舊回放均可照來源時間及幀號定位。
 
@@ -51,11 +53,11 @@ open-mahjong/
 - Windows 優先，保留跨平台移植空間。
 - 本機教材管理、資料儲存、規則教學、復盤介面分離。
 - SQLite 本機保存，支援版本化匯出、備份與還原。
-- CPU 為相容性基礎，GPU 選配；尚無實測效能或選定影像模型。
+- 牌面辨識目前使用 CPU。GPU 加速辨識另行評估。
 
 ## 分階段交付
 1. 離線牌局狀態辨識：先從自建或授權的截圖辨識牌局狀態，再將已結束的錄影整理成可核對、可更正的 JSON 狀態快照時間序列。
-2. 即時出牌決策。延續已驗證的影像事件流，以編譯後的策略規則包評估候選牌。開局與中途加入皆支援。先完成[影片模擬與自動驗收](PHASE2.md)，之後再確認真實網頁接入的驗收。
+2. 即時出牌決策。延續已驗證的影像事件流，以編譯後的策略規則包評估候選牌。影片模擬驗收開局與中途加入，Windows 即時面板也已用本機受控 Canvas 驗收。 [驗收結果與正式牌桌後續項目](PHASE2.md)
 
 ## 驗收草案
 - 十份合成教材可匯入，重開後結果一致。
@@ -214,4 +216,4 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。
 - 以獨立審查減少重複人工工作；來源不足或不一致時明確揭露。
 
-目前的整合驗收素材為本機影片與合成局面。第二階段各項產品情境與真實網頁接入的後續範圍見[規格草案](PHASE2.md)。
+整合驗收使用本機影片、合成局面及受控 Chrome Canvas。各項使用情境和正式網頁牌桌的後續範圍見[第二階段規格與驗收](PHASE2.md)。

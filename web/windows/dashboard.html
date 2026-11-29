@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Open Mahjong｜即時牌桌</title>
+    <link rel="stylesheet" href="/phase2-interface.css">
+    <link rel="stylesheet" href="/dashboard.css">
+  </head>
+  <body>
+    <main class="phase2-shell">
+      <header class="phase2-topbar">
+        <div><h1>即時牌桌</h1><p>Windows 視窗擷取</p></div>
+        <p id="state" class="state" role="status">連線中</p>
+      </header>
+      <div class="phase2-workbench">
+        <section aria-label="擷取牌桌">
+          <div id="stage" class="phase2-stage">
+            <canvas id="board" width="1150" height="720" aria-label="目前擷取的牌桌"></canvas>
+            <div id="markers" class="phase2-markers" aria-hidden="true"></div>
+            <p id="empty-view">等待擷取畫面</p>
+          </div>
+          <dl class="native-evidence">
+            <div><dt>來源</dt><dd id="source">等待影格</dd></div>
+            <div><dt>最近一次實際點擊</dt><dd id="action">尚未點擊</dd></div>
+            <div><dt>最近結算</dt><dd id="result">未知</dd></div>
+          </dl>
+        </section>
+        <section class="phase2-hud native-hud" aria-label="即時建議">
+          <div class="controls">
+            <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
+            <button id="pause" type="button" disabled>暫停擷取</button>
+          </div>
+          <p id="control-status" class="phase2-reason" role="status">預設由你出牌。</p>
+          <dl class="phase2-readouts">
+            <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>
+            <div><dt>輪到</dt><dd id="turn">未知</dd></div>
+            <div><dt>目前打法</dt><dd id="strategy">未知</dd></div>
+          </dl>
+          <p id="recommendation" class="phase2-recommendation" aria-live="polite">總推薦　未知</p>
+          <p id="categories" class="phase2-reason"></p>
+          <div class="phase2-comparison native-comparison" tabindex="0" aria-label="各候選牌比較">
+            <table>
+              <thead><tr><th scope="col">牌位</th><th scope="col">進攻</th><th scope="col">放槍</th><th scope="col">下家</th></tr></thead>
+              <tbody id="candidates"><tr><td colspan="4">等待可出牌的畫面。</td></tr></tbody>
+            </table>
+          </div>
+          <p id="reasons" class="phase2-reason"></p>
+        </section>
+      </div>
+    </main>
+    <script src="/dashboard.mjs" type="module"></script>
+  </body>
+</html>

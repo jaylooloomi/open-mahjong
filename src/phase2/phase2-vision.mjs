@@ -6,6 +6,7 @@ const face = /^(?:[1-9][mps]|[ESWNCFP])$/u;
 const riverHoldMs = 150;
 const mergeWindowMs = 3000;
 const animationBlinkMs = 180;
+const directDrawEvidenceMs = 400;
 const marker = value => typeof value === 'string' && face.test(value) ? value : null;
 
 function validRect(bounds, geometry) {
@@ -128,14 +129,15 @@ function confirmsDrawAfterUnseenMeld(call, state, own, handSlots, geometry, now)
   const waitingCount = 16 - 3 * own.melds.length;
   const melds = JSON.stringify(own.melds);
   if (state.activeSeat !== 'bottom' && handSlots.length === waitingCount) {
-    call.beforeDraw = { handSlots, melds, wall: state.remainingTiles, observedAtMs: now };
+    call.beforeDraw = { handSlots: handSlots.map(({ id, tile }) => ({ id, tile })), melds,
+      wall: state.remainingTiles, sourceTimeMs: now };
     return false;
   }
   const previous = call.beforeDraw;
   // A witnessed draw preserves the full concealed rack and all visible melds,
   // adds one separate tile slot and consumes one wall tile. A claim does not.
   return state.activeSeat === 'bottom' && handSlots.length === waitingCount + 1 && previous &&
-    now - previous.observedAtMs <= 300 && previous.wall === state.remainingTiles + 1 && previous.melds === melds &&
+    now - previous.sourceTimeMs <= directDrawEvidenceMs && previous.wall === state.remainingTiles + 1 && previous.melds === melds &&
     previous.handSlots.every((slot, index) => slot.id === handSlots[index].id && slot.tile === handSlots[index].tile) &&
     handSlots.at(-1).bounds[0] > handSlots.at(-2).bounds[0] + handSlots.at(-2).bounds[2];
 }

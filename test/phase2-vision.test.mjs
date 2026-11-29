@@ -232,6 +232,9 @@ test('a proven normal draw clears an ambiguous pre-existing meld, while a possib
     const unresolved = cold.push(sample(180, after)).at(-1);
     assert.equal(unresolved.turn.precedingCallUnknownReason, 'missing-prior-meld-count');
   }
+  const stale = createPhaseTwoVision(context);
+  stale.push(sample(100, prior));
+  assert.equal(stale.push(sample(501, next)).at(-1).turn.precedingCallUnknownReason, 'missing-prior-meld-count');
 });
 
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
@@ -314,21 +317,23 @@ test('real clip pixels expose hand slots at opening and cold mid-round attach wi
 });
 
 test('first-round cold join during the preceding discard recognizes a normal draw in the short fourth window', { skip: !actual }, async () => {
-  const engine = createPhaseTwoVision(context);
-  const checked = [];
-  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 38033, endMs: 38151 })) {
-    if (![2271, 2274, 2278].includes(frame.frameIndex)) continue;
-    const observation = recognizePhaseTwoFrame(frame);
-    const table = engine.push({ source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 10,
-      geometry: frameGeometry, observation }).at(-1);
-    checked.push(frame.frameIndex);
-    if (frame.frameIndex === 2278) {
-      assert.equal(table.turn.canDiscard, true);
-      assert.equal(table.turn.precedingCallUnknownReason, null);
-      assert.equal(table.turn.candidateSlots.at(-1).tile, 'S');
-    }
+  const observations = new Map();
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 37865, endMs: 38184 })) {
+    if (![2261, 2271, 2274, 2278, 2280].includes(frame.frameIndex)) continue;
+    observations.set(frame.frameIndex, { source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 10,
+      geometry: frameGeometry, observation: recognizePhaseTwoFrame(frame) });
   }
-  assert.deepEqual(checked, [2271, 2274, 2278]);
+  for (const samples of [[2271, 2274, 2278], [2261, 2280]]) {
+    const engine = createPhaseTwoVision(context);
+    let table;
+    for (const index of samples) {
+      assert.ok(observations.has(index));
+      table = engine.push(observations.get(index)).at(-1);
+    }
+    assert.equal(table.turn.canDiscard, true);
+    assert.equal(table.turn.precedingCallUnknownReason, null);
+    assert.equal(table.turn.candidateSlots.at(-1).tile, 'S');
+  }
 });
 
 test('first-round live observations match the discard and settlement oracle without reading its future', { skip: !actual }, async () => {
