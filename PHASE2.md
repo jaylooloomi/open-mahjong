@@ -120,6 +120,14 @@ npm run phase2:window -- --handle <HWND> --process-id <PID> --region <x,y,寬,�
 
 取得有權使用的四家同幀資料後，可在本機建立審閱表及彙整標註。以 `node scripts/phase2-calibration-review.mjs --help` 查看輸入格式。
 
+同一場有四個錄影視角時，可先以 `node cli.mjs video "<錄影.mp4>" --output "<快照.json>"` 逐視角建立第一階段快照。同步清單由審閱者指定同一決策當下的四個來源影格及時間、各視角座位、共同事件證據和已確認的合法候選。以 `node scripts/phase2-calibration-four-views.mjs --help` 查看清單欄位。Windows 可用 `(Get-FileHash -Algorithm SHA256 -LiteralPath "<快照.json>").Hash.ToLowerInvariant()` 取得 `snapshotSha256`。
+
+```powershell
+node scripts/phase2-calibration-four-views.mjs output/four-views.json output/same-frame.json
+```
+
+匯入會核對影片和快照檔的雜湊、精確影格、輪次、餘牌及視角間可比較的牌河和副露。四家暗手各取自該家的本人畫面。畫面不完整或已見證據互相衝突的決策會被拒絕。可比較的牌河未知欄位保持未知，模型的公開輸入也只來自出牌者視角。原始影片可包含多場同組對局，訓練與保留集各用獨立來源。
+
 ```powershell
 node scripts/phase2-calibration-review.mjs draft output/same-frame.json output/review-sheet.json
 node scripts/phase2-calibration-review.mjs collect output/same-frame.json output/review-sheet.json output/labeled-decisions.json
@@ -155,6 +163,10 @@ npm run accept:phase2:release -- --round <封存第1局目錄> --profile-source 
 - [ ] 正式《神來也》網頁牌桌。官方限制未經許可的第三方程式。正式驗收需要平台授權的測試對局，確認各種 Canvas 尺寸、倒數、碰槓胡提示及點牌後的牌局變化。 [Gamesofa 遊戲管理規章](https://ssl.gamesofa.com/mj/?op=block)
 - [ ] 混合 DPI 與其他牌桌來源。現有驗收為兩台 96 DPI 螢幕，跨 DPI、其他遊戲與實體牌桌需各自測試。
 - [ ] 放槍、聽牌及下家叫牌百分比。使用能核對當手的標註獨立量測校準及誤差。
+
+正式桌可透過官方客服詢問是否有隔離的 PC 測試環境，並確認畫面擷取、即時建議及代點各自的允許範圍。取得許可後，用至少兩局有核對資料的對局測試開局、中途接入及跨局。建議須在五秒內且早於當手截止時間。代點在核准的範圍內驗證，正常操作每個回合至多一筆，逾時與取消案例皆為零。 [Gamesofa 官方客服](https://www.gamesofa.com/?op=report)
+
+公開的臺北大學研究使用 4,821 局決賽資料，報告未附原始資料下載或再使用授權。同研究團隊公開的 2022 年競賽範例採無花的 136 張牌，與《神來也》的 144 張牌組不同。適用於本專案的資料仍須確認來源權限及各筆決策時的合法操作。 [臺北大學研究報告](https://www.csie.ntpu.edu.tw/uploads/file/f1_202606121210071973.pdf) · [競賽資料範例](https://journals.sagepub.com/doi/full/10.3233/ICG-230217) · [神來也牌組說明](https://www.gamesofa.com/mj/?op=rule_guide&topic=i)
 
 ## 目標與已確認需求
 
