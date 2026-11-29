@@ -1,0 +1,159 @@
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const ageLimitMs = 300;
+const validInteger = value => Number.isSafeInteger(value) && value >= 0;
+const unavailable = reason => ({ performed: false, reason });
+const refusedBeforeInput = new Set([
+  'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
+  'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
+]);
+
+export function openWindowsWindowWorker() {
+  if (process.platform !== 'win32') throw new Error('Windows capture needs an interactive Windows desktop.');
+  const powershell = process.env.SystemRoot + '/System32/WindowsPowerShell/v1.0/powershell.exe';
+  const script = fileURLToPath(new URL('./windows-source-worker.ps1', import.meta.url));
+  const processHandle = spawn(powershell, ['-NoProfile', '-NonInteractive', '-File', script], { windowsHide: true });
+  const lines = createInterface({ input: processHandle.stdout, crlfDelay: Infinity });
+  let nextId = 0;
+  let pending;
+  let closed = false;
+  let stderr = '';
+
+  function settle(error, result) {
+    if (!pending) return;
+    const { resolve, reject, timer } = pending;
+    pending = undefined;
+    clearTimeout(timer);
+    if (error) reject(error);
+    else resolve(result);
+  }
+
+  function close(error = new Error('Windows capture worker closed.')) {
+    if (closed) return;
+    closed = true;
+    settle(error);
+    lines.close();
+    processHandle.kill();
+  }
+
+  processHandle.stderr.setEncoding('utf8');
+  processHandle.stderr.on('data', value => { stderr = (stderr + value).slice(-2500); });
+  processHandle.on('error', close);
+  processHandle.stdin.on('error', close);
+  processHandle.on('exit', code => close(new Error(stderr.trim() || `Windows capture worker exited (${code}).`)));
+  lines.on('line', line => {
+    if (!pending) return;
+    try {
+      const message = JSON.parse(line);
+      if (pending.id !== message.id) throw new Error('Unexpected Windows capture reply.');
+      settle(message.ok ? null : new Error(message.error), message.result);
+    } catch (error) {
+      close(error);
+    }
+  });
+
+  return {
+    request(command) {
+      if (closed) throw new Error('Windows capture worker closed.');
+      if (pending) throw new Error('Windows capture worker is busy.');
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => close(new Error('Windows capture worker timed out.')), 15000);
+        pending = { id, resolve, reject, timer };
+        processHandle.stdin.write(JSON.stringify({ ...command, id }) + '\n');
+      });
+    },
+    close,
+  };
+}
+
+/** Capture visible desktop pixels from a caller-selected window client rectangle. */
+export function createWindowsWindowSource({ handle, region, processId = 0, now = () => performance.now(), worker } = {}) {
+  if (!validInteger(handle) || handle === 0 || !validInteger(processId) || processId > 0xffffffff ||
+      !region || !['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) ||
+      region.width === 0 || region.height === 0 || region.width * region.height > 4200000) {
+    throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
+  }
+  const rectangle = { x: region.x, y: region.y, width: region.width, height: region.height };
+  const transport = worker ?? openWindowsWindowWorker();
+  const usedTurns = new Set();
+  let sequence = 0;
+  let live;
+  let auto = false;
+  let closed = false;
+  let lastAttemptedFrame;
+  let generation = 0;
+
+  return Object.freeze({
+    async capture() {
+      if (closed) throw new Error('Windows capture source closed.');
+      live = null;
+      const observedAtMs = now();
+      const result = await transport.request({ op: 'capture', handle, region: rectangle, processId });
+      if (closed) throw new Error('Windows capture source closed.');
+      const { tickMs, geometry } = result;
+      const pixels = Buffer.from(result.rgb, 'base64');
+      if (!validInteger(tickMs) || !geometry?.version || !validInteger(geometry.processId) ||
+          geometry.processId === 0 || processId && geometry.processId !== processId ||
+          geometry.width !== rectangle.width || geometry.height !== rectangle.height ||
+          pixels.length !== geometry.width * geometry.height * 3) throw new Error('Invalid Windows frame.');
+      processId = geometry.processId;
+      const { width, height } = geometry;
+      const frame = Object.freeze({
+        handle, observedAtMs, availableAtMs: now(), frameIndex: sequence++, width, height,
+        geometry: Object.freeze(geometry), data: new Uint8Array(pixels),
+      });
+      live = { frame, pixels, tickMs };
+      return frame;
+    },
+    setAutoEnabled(enabled) {
+      auto = !closed && enabled === true;
+      generation++;
+    },
+    async click(frame, { runId, matchId, roundId, turnId, bounds, tile, deadlineAtMs } = {}) {
+      if (!auto) return unavailable('automation-off');
+      if (live?.frame !== frame || !frame?.geometry.foreground) return unavailable('frame-not-current');
+      if (![runId, matchId, roundId, turnId, tile].every(value => typeof value === 'string' && value.length > 0) ||
+          !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(validInteger)) return unavailable('missing-tile-evidence');
+      const [x, y, w, h] = bounds;
+      if (w === 0 || h === 0 || x + w > frame.width || y + h > frame.height) return unavailable('invalid-tile-bounds');
+      const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
+      if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
+      const key = JSON.stringify([runId, matchId, roundId, turnId]);
+      if (usedTurns.has(key)) return unavailable('already-clicked');
+      if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
+      const selection = live;
+      const epoch = generation;
+      await Promise.resolve();
+      if (!auto || epoch !== generation || selection !== live) return unavailable('cancelled');
+      if (now() >= cutoff) return unavailable('click-deadline-passed');
+      if (usedTurns.has(key)) return unavailable('already-clicked');
+      if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
+      usedTurns.add(key);
+      lastAttemptedFrame = frame;
+      try {
+        const result = await transport.request({
+          op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
+          x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
+          digest: createHash('sha256').update(selection.pixels).digest('base64'),
+          until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
+        });
+        return { performed: true, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
+          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs };
+      } catch (error) {
+        // Another frame is required. Keep the turn consumed for every uncertain transport result.
+        if (refusedBeforeInput.has(error.message)) usedTurns.delete(key);
+        return unavailable(error.message);
+      }
+    },
+    close() {
+      closed = true;
+      auto = false;
+      live = null;
+      transport.close();
+    },
+  });
+}

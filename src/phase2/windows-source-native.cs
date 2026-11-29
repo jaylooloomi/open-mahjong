@@ -1,0 +1,159 @@
+using System;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+public static class MahjongWindowsCapture
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo { public int Size; public Rect Monitor, Work; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput { public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input { public uint Type; public MouseInput Mouse; }
+
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect coordinates);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect coordinates);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect coordinates, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo information);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out Rect value, int size);
+    [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
+
+    public class Region
+    {
+        public string version;
+        public uint processId, dpi;
+        public int left, top, width, height;
+        public bool foreground;
+    }
+
+    public static void UsePhysicalCoordinates()
+    {
+        if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
+            throw new InvalidOperationException("dpi-context-unavailable");
+    }
+
+    private static bool Visible(IntPtr hwnd)
+    {
+        int cloaked;
+        return IsWindowVisible(hwnd) && !IsIconic(hwnd) &&
+            (DwmGetWindowAttribute(hwnd, 14, out cloaked, sizeof(int)) != 0 || cloaked == 0);
+    }
+
+    public static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height)
+    {
+        UsePhysicalCoordinates();
+        var hwnd = new IntPtr(handle);
+        uint processId;
+        if (!IsWindow(hwnd) || GetAncestor(hwnd, 2) != hwnd ||
+            GetWindowThreadProcessId(hwnd, out processId) == 0 ||
+            (expectedProcessId != 0 && expectedProcessId != processId))
+            throw new InvalidOperationException("window-identity-changed");
+        if (!Visible(hwnd)) throw new InvalidOperationException("window-hidden-or-minimized");
+        Rect client;
+        var origin = new Point(x, y);
+        if (!GetClientRect(hwnd, out client) || !ClientToScreen(hwnd, ref origin) ||
+            x < 0 || y < 0 || width < 1 || height < 1 || (long)width * height > 4200000 ||
+            (long)x + width > client.Right || (long)y + height > client.Bottom)
+            throw new InvalidOperationException("capture-region-outside-client");
+        var crop = new Rect { Left = origin.X, Top = origin.Y, Right = origin.X + width, Bottom = origin.Y + height };
+        var monitor = MonitorFromRect(ref crop, 0);
+        var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info) ||
+            crop.Left < info.Monitor.Left || crop.Top < info.Monitor.Top ||
+            crop.Right > info.Monitor.Right || crop.Bottom > info.Monitor.Bottom)
+            throw new InvalidOperationException("capture-region-not-on-one-monitor");
+        // A rectangle intersection can overestimate an irregular overlay. Prefer refusing its pixels.
+        for (var above = GetWindow(hwnd, 3); above != IntPtr.Zero; above = GetWindow(above, 3))
+        {
+            if (!Visible(above)) continue;
+            Rect other;
+            if (DwmGetWindowAttribute(above, 9, out other, Marshal.SizeOf(typeof(Rect))) != 0 &&
+                !GetWindowRect(above, out other)) continue;
+            if (crop.Left < other.Right && crop.Right > other.Left &&
+                crop.Top < other.Bottom && crop.Bottom > other.Top)
+                throw new InvalidOperationException("capture-region-occluded");
+        }
+        var dpi = GetDpiForWindow(hwnd);
+        return new Region {
+            version = String.Format("{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}", handle, processId,
+                origin.X, origin.Y, width, height, dpi, monitor.ToInt64()),
+            left = origin.X, top = origin.Y, width = width, height = height, processId = processId, dpi = dpi,
+            foreground = GetForegroundWindow() == hwnd
+        };
+    }
+
+    public static byte[] Pixels(int x, int y, int width, int height)
+    {
+        using (var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+        {
+            using (var graphics = Graphics.FromImage(bitmap))
+                graphics.CopyFromScreen(x, y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                var rgb = new byte[width * height * 3];
+                var row = new byte[width * 3];
+                for (int yIndex = 0; yIndex < height; yIndex++)
+                {
+                    Marshal.Copy(IntPtr.Add(data.Scan0, yIndex * data.Stride), row, 0, row.Length);
+                    for (int xIndex = 0; xIndex < row.Length; xIndex += 3)
+                    {
+                        int offset = yIndex * row.Length + xIndex;
+                        rgb[offset] = row[xIndex + 2];
+                        rgb[offset + 1] = row[xIndex + 1];
+                        rgb[offset + 2] = row[xIndex];
+                    }
+                }
+                return rgb;
+            }
+            finally { bitmap.UnlockBits(data); }
+        }
+    }
+
+    public static void Click(long handle, Region region, int x, int y, ulong expectedUntil)
+    {
+        var hwnd = new IntPtr(handle);
+        var point = new Point(region.left + x, region.top + y);
+        if (x < 0 || x >= region.width || y < 0 || y >= region.height ||
+            GetForegroundWindow() != hwnd || GetAncestor(WindowFromPoint(point), 2) != hwnd)
+            throw new InvalidOperationException("click-target-not-current");
+        if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
+            throw new InvalidOperationException("mouse-button-in-use");
+        var screenLeft = GetSystemMetrics(76);
+        var screenTop = GetSystemMetrics(77);
+        var screenWidth = GetSystemMetrics(78);
+        var screenHeight = GetSystemMetrics(79);
+        if (screenWidth < 1 || screenHeight < 1) throw new InvalidOperationException("virtual-desktop-unavailable");
+        var atX = (int)((2L * (point.X - screenLeft) + 1) * 32768 / screenWidth);
+        var atY = (int)((2L * (point.Y - screenTop) + 1) * 32768 / screenHeight);
+        var input = new[] {
+            new Input { Mouse = new MouseInput { X = atX, Y = atY, Flags = 0xc001 } },
+            new Input { Mouse = new MouseInput { Flags = 0x0002 } },
+            new Input { Mouse = new MouseInput { Flags = 0x0004 } }
+        };
+        if (GetTickCount64() >= expectedUntil) throw new InvalidOperationException("click-deadline-passed");
+        if (SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) != input.Length)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "native-input-not-completed");
+    }
+}
