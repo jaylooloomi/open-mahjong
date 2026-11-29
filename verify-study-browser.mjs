@@ -112,6 +112,19 @@ async function checkRoundLinks(rounds, start, total) {
     const active = document.querySelectorAll('.round:not([hidden])');
     check(active.length === 1 && active[0].dataset.round === String(index), 'Wrong round panel: ' + round.id);
     const panel = active[0];
+    const resultNote = panel.querySelector('[data-result-review]');
+    if (round.resultReview) {
+      const outcomes = { win: '胡牌', draw: '流局' };
+      const { after, reason } = round.resultReview;
+      check(resultNote?.querySelector('strong')?.textContent === '人工更正為' + outcomes[after] &&
+        resultNote.querySelector('p')?.textContent.includes('原片辨識為' + outcomes[round.outcome]) &&
+        resultNote.querySelector('p:last-child')?.textContent === reason &&
+        panel.querySelector('.panel-heading .pill')?.textContent === outcomes[after] &&
+        select.selectedOptions[0]?.textContent.includes(outcomes[after] + '（人工更正）'),
+      'The study did not distinguish the manual result and original observation: ' + round.id);
+    } else {
+      check(!resultNote, 'Unexpected manual result in the study: ' + round.id);
+    }
     const settlement = round.displayedSettlement;
     if (settlement) {
       const { values, roles = [], deltas = [], lineItems = [] } = settlement;
@@ -188,11 +201,11 @@ async function checkRoundLinks(rounds, start, total) {
   return { locators, settlements };
 }
 
-function roundFixture({ id, opening, ending, postResultReveal, displayedSettlement, snapshotTimeline }) {
+function roundFixture({ id, outcome, resultReview, opening, ending, postResultReveal, displayedSettlement, snapshotTimeline }) {
   const entries = snapshotTimeline?.entries ?? [];
   const anchors = [...new Set([0, Math.floor(entries.length / 2), entries.length - 1])]
     .filter(offset => entries[offset]).map(offset => ({ offset, sequence: entries[offset].sequence, source: entries[offset].source }));
-  return { id, opening, ending, postResultReveal: postResultReveal && { source: postResultReveal.source }, displayedSettlement,
+  return { id, outcome, resultReview, opening, ending, postResultReveal: postResultReveal && { source: postResultReveal.source }, displayedSettlement,
     snapshotTimeline: { ...snapshotTimeline, entries: undefined, length: entries.length, anchors } };
 }
 

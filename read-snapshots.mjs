@@ -1,3 +1,5 @@
+import { reviewedRoundResults } from './reviewed-result.mjs';
+
 const settlementLabels = Object.freeze([
   ['handWinnings', '當手贏得', /^(?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u],
   ['totalReceived', '共得神幣', /^(?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u],
@@ -171,5 +173,6 @@ export function readSnapshotDocument(input) {
       typeof revision.reason === 'string' && revision.reason.length > 0 &&
       Object.hasOwn(revision, 'before') && Object.hasOwn(revision, 'after'), 'Invalid revision entry.');
   }
+  reviewedRoundResults(data);
   return data;
 }

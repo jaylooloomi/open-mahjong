@@ -36,7 +36,8 @@ async function fixture(t) {
       { sequence: 0, source: start, state: { ...emptyState(), discardAnimation: { position: 'top', tile: 'E', bounds } }, roundId },
       { sequence: 1, source: played, state: withMeld, roundId },
       { sequence: 2, source: held, state: withMeld, roundId },
-      { sequence: 3, source: end, state: { ...emptyState(), settlement: { outcome: 'win' } }, roundId },
+      { sequence: 3, source: end, signals: { roundResult: 'win' },
+        state: { ...emptyState(), settlement: { outcome: 'win', kind: 'self-draw-overlay', badgeBounds: bounds } }, roundId },
       { sequence: 4, source: { timeMs: 3500, frameIndex: 210 }, state: emptyState(), roundId: null },
     ],
     rounds: [{ id: roundId, start, end, outcome: 'win', status: 'complete', firstSnapshot: 0, lastSnapshot: 3 }],
@@ -122,6 +123,39 @@ test('a study rejects a mismatched video or reveal and reserves an unused output
   await writeFile(existing, 'Preserve this path');
   await assert.rejects(buildCatalogStudy({ database, id, video, output: existing }), /new directory/);
   assert.equal(await readFile(existing, 'utf8'), 'Preserve this path');
+});
+
+test('a reviewed result displays beside the original observation and its unmodified reveal', async t => {
+  const { at, database, id, video, reveals, originalText, currentText } = await fixture(t);
+  const correction = at('result-correction.json');
+  const reason = '  Reviewed <result> at terminal frame  ';
+  await writeFile(correction, JSON.stringify({
+    kind: 'round-result', sequence: 3, path: '/settlement/outcome', value: 'draw', reason,
+  }));
+  const edited = run(libraryCli, database, 'correct', id, correction);
+  assert.equal(edited.status, 0, edited.stderr);
+  const reviewed = await buildCatalogStudy({ database, id, video, reveals, output: at('with-result-review') });
+  const { rounds: [round] } = JSON.parse(await readFile(reviewed.review, 'utf8'));
+  assert.equal(round.outcome, 'win');
+  assert.equal(round.ending.proof, 'self-draw-overlay');
+  assert.deepEqual(round.resultReview, {
+    before: 'win', after: 'draw', reason: reason.trim(), sequence: 3, source: round.ending.source,
+  });
+  assert.equal(round.topic, 'draw');
+  assert.equal(round.postResultReveal.knownFaces, 1);
+  const html = await readFile(reviewed.study, 'utf8');
+  assert.match(html, /人工更正為流局<\/strong> · 原片辨識為胡牌/);
+  assert.match(html, /Reviewed &lt;result&gt; at terminal frame/);
+  assert.match(html, /原片辨識 · 自摸畫面/);
+  assert.match(html, /流局（人工更正）/);
+  const before = JSON.parse(currentText);
+  const after = JSON.parse(await readFile(reviewed.snapshots, 'utf8'));
+  assert.deepEqual(after.snapshots, before.snapshots);
+  assert.deepEqual(after.rounds, before.rounds);
+  assert.deepEqual(after.revisions.slice(0, -1), before.revisions);
+  const original = await buildCatalogStudy({ database, id, video, reveals, original: true, output: at('original-result') });
+  assert.equal(await readFile(original.snapshots, 'utf8'), originalText);
+  assert.doesNotMatch(await readFile(original.study, 'utf8'), /人工更正為流局/);
 });
 
 test('reading a catalog does not create one and catalog export cannot overwrite the archive', async t => {

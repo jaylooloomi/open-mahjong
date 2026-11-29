@@ -20,7 +20,7 @@ const engineFiles = [
   'acceptance.mjs', 'action-prompts.mjs', 'analyze.mjs', 'discard-animation.mjs', 'extra-result-overlays.mjs',
   'left-flowers.mjs', 'left-second-meld.mjs', 'right-flowers.mjs', 'settlement-deltas.mjs', 'settlement-line-items.mjs',
   'media.mjs', 'package.json', 'prepare-profiles.mjs', 'raised-bottom-meld.mjs', 'read-snapshots.mjs', 'right-second-meld.mjs',
-  'round-screen.mjs', 'settlement-display.mjs', 'settlement-roles.mjs', 'side-meld-faces.mjs', 'side-observations.mjs',
+  'reviewed-result.mjs', 'round-screen.mjs', 'settlement-display.mjs', 'settlement-roles.mjs', 'side-meld-faces.mjs', 'side-observations.mjs',
   'snapshot.mjs', 'timeline.mjs', 'top-flowers.mjs', 'top-meld-faces.mjs', 'top-observations.mjs',
   'vision-pool.mjs', 'vision-worker.mjs', 'vision.mjs',
   'vision-templates.local.json', ...optionalProfiles,

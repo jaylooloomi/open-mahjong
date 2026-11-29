@@ -8,6 +8,7 @@ import { generateSyntheticExercises } from './synthetic-study.mjs';
 import { postRoundWindows } from './post-round-replay.mjs';
 import { reviewRevealExamples } from './review-reveals.mjs';
 import { buildSourceExercises } from './source-practice.mjs';
+import { reviewedRoundResults } from './reviewed-result.mjs';
 
 const lessons = [
   { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
@@ -278,6 +279,7 @@ export function buildTeachingReview(document, { reveals } = {}) {
   const bySequence = new Map(input.snapshots.map(snapshot => [snapshot.sequence, snapshot]));
   const revealExamples = reviewRevealExamples(input, reveals);
   const resultWindows = new Map(postRoundWindows(input).map(window => [window.roundId, window]));
+  const reviewedResults = reviewedRoundResults(input);
   return {
     profile: RULE_PROFILE,
     source: input.source,
@@ -285,8 +287,11 @@ export function buildTeachingReview(document, { reveals } = {}) {
     lessons,
     rounds: input.rounds.map(round => {
       const start = round.start ? bySequence.get(round.firstSnapshot) : null;
+      const resultReview = reviewedResults.get(round.id);
+      const lessonOutcome = resultReview?.after ?? round.outcome;
       return {
         id: round.id, status: round.status, outcome: round.outcome,
+        ...(resultReview && { resultReview }),
         opening: openingEvidence(start),
         ending: endingEvidence(bySequence, round),
         postResultReveal: revealExamples.get(round.id) ?? null,
@@ -296,7 +301,7 @@ export function buildTeachingReview(document, { reveals } = {}) {
         visiblePromptExamples: visiblePromptExamples(bySequence, round),
         partialFaceExamples: partialFaceExamples(bySequence, round),
         snapshotTimeline: snapshotTimeline(bySequence, round),
-        topic: round.outcome === 'win' ? 'normal-win' : round.outcome === 'draw' ? 'draw' : null,
+        topic: lessonOutcome === 'win' ? 'normal-win' : lessonOutcome === 'draw' ? 'draw' : null,
       };
     }),
   };

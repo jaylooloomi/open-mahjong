@@ -101,11 +101,16 @@ function timelinePanel(timeline, rawSnapshotsUrl) {
 }
 
 function roundPanel(round, index, lessons, rawSnapshotsUrl) {
-  const { opening, ending, handShape, visibleGroupExamples: examples } = round;
+  const { opening, ending, handShape, visibleGroupExamples: examples, resultReview } = round;
+  const result = resultReview?.after ?? round.outcome;
   const lesson = lessons.find(item => item.id === round.topic);
   const openingDescription = opening ? [proofs[opening.proof] ?? '開局證據', positions[opening.position],
     opening.tile ? tileName(opening.tile) : null].filter(Boolean).join(' · ') : '未確認首張捨牌';
   const endingDescription = ending ? proofs[ending.proof] ?? '可見的終局畫面' : '未確認終局';
+  const reviewedResult = resultReview
+    ? '<div class="rule-note" data-result-review><p><strong>人工更正為' + escape(outcomes[result] ?? '未知') +
+      '</strong> · 原片辨識為' + escape(outcomes[round.outcome] ?? '未知') + '</p><p>' +
+      escape(resultReview.reason) + '</p></div>' : '';
   const uncertainty = ending?.proof === 'winner-badge'
     ? '<div class="rule-note"><p>終局由結算畫面確認。胡牌動畫的起點未定位。</p>' +
       (ending.priorTable ? seekButton('跳至最後一次辨識到牌桌', ending.priorTable) : '') + '</div>'
@@ -153,11 +158,12 @@ function roundPanel(round, index, lessons, rawSnapshotsUrl) {
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
     ' data-round-id="' + escape(round.id) + '" aria-labelledby="round-' + index + '-title">' +
     '<div class="panel-heading"><h3 id="round-' + index + '-title">第 ' + (index + 1) + ' 局</h3>' +
-    '<span class="pill ' + (round.outcome === 'draw' ? 'draw' : '') + '">' + escape(outcomes[round.outcome] ?? '未知') +
+    '<span class="pill ' + (result === 'draw' ? 'draw' : '') + '">' + escape(outcomes[result] ?? '未知') +
     '</span>' + (round.status === 'partial' ? '<span class="pill draw">起訖不完整</span>' : '') + '</div>' +
     '<div class="anchors"><div><strong>開局</strong><p>' + escape(openingDescription) +
     '</p>' + seekButton('跳至開局', opening?.source) + '</div><div><strong>終局</strong><p>' +
-    escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
+    escape((resultReview ? '原片辨識 · ' : '') + endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
+    reviewedResult +
     timelinePanel(round.snapshotTimeline, rawSnapshotsUrl) +
     '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
     (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
@@ -465,7 +471,8 @@ const behavior = `
 function render(review, practice, mediaUrl, rawSnapshotsUrl) {
   const { rounds, lessons } = review;
   const options = rounds.map((round, index) => '<option value="' + index + '">第 ' + (index + 1) + ' 局 · ' +
-    escape(outcomes[round.outcome] ?? '結果未知') + (round.opening ? ' · ' + timeLabel(round.opening.source) : '') +
+    escape(outcomes[round.resultReview?.after ?? round.outcome] ?? '結果未知') + (round.resultReview ? '（人工更正）' : '') +
+    (round.opening ? ' · ' + timeLabel(round.opening.source) : '') +
     '</option>').join('');
   const sourcePractice = practice.sourceExercises?.length ? '<section class="source-practice" aria-labelledby="source-practice-title">' +
     '<h2 id="source-practice-title">影片牌組練習</h2><div class="practice-grid">' +

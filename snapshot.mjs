@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import { applyReviewedRoundResult, roundResultPath, roundResultRevisionKind } from './reviewed-result.mjs';
+
 export const SCHEMA_VERSION = 1;
 export const SEATS = Object.freeze(['bottom', 'left', 'top', 'right']);
 
@@ -16,38 +19,63 @@ export function buildSnapshotDocument({ source, snapshots, rounds = [], revision
 }
 
 function pointerSegments(pointer) {
-  if (typeof pointer !== 'string' || !pointer.startsWith('/') || /~(?![01])/u.test(pointer)) {
-    throw new Error('Correction path must be a JSON pointer.');
-  }
+  if (typeof pointer !== 'string' || !pointer.startsWith('/') || /~(?![01])/u.test(pointer)) return null;
   return pointer.slice(1).split('/').map(segment => segment.replaceAll('~1', '/').replaceAll('~0', '~'));
 }
 
-function findField(state, pointer) {
-  const parts = pointerSegments(pointer);
-  const last = parts.pop();
-  let parent = state;
-  for (const part of parts) {
-    if (parent === null || typeof parent !== 'object' || !Object.hasOwn(parent, part)) {
-      throw new Error('Correction path does not exist: ' + pointer);
-    }
-    parent = parent[part];
-  }
-  if (parent === null || typeof parent !== 'object' || !Object.hasOwn(parent, last)) {
-    throw new Error('Correction path does not exist: ' + pointer);
-  }
-  return { parent, last };
+function hasField(parent, part) {
+  return parent !== null && typeof parent === 'object' &&
+    (!Array.isArray(parent) || /^(?:0|[1-9]\d*)$/u.test(part)) && Object.hasOwn(parent, part);
 }
 
-export function applyCorrection(document, { sequence, path, value, reason }) {
+function findField(state, parts) {
+  let parent = state;
+  for (const part of parts.slice(0, -1)) {
+    if (!hasField(parent, part)) return null;
+    parent = parent[part];
+  }
+  const last = parts.at(-1);
+  return hasField(parent, last) ? { parent, last } : null;
+}
+
+function atPath(state, path) {
+  const parts = pointerSegments(path);
+  const field = parts && findField(state, parts);
+  return field?.parent[field.last];
+}
+
+export function applyCorrection(document, correction) {
+  const { sequence, path, value, reason, kind } = correction;
+  if (kind === roundResultRevisionKind || (document.source.kind === 'video' && kind == null && path === roundResultPath)) {
+    return applyReviewedRoundResult(document, correction);
+  }
+  if (kind != null) throw new Error('Unknown correction kind: ' + kind);
   const snapshot = document.snapshots.find(item => item.sequence === sequence);
   if (!snapshot || typeof reason !== 'string' || !reason.trim() || value === undefined) {
     throw new Error('Correction requires an existing snapshot, a JSON value and a reason.');
   }
+  const parts = pointerSegments(path);
+  if (!parts) throw new Error('Correction path must be a JSON pointer.');
   const correctedState = structuredClone(snapshot.state);
-  const { parent, last } = findField(correctedState, path);
+  const field = findField(correctedState, parts);
+  if (!field) throw new Error('Correction path does not exist: ' + path);
+  const { parent, last } = field;
   const before = parent[last];
   parent[last] = structuredClone(value);
-  correctedState.issues = correctedState.issues.filter(issue => issue.path !== path && !issue.path.startsWith(path + '/'));
+  if (document.source.kind === 'video' && correctedState.settlement?.outcome !== snapshot.state.settlement?.outcome) {
+    throw new Error('Use an explicit round result correction at /settlement/outcome.');
+  }
+  if (path !== '/issues' && !path.startsWith('/issues/')) {
+    correctedState.issues = correctedState.issues.filter(issue => {
+      if (issue.path === path) return value === null;
+      if (!issue.path.startsWith(path + '/')) return true;
+      const remaining = atPath(correctedState, issue.path);
+      return remaining === null || (remaining !== undefined && isDeepStrictEqual(remaining, atPath(snapshot.state, issue.path)));
+    });
+    if (value === null && !correctedState.issues.some(issue => issue.path === path)) {
+      correctedState.issues.push({ path, reason: 'unknown' });
+    }
+  }
   const snapshots = document.snapshots.map(item => item === snapshot ? { ...item, state: correctedState } : item);
   return {
     ...document,

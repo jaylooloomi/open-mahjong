@@ -93,8 +93,22 @@ test('correcting a raised meld can replace its geometry while preserving the ori
   }));
   assert.deepEqual(corrected.revisions[0].before.raisedMeldTiles, [geometry]);
   assert.deepEqual(input.snapshots[0].state.seats[0].raisedMeldTiles, [geometry]);
-  assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path.startsWith('/seats/0/')), false);
+  assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path.startsWith('/seats/0/melds')), false);
+  assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path === '/seats/0/hand'), true);
   assert.equal(corrected.snapshots[0].state.issues.some(issue => issue.path.startsWith('/seats/1/')), true);
+});
+
+test('clearing a value retains its unknown marker and arrays require a real element path', () => {
+  const known = applyCorrection(still(), { sequence: 0, path: '/seats/0/hand', value: ['E'], reason: 'Read crop' });
+  assert.throws(() => applyCorrection(known, {
+    sequence: 0, path: '/seats/0/hand/length', value: 0, reason: 'Invalid array property',
+  }), /path does not exist/);
+  const hidden = readSnapshotDocument(applyCorrection(known, {
+    sequence: 0, path: '/seats/0/hand/0', value: null, reason: 'The tile cannot be confirmed',
+  }));
+  assert.deepEqual(hidden.snapshots[0].state.seats[0].hand, [null]);
+  assert(hidden.snapshots[0].state.issues.some(issue => issue.path === '/seats/0/hand/0' && issue.reason === 'unknown'));
+  assert.deepEqual(known.snapshots[0].state.seats[0].hand, ['E']);
 });
 
 test('synthetic correction still verifies when all concealed counts are visible', () => {

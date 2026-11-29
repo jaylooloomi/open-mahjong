@@ -99,9 +99,16 @@ node verify-round-clip.mjs --original "<原影片>" --clip "<剪輯>" --snapshot
 
 教材庫以來源與匯入內容識別紀錄。更正可在交易中更新目前版本，原始 JSON 保留原樣。若更正副露張數連帶改變疊牌證據，可在同一筆更正替換該快照的座位資料。備份與還原需使用新路徑。刪除只作用於指定教材紀錄。
 
+欄位更正使用快照 `sequence`、欄位的 JSON Pointer、新值及原因。指定 `null` 會保留未知標記。若要更正已確認局次的結果，使用該局的 `lastSnapshot` 和下例格式。復盤頁會同時顯示人工結果、理由與原片辨識。完整 JSON 的 `rounds[].outcome` 保留原片辨識，`revisions` 另記終局影格、更正前後結果與原因。
+
+```json
+{"kind":"round-result","sequence":123,"path":"/settlement/outcome","value":"draw","reason":"回看終局畫面確認流局"}
+```
+
 ```powershell
 node catalog-cli.mjs output/library.sqlite import output/video.json
 node catalog-cli.mjs output/library.sqlite list
+node catalog-cli.mjs output/library.sqlite correct <紀錄ID> output/correction.json
 node catalog-cli.mjs output/library.sqlite backup output/library-backup.sqlite
 node catalog-cli.mjs output/library-restored.sqlite restore output/library-backup.sqlite
 ```
