@@ -1,6 +1,6 @@
 import { open, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { pickWindowsTarget } from './windows-target-picker.mjs';
+import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const usage = `npm run phase2:dashboard -- [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
   不指定視窗即開啟框選工具。
@@ -34,16 +34,20 @@ async function main() {
   let target;
   if (explicitTarget) {
     const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];
-    target = {
+    const selected = await resolveWindowsTarget({
       title: values.title, handle: values.handle === undefined ? undefined : Number(values.handle),
       processId: values['process-id'] === undefined ? undefined : Number(values['process-id']),
       region: values.region === undefined ? undefined : { x, y, width, height }, wholeClient: values['whole-client'],
+    });
+    const { clientWidth, clientHeight, dpi } = selected;
+    target = {
+      handle: selected.handle, processId: selected.processId, region: selected.region,
+      layout: { clientWidth, clientHeight, dpi },
     };
   } else {
-    target = await pickWindowsTarget();
+    target = await chooseWindowsTarget();
     if (!target) return;
   }
-  const { handle, processId, region } = await resolveWindowsTarget(target);
   if (values['profile-source']) {
     const { prepareLocalProfiles } = await import('../src/phase1/prepare-profiles.mjs');
     await prepareLocalProfiles(values['profile-source']);
@@ -56,8 +60,8 @@ async function main() {
   const record = log ? entries => log.appendFile(entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', 'utf8') : undefined;
   let dashboard;
   try {
-    dashboard = await serveWindowsDashboard({ handle, processId, region,
-      profile, port, record, calibrationModel });
+    dashboard = await serveWindowsDashboard({ ...target, profile, port, record, calibrationModel,
+      selectTarget: chooseWindowsTarget });
   } catch (error) {
     await log?.close();
     throw error;

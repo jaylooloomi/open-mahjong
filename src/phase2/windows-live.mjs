@@ -17,13 +17,13 @@ export function pickWindowsNativeSlot(table, decision) {
   return slot?.bounds && legal === 'valid' ? slot : null;
 }
 
-export function createWindowsPhaseTwoLive({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, style, calibrationModel,
-  worker, now = () => performance.now() }) {
+export function createWindowsPhaseTwoLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE, style,
+  calibrationModel, worker, now = () => performance.now() }) {
   const runId = randomUUID();
   const mediaId = `windows:${handle}:${runId}`;
   const start = now();
   const strategy = createStrategyRuntime(profile, style, { calibrationModel });
-  const source = createWindowsWindowSource({ handle, region, processId, worker, now });
+  const source = createWindowsWindowSource({ handle, region, processId, layout, worker, now });
   const overlay = createWindowsPhaseTwoOverlay(source, { now });
   const vision = createPhaseTwoVision({ runId, mediaId, matchId: mediaId });
   let armed = false;

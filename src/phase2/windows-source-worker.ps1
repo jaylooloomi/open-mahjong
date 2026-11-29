@@ -7,6 +7,7 @@ Add-Type -Path @(
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 $overlayWindow = $null
 $overlayDigest = $null
+$selectedLayout = $null
 
 function Get-FrameDigest([byte[]]$Pixels) {
     $hash = [Security.Cryptography.SHA256]::Create()
@@ -46,15 +47,19 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
         }
         $handle = [long]$command.handle
         $region = $command.region
+        if (!$selectedLayout) {
+            $selectedLayout = [MahjongWindowsCapture+CropLayout]::new(
+                [int]$command.layout.clientWidth, [int]$command.layout.clientHeight, [uint32]$command.layout.dpi)
+        }
         if ($overlayWindow) { $resume = $overlayWindow.HideForReading() }
         $before = [MahjongWindowsCapture]::Inspect($handle, [uint32]$command.processId,
-            $region.x, $region.y, $region.width, $region.height)
+            $region.x, $region.y, $region.width, $region.height, $selectedLayout)
         if ($command.op -eq 'capture') {
             $tick = [MahjongWindowsCapture]::GetTickCount64()
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
             if ($overlayWindow) { $overlayWindow.AssertClean($before, $pixels) }
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
-                $region.width, $region.height)
+                $region.width, $region.height, $selectedLayout)
             if ($before.version -ne $after.version) { throw 'capture-geometry-changed' }
             if ($overlayWindow -and (!$after.foreground -or
                 ($resume -and (Get-FrameDigest $pixels) -cne $overlayDigest))) {
@@ -71,9 +76,9 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             if ($overlayWindow) { $overlayWindow.AssertClean($before, $pixels) }
             if ((Get-FrameDigest $pixels) -cne $command.digest) { throw 'click-frame-pixels-changed' }
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
-                $region.width, $region.height)
+                $region.width, $region.height, $selectedLayout)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'click-target-not-current' }
-            [MahjongWindowsCapture]::Click($handle, $after, $command.x, $command.y, $until)
+            [MahjongWindowsCapture]::Click($handle, $after, $region.x, $region.y, $command.x, $command.y, $until, $selectedLayout)
             if ($overlayWindow) {
                 try { $overlayWindow.Clear() } catch {}
                 $overlayDigest = $null
@@ -106,7 +111,7 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $digest = Get-FrameDigest $pixels
             if ($digest -cne $command.digest) { throw 'overlay-frame-pixels-changed' }
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
-                $region.width, $region.height)
+                $region.width, $region.height, $selectedLayout)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'overlay-target-not-current' }
             $visible = $overlayWindow.Update($handle, $after.processId, $region.x, $region.y,
               $after, [MahjongWindowsOverlay+Mark[]]@($marks), $until)

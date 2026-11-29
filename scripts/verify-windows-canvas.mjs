@@ -79,6 +79,7 @@ async function verifyDashboard(page, { handle, processId, crop }) {
   const records = [];
   const startDashboard = port => serveWindowsDashboard({
     handle, processId, region: crop, profile, port, record: entries => records.push(...entries),
+    selectTarget: async () => ({ handle, processId, region: crop }),
   });
   let dashboard, observer;
   try {
@@ -171,6 +172,12 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     await preview.locator('#style').selectOption('保守');
     await preview.waitForFunction(() => document.getElementById('strategy-next').textContent.includes('下一手使用「保守」') &&
       document.getElementById('strategy').textContent.includes('均衡'));
+    await preview.locator('#select-target').click();
+    await preview.waitForFunction(() => document.getElementById('target-status').textContent.includes('已選取牌桌') &&
+      document.getElementById('state').dataset.status === 'live');
+    assert.equal(await preview.locator('#auto').isChecked(), false);
+    assert.equal(await overlayToggle.isChecked(), false);
+    assert.match(await preview.locator('#strategy').textContent(), /保守.*偏進攻/u);
     await preview.close();
     await dashboard.close();
 
@@ -224,6 +231,7 @@ async function verifyDashboard(page, { handle, processId, crop }) {
       defaultOff: true, pausedOff: true, closedAndReopenedOff: true, windowLostOff: true, foreignOriginDenied: true,
       modeChangeDisarmed: true, styleRestored: true, recorded: records.map(record => record.type),
       targetOverlayDefaultOff: true, targetOverlayDisplayed: true, targetOverlayPaused: true,
+      dashboardReselectionReturnedToAdvisory: true,
       displayLatencyMs, screenshot: dashboardScreenshot }, null, 2));
   } finally {
     await observer?.close();

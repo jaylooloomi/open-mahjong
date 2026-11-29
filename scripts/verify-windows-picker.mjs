@@ -90,11 +90,13 @@ try {
   const handle = Number(rawHandle);
   const selected = { handle, processId: board.pid, region: { x: 10, y: 20, width: 250, height: 155 } };
   const picked = await runPicker('select', handle);
-  assert.deepEqual(picked, selected);
+  const { layout, ...rectangle } = picked;
+  assert.deepEqual(rectangle, selected);
   const verified = await resolveWindowsTarget(picked);
   assert.equal(verified.handle, handle);
   assert.equal(verified.processId, board.pid);
   assert.deepEqual(verified.region, selected.region);
+  assert.deepEqual(layout, { clientWidth: verified.clientWidth, clientHeight: verified.clientHeight, dpi: verified.dpi });
   assert.equal(await runPicker('cancel'), null);
   const { stdout } = await run(process.execPath, [dashboardFile, '--list-windows'], { windowsHide: true, timeout: 12000 });
   assert.ok(JSON.parse(stdout).some(target => target.handle === handle && target.processId === board.pid));

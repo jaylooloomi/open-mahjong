@@ -13,6 +13,7 @@ const seatEvidence = {
 };
 const blockedReasons = {
   'window-identity-changed': '找不到選定的視窗', 'window-hidden-or-minimized': '視窗已隱藏或最小化',
+  'capture-region-reselection-required': '視窗大小或顯示比例已變，請重新框選。',
   'capture-region-occluded': '擷取範圍被其他視窗蓋住', 'capture-region-not-on-one-monitor': '擷取範圍移出單一螢幕',
   'capture-region-outside-client': '擷取範圍超出視窗', 'capture-geometry-changed': '擷取中視窗位置改變',
 };
@@ -241,7 +242,11 @@ function render(state) {
   status.dataset.status = state?.status ?? 'waiting';
   const liveLabel = state?.foreground ? '監看中 · 目標在前景' : '監看中 · 目標在背景';
   setText('state', state?.status === 'live' ? liveLabel : state?.status === 'blocked' ?
-    blockedReasons[state.blocked] ?? '擷取中斷' : state?.paused ? '擷取已暫停' : '等待擷取');
+    blockedReasons[state.blocked] ?? '擷取中斷' : state?.status === 'selecting' ? '正在框選牌桌' :
+      state?.paused ? '擷取已暫停' : '等待擷取');
+  setText('target-status', {
+    selected: '已選取牌桌，從建議模式開始。', cancelled: '已取消框選。', failed: '請重新框選有效的牌桌範圍。',
+  }[state?.selectionNotice] ?? '');
   const control = $('auto');
   if (!pendingControl) control.checked = state?.armed === true;
   control.disabled = pendingControl || !(state?.controller && state.status === 'live' && !state.paused);
@@ -251,8 +256,9 @@ function render(state) {
   setText('overlay-status', state?.overlay?.visible ? `原視窗顯示 ${state.overlay.markers} 個標註。`
     : state?.overlay?.enabled ? state.paused ? '原視窗標註已暫停。' : '等待目標視窗的有效牌位。'
       : state?.overlay?.reason ? '原視窗標註暫時無法使用。' : '');
-  $('pause').disabled = pendingControl || !state?.controller;
-  $('mode').disabled = $('style').disabled = pendingControl || !state?.controller || !state.strategy;
+  const controlsBlocked = pendingControl || !state?.controller || state.status === 'selecting';
+  $('pause').disabled = $('select-target').disabled = controlsBlocked;
+  $('mode').disabled = $('style').disabled = controlsBlocked || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
   setText('control-status', state?.controller === false ? '另一個分頁正在控制。' : state?.armed
     ? state.foreground ? '已開啟。' + (refusedReasons[state.refusal] ?? '只有目前可驗證的出牌機會才會點擊。')
@@ -307,7 +313,7 @@ async function command(commandName, value) {
 async function control(commandName, value) {
   if (pendingControl) return;
   pendingControl = true;
-  for (const id of ['auto', 'target-overlay', 'pause', 'mode', 'style']) $(id).disabled = true;
+  for (const id of ['auto', 'target-overlay', 'pause', 'select-target', 'mode', 'style']) $(id).disabled = true;
   let error;
   try {
     const ack = await command(commandName, value);
@@ -353,6 +359,7 @@ async function launch() {
   $('auto').addEventListener('change', event => void control('auto', event.target.checked));
   $('target-overlay').addEventListener('change', event => void control('overlay', event.target.checked));
   $('pause').addEventListener('click', () => void control('pause', !latest?.paused));
+  $('select-target').addEventListener('click', () => void control('select-target'));
   $('mode').addEventListener('change', event => void control('mode', event.target.value));
   $('style').addEventListener('change', event => void control('style', event.target.value));
   $('candidates').addEventListener('click', event => {
@@ -371,6 +378,7 @@ async function launch() {
     button?.focus();
   });
   config = await (await fetch('/config')).json();
+  $('select-target').hidden = !config.canReselect;
   preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
   $('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
   $('style-picker').hidden = config.strategy.styles.length < 2;

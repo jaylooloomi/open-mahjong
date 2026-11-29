@@ -31,8 +31,10 @@
             <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
             <label for="target-overlay"><input id="target-overlay" type="checkbox" disabled> 標註原視窗</label>
             <button id="pause" type="button" disabled>暫停擷取</button>
+            <button id="select-target" type="button" disabled hidden>重新框選</button>
           </div>
           <p id="control-status" class="phase2-reason" role="status">預設由你出牌。</p>
+          <p id="target-status" class="phase2-reason" aria-live="polite"></p>
           <p id="overlay-status" class="phase2-reason" aria-live="polite"></p>
           <dl class="phase2-readouts">
             <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>

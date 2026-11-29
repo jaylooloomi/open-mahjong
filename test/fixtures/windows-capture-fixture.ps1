@@ -84,6 +84,8 @@ public static class NativeCaptureFixture
                                     FocusFixture(cover);
                                     break;
                                 case "move": board.Left += 47; board.Top += 26; break;
+                                case "resize-client": board.ClientSize = new Size(board.ClientSize.Width + 29, board.ClientSize.Height + 19); break;
+                                case "restore-client": board.ClientSize = new Size(board.ClientSize.Width - 29, board.ClientSize.Height - 19); break;
                                 case "other-monitor":
                                     var current = Screen.FromHandle(board.Handle);
                                     foreach (var next in Screen.AllScreens)

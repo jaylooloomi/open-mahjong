@@ -17,6 +17,7 @@ public static class MahjongTargetPicker
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out NativeRect bounds);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref NativePoint point);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
@@ -24,21 +25,23 @@ public static class MahjongTargetPicker
     public sealed class PickedTarget
     {
         public long handle;
-        public uint processId;
-        public Rectangle region;
+        public uint processId, dpi;
+        public Rectangle region, client;
     }
 
-    private static bool ReadClient(IntPtr window, out Rectangle bounds, out uint processId)
+    private static bool ReadClient(IntPtr window, out Rectangle bounds, out uint processId, out uint dpi)
     {
         bounds = Rectangle.Empty;
         processId = 0;
+        dpi = 0;
         var origin = new NativePoint();
         NativeRect client;
         if (window == IntPtr.Zero || GetAncestor(window, 2) != window || !IsWindowVisible(window) || IsIconic(window) ||
             GetWindowThreadProcessId(window, out processId) == 0 || !GetClientRect(window, out client) ||
             !ClientToScreen(window, ref origin)) return false;
         bounds = new Rectangle(origin.X, origin.Y, client.Right, client.Bottom);
-        return bounds.Width > 0 && bounds.Height > 0;
+        dpi = GetDpiForWindow(window);
+        return dpi > 0 && bounds.Width > 0 && bounds.Height > 0;
     }
 
     public static PickedTarget Pick()
@@ -111,8 +114,8 @@ public static class MahjongTargetPicker
         {
             var target = GetForegroundWindow();
             Rectangle bounds;
-            uint pid;
-            if (target == Handle || !ReadClient(target, out bounds, out pid))
+            uint pid, dpi;
+            if (target == Handle || !ReadClient(target, out bounds, out pid, out dpi))
             {
                 status.Text = "請先把牌桌切到最前面，再按快捷鍵。";
                 return;
@@ -128,10 +131,12 @@ public static class MahjongTargetPicker
                 if (selector.ShowDialog() == DialogResult.OK)
                 {
                     Rectangle current;
-                    uint currentPid;
-                    if (ReadClient(target, out current, out currentPid) && pid == currentPid && bounds == current)
+                    uint currentPid, currentDpi;
+                    if (ReadClient(target, out current, out currentPid, out currentDpi) &&
+                        pid == currentPid && dpi == currentDpi && bounds == current)
                     {
-                        Result = new PickedTarget { handle = target.ToInt64(), processId = pid, region = selector.SelectionBounds };
+                        Result = new PickedTarget { handle = target.ToInt64(), processId = pid, dpi = dpi,
+                            client = bounds, region = selector.SelectionBounds };
                         DialogResult = DialogResult.OK;
                         Close();
                         return;

@@ -16,9 +16,10 @@ const assets = new URL('../../web/windows/', import.meta.url);
 const leaseMs = 3500;
 const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
 
-export async function serveWindowsDashboard({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, port = 43183,
-  record, calibrationModel } = {}) {
-  const live = createWindowsPhaseTwoLive({ handle, region, processId, profile, calibrationModel });
+export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
+  port = 43183, record, calibrationModel, selectTarget, createLive = createWindowsPhaseTwoLive } = {}) {
+  const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel });
+  let live = openTarget({ handle, region, processId, layout });
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
   const previews = new Map();
@@ -29,11 +30,15 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
   let armed = false;
   let generation = 0;
   let revision = 0;
+  let previewIndex = 0;
   let current = null;
   let lastAction = null;
   let lastResult = null;
   let lastRecordedDecision = null;
   let status = 'waiting';
+  let activeTick;
+  let selection;
+  let selectionNotice = null;
 
   function setArmed(value) {
     armed = value === true;
@@ -43,11 +48,12 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
   function invalidate(reason) {
     generation++;
     setArmed(false);
-    if (reason === 'blocked' || reason === 'waiting' || reason === 'closed') void live.setOverlayEnabled(false);
-    else void live.clearOverlay();
+    const cleared = ['blocked', 'waiting', 'closed', 'selecting'].includes(reason)
+      ? live.setOverlayEnabled(false) : live.clearOverlay();
     current = null;
     previews.clear();
-    status = reason;
+    status = selection && reason !== 'closed' ? 'selecting' : reason;
+    return cleared;
   }
 
   function snapshot(id) {
@@ -55,7 +61,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     const cutoff = current?.table ? phaseTwoAdviceDeadline(current.table) : null;
     const active = cutoff !== null && now < cutoff;
     const { preview = null, table = null } = current ?? {};
-    return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult,
+    return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult, selectionNotice,
       foreground: current?.foreground ?? false,
       overlay: live.overlayStatus(),
       turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
@@ -90,7 +96,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     const records = messages.filter(message => message.type !== 'table')
       .map(observation => ({ type: 'observation', observation }));
     if (decision) {
-      const id = JSON.stringify([decision.roundId, decision.turnId, decision.strategyVersion,
+      const id = JSON.stringify([decision.runId, decision.roundId, decision.turnId, decision.strategyVersion,
         decision.strategyMode, decision.recommendedSlotId]);
       if (id !== lastRecordedDecision) {
         records.push({ type: 'decision', decision });
@@ -101,21 +107,59 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     if (records.length) await record(records);
   }
 
+  async function reselect() {
+    const cleared = invalidate('selecting');
+    selectionNotice = null;
+    const task = (async () => {
+      // Finish any request already handed to Windows before opening a selection overlay.
+      await activeTick?.catch(() => {});
+      await cleared;
+      if (abort.signal.aborted) return;
+      const target = await selectTarget({ signal: abort.signal });
+      if (abort.signal.aborted) return;
+      if (!target) {
+        selectionNotice = 'cancelled';
+        return;
+      }
+      const replacement = openTarget(target, live.strategyStatus().requestedStyle);
+      live.close();
+      live = replacement;
+      lastResult = null;
+      lastAction = null;
+      paused = false;
+      selectionNotice = 'selected';
+    })();
+    selection = task;
+    publish();
+    try {
+      await task;
+    } catch {
+      if (!abort.signal.aborted) selectionNotice = 'failed';
+    } finally {
+      selection = null;
+      if (!abort.signal.aborted) {
+        invalidate(controller ? paused ? 'paused' : 'starting' : 'waiting');
+        publish();
+      }
+    }
+  }
+
   async function monitor() {
     while (!abort.signal.aborted) {
       if (controller && performance.now() - lastHeartbeat > leaseMs)
         release(controller, viewers.get(controller).response, 'waiting');
-      if (controller && !paused) {
+      if (controller && !paused && !selection) {
         const version = generation;
         try {
-          const outcome = await live.tick();
+          activeTick = live.tick();
+          const outcome = await activeTick;
           if (generation === version && !abort.signal.aborted) {
             if (outcome.blocked) {
               invalidate('blocked');
               current = { blocked: outcome.blocked };
             } else {
               const { frame, messages, decision, action } = outcome;
-              const index = frame.frameIndex;
+              const index = previewIndex++;
               previews.set(index, Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
               if (previews.size > 3) previews.delete(previews.keys().next().value);
               const table = messages.at(-1);
@@ -134,6 +178,8 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
             current = { blocked: error.message };
             publish();
           }
+        } finally {
+          activeTick = null;
         }
       }
       await setTimeout(110, undefined, { signal: abort.signal }).catch(() => {});
@@ -161,7 +207,8 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
         return send(response, 200, await readFile(new URL(file, assets)), type);
       }
       if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, {
-        key, leaseMs, strategy: { profileVersion: profile.version, styles: Object.keys(profile.styles) },
+        key, leaseMs, canReselect: typeof selectTarget === 'function',
+        strategy: { profileVersion: profile.version, styles: Object.keys(profile.styles) },
       });
       if (request.method === 'GET' && url.pathname.startsWith('/preview/')) {
         const preview = previews.get(Number(url.pathname.slice('/preview/'.length)));
@@ -203,7 +250,11 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
       if (id !== controller || !viewers.has(id)) return json(response, 409, { error: 'controller-released' });
       const { command, enabled, value } = JSON.parse(body);
       lastHeartbeat = performance.now();
+      if (selection && command !== 'release' && command !== 'heartbeat') {
+        return json(response, 409, { error: 'target-selection-in-progress' });
+      }
       if (command === 'release') release(id, viewers.get(id).response, 'waiting');
+      else if (command === 'select-target' && typeof selectTarget === 'function') await reselect();
       else if (command === 'pause' && typeof enabled === 'boolean') {
         paused = enabled;
         invalidate(paused ? 'paused' : 'starting');
@@ -221,6 +272,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
         live.setStyle(value);
         invalidate(paused ? 'paused' : 'starting');
       } else if (command !== 'heartbeat') return json(response, 400, { error: 'unknown-control' });
+      if (response.destroyed || abort.signal.aborted) return;
       publish();
       return json(response, 200, snapshot(id));
     } catch {
@@ -249,6 +301,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
       server.closeAllConnections();
       await closed;
       await running;
+      await selection?.catch(() => {});
     },
   });
 }

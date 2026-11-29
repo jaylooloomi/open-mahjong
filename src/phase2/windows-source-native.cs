@@ -35,6 +35,7 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect coordinates, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo information);
+    [DllImport("shcore.dll")] private static extern int GetScaleFactorForMonitor(IntPtr monitor, out int scale);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
@@ -49,8 +50,44 @@ public static class MahjongWindowsCapture
     {
         public string version;
         public uint processId, dpi;
-        public int left, top, width, height;
+        public int left, top, width, height, clientWidth, clientHeight, monitorScale;
         public bool foreground;
+    }
+
+    public sealed class CropLayout
+    {
+        private int width, height, monitorScale;
+        private uint dpi;
+        private bool invalidated;
+
+        public CropLayout(int clientWidth, int clientHeight, uint clientDpi)
+        {
+            width = clientWidth; height = clientHeight; dpi = clientDpi;
+        }
+
+        internal void AssertValid()
+        {
+            if (invalidated) throw new InvalidOperationException("capture-region-reselection-required");
+        }
+
+        internal void CheckClient(int clientWidth, int clientHeight, uint clientDpi)
+        {
+            if (width > 0 && (width != clientWidth || height != clientHeight || dpi != clientDpi))
+                invalidated = true;
+            AssertValid();
+        }
+
+        internal void CheckMonitor(int observedScale)
+        {
+            if (monitorScale > 0 && monitorScale != observedScale) invalidated = true;
+            AssertValid();
+        }
+
+        internal void Accept(int clientWidth, int clientHeight, uint clientDpi, int observedScale)
+        {
+            if (width == 0) { width = clientWidth; height = clientHeight; dpi = clientDpi; }
+            if (monitorScale == 0) monitorScale = observedScale;
+        }
     }
 
     public sealed class Target
@@ -126,14 +163,16 @@ public static class MahjongWindowsCapture
             clientWidth = client.Right, clientHeight = client.Bottom, title = title };
     }
 
-    public static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height)
+    public static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, CropLayout layout)
     {
-        return Inspect(handle, expectedProcessId, x, y, width, height, true);
+        return Inspect(handle, expectedProcessId, x, y, width, height, layout, true);
     }
 
-    private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, bool checkOcclusion)
+    private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, CropLayout layout,
+        bool checkOcclusion)
     {
         UsePhysicalCoordinates();
+        if (layout != null) layout.AssertValid();
         var hwnd = new IntPtr(handle);
         uint processId;
         if (!IsWindow(hwnd) || GetAncestor(hwnd, 2) != hwnd ||
@@ -142,8 +181,11 @@ public static class MahjongWindowsCapture
             throw new InvalidOperationException("window-identity-changed");
         if (!Visible(hwnd)) throw new InvalidOperationException("window-hidden-or-minimized");
         Rect client;
+        var dpi = GetDpiForWindow(hwnd);
+        if (!GetClientRect(hwnd, out client) || dpi == 0) throw new InvalidOperationException("window-client-unavailable");
+        if (layout != null) layout.CheckClient(client.Right, client.Bottom, dpi);
         var origin = new Point(x, y);
-        if (!GetClientRect(hwnd, out client) || !ClientToScreen(hwnd, ref origin) ||
+        if (!ClientToScreen(hwnd, ref origin) ||
             x < 0 || y < 0 || width < 1 || height < 1 || (long)width * height > 4200000 ||
             (long)x + width > client.Right || (long)y + height > client.Bottom)
             throw new InvalidOperationException("capture-region-outside-client");
@@ -154,6 +196,10 @@ public static class MahjongWindowsCapture
             crop.Left < info.Monitor.Left || crop.Top < info.Monitor.Top ||
             crop.Right > info.Monitor.Right || crop.Bottom > info.Monitor.Bottom)
             throw new InvalidOperationException("capture-region-not-on-one-monitor");
+        int monitorScale;
+        if (GetScaleFactorForMonitor(monitor, out monitorScale) != 0 || monitorScale <= 0)
+            throw new InvalidOperationException("capture-monitor-scale-unavailable");
+        if (layout != null) layout.CheckMonitor(monitorScale);
         // A rectangle intersection can overestimate an irregular overlay. Prefer refusing its pixels.
         for (var above = checkOcclusion ? GetWindow(hwnd, 3) : IntPtr.Zero; above != IntPtr.Zero; above = GetWindow(above, 3))
         {
@@ -165,11 +211,12 @@ public static class MahjongWindowsCapture
                 crop.Top < other.Bottom && crop.Bottom > other.Top)
                 throw new InvalidOperationException("capture-region-occluded");
         }
-        var dpi = GetDpiForWindow(hwnd);
+        if (layout != null) layout.Accept(client.Right, client.Bottom, dpi, monitorScale);
         return new Region {
-            version = String.Format("{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}", handle, processId,
-                origin.X, origin.Y, width, height, dpi, monitor.ToInt64()),
+            version = String.Format("{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}:{9}:{10}", handle, processId,
+                origin.X, origin.Y, width, height, client.Right, client.Bottom, dpi, monitorScale, monitor.ToInt64()),
             left = origin.X, top = origin.Y, width = width, height = height, processId = processId, dpi = dpi,
+            clientWidth = client.Right, clientHeight = client.Bottom, monitorScale = monitorScale,
             foreground = GetForegroundWindow() == hwnd
         };
     }
@@ -178,7 +225,7 @@ public static class MahjongWindowsCapture
     {
         try
         {
-            var region = Inspect(handle, processId, x, y, width, height, false);
+            var region = Inspect(handle, processId, x, y, width, height, null, false);
             return region.foreground && region.version == version;
         }
         catch (InvalidOperationException) { return false; }
@@ -212,7 +259,7 @@ public static class MahjongWindowsCapture
         }
     }
 
-    public static void Click(long handle, Region region, int x, int y, ulong expectedUntil)
+    public static void Click(long handle, Region region, int cropX, int cropY, int x, int y, ulong expectedUntil, CropLayout layout)
     {
         var hwnd = new IntPtr(handle);
         var point = new Point(region.left + x, region.top + y);
@@ -233,6 +280,11 @@ public static class MahjongWindowsCapture
             new Input { Mouse = new MouseInput { Flags = 0x0002 } },
             new Input { Mouse = new MouseInput { Flags = 0x0004 } }
         };
+        var current = Inspect(handle, region.processId, cropX, cropY, region.width, region.height, layout, false);
+        if (current.version != region.version || !current.foreground || GetAncestor(WindowFromPoint(point), 2) != hwnd)
+            throw new InvalidOperationException("click-target-not-current");
+        if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
+            throw new InvalidOperationException("mouse-button-in-use");
         if (GetTickCount64() >= expectedUntil) throw new InvalidOperationException("click-deadline-passed");
         if (SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) != input.Length)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "native-input-not-completed");

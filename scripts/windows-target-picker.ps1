@@ -8,5 +8,6 @@ if ($selected) {
     [Console]::WriteLine((ConvertTo-Json -Compress -InputObject @{
         handle = $selected.handle; processId = $selected.processId
         region = @{ x = $region.X; y = $region.Y; width = $region.Width; height = $region.Height }
+        layout = @{ clientWidth = $selected.client.Width; clientHeight = $selected.client.Height; dpi = $selected.dpi }
     }))
 }

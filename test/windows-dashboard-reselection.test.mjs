@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { table } from '../fixtures/phase-two-contract.mjs';
+import { serveWindowsDashboard } from '../src/phase2/windows-dashboard.mjs';
+
+const region = { x: 0, y: 0, width: 1, height: 1 };
+const profile = { version: 'test', defaultStyle: '均衡', styles: { 均衡: {}, 保守: {} } };
+
+function liveFixture({ handle, style, layout }) {
+  let requestedStyle = style ?? profile.defaultStyle;
+  let hold;
+  let auto = false;
+  let closed = false;
+  const outcome = { frame: {
+    width: 1, height: 1, data: new Uint8Array([handle, 0, 0]), frameIndex: 0, geometry: { foreground: true },
+  }, messages: [table] };
+  return {
+    handle, layout, outcome, initialStyle: requestedStyle,
+    get auto() { return auto; },
+    get closed() { return closed; },
+    holdTick(entered, released) { hold = { entered, released }; },
+    async tick() {
+      if (hold) {
+        const { entered, released } = hold;
+        hold = null;
+        entered.resolve();
+        await released.promise;
+      }
+      return outcome;
+    },
+    setAutoEnabled(value) { auto = value; },
+    setOverlayEnabled() {},
+    clearOverlay() {},
+    overlayStatus() { return { enabled: false }; },
+    setStyle(value) { requestedStyle = value; },
+    strategyStatus() { return { requestedStyle }; },
+    close() { closed = true; },
+  };
+}
+
+async function controller(dashboard) {
+  const base = new URL(dashboard.url);
+  const { key } = await (await fetch(new URL('/config', base))).json();
+  const query = new URLSearchParams({ id: randomUUID(), key });
+  const stream = await fetch(new URL('/stream?' + query, base), { signal: AbortSignal.timeout(5000) });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  return {
+    async state(predicate) {
+      for (;;) {
+        const boundary = pending.indexOf('\n\n');
+        if (boundary >= 0) {
+          const chunk = pending.slice(0, boundary);
+          pending = pending.slice(boundary + 2);
+          const state = JSON.parse(chunk.slice('data: '.length));
+          if (predicate(state)) return state;
+          continue;
+        }
+        const data = await reader.read();
+        assert.equal(data.done, false, 'Controller stream closed before matching state.');
+        pending += decoder.decode(data.value, { stream: true });
+      }
+    },
+    post(body, origin = base.origin) {
+      return fetch(new URL('/control?' + query, base), { method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    },
+    close: () => reader.cancel(),
+  };
+}
+
+test('reselection waits for old input to settle, requires explicit rearming, and cannot reuse preview IDs', async () => {
+  const sources = [];
+  const opened = Promise.withResolvers();
+  const choice = Promise.withResolvers();
+  const inFlight = Promise.withResolvers();
+  const finishTick = Promise.withResolvers();
+  let pickerOpened = false;
+  const layout = { clientWidth: 40, clientHeight: 30, dpi: 144 };
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
+    selectTarget: () => { pickerOpened = true; opened.resolve(); return choice.promise; },
+    createLive: options => { const source = liveFixture(options); sources.push(source); return source; },
+  });
+  const view = await controller(dashboard);
+  try {
+    assert.equal((await view.post({ command: 'select-target' }, 'https://foreign.invalid')).status, 403);
+    await view.state(state => state.status === 'live');
+    assert.equal((await view.post({ command: 'style', value: '保守' })).status, 200);
+    const old = await view.state(state => state.status === 'live' && state.strategy.requestedStyle === '保守');
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    sources[0].holdTick(inFlight, finishTick);
+    await inFlight.promise;
+    const pending = view.post({ command: 'select-target' });
+    await view.state(state => state.status === 'selecting');
+    assert.equal(sources[0].auto, false);
+    assert.equal(pickerOpened, false);
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 409);
+    finishTick.resolve();
+    await opened.promise;
+    choice.resolve({ handle: 2, region, layout });
+    assert.equal((await pending).status, 200);
+    const replacement = await view.state(state => state.status === 'live' && state.selectionNotice === 'selected');
+    assert.equal(sources[0].closed, true);
+    assert.equal(sources[1].handle, 2);
+    assert.equal(sources[1].initialStyle, '保守');
+    assert.deepEqual(sources[1].layout, layout);
+    assert.equal(replacement.armed, false);
+    assert.ok(replacement.preview.index > old.preview.index);
+    assert.equal((await fetch(new URL('/preview/' + old.preview.index, dashboard.url))).status, 404);
+  } finally {
+    finishTick.resolve();
+    choice.resolve(null);
+    await view.close();
+    await dashboard.close();
+  }
+});
+
+test('cancelling reselection keeps the original source in advisory mode', async () => {
+  const original = liveFixture({ handle: 1 });
+  let opened = 0;
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
+    selectTarget: async () => null,
+    createLive: () => { opened++; return original; },
+  });
+  const view = await controller(dashboard);
+  try {
+    await view.state(state => state.status === 'live');
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    assert.equal((await view.post({ command: 'select-target' })).status, 200);
+    const state = await view.state(value => value.status === 'live' && value.selectionNotice === 'cancelled');
+    assert.equal(state.armed, false);
+    assert.equal(original.closed, false);
+    assert.equal(opened, 1);
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});

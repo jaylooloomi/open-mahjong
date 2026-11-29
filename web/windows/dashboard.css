@@ -35,4 +35,5 @@
 .native-evidence div { border-left: 1px solid var(--line); padding-left: .75em; }
 .native-evidence dt { color: var(--muted); font-size: .8rem; }
 .native-evidence dd { margin: .18em 0; }
-#reasons:empty, #categories:empty, #strategy-reason:empty, #strategy-next:empty, #overlay-status:empty { display: none; }
+#reasons:empty, #categories:empty, #strategy-reason:empty, #strategy-next:empty, #overlay-status:empty,
+#target-status:empty { display: none; }
