@@ -14,7 +14,7 @@ const handReferences = [
   [40, 0, '6m 6m 1p 2p 3p 6p 7p 8p 3s 6s 6s N N N P P'],
   [60, 3, '6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N'],
   [123, 3, '4m 5m 2p 4p 6p 6p 3s 3s 5s 6s N C P'],
-  [183, 3, '4m 5m 4p 5p 6p 6p 3s 3s 5s 6s C C -'],
+  [183, 3, '4m 5m 4p 5p 6p 6p 3s 3s 5s 6s 6s C C'],
   [230, 3, '1m 2m 3m 3m 5m 6m 9m 9m 2p 4p 6p 7p C'],
   [330, 0, '3m 8m 9m 2p 3p 3p 4p 7p 7p 7p 7p 8p 1s 3s 4s 4s'],
   [446, 3, '4m 6m 8m 9m 8p 9p 1s 2s 2s E W W F'],
