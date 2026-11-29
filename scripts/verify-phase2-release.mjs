@@ -56,6 +56,8 @@ async function verifyRelease(values) {
       await check('windows-overlay', () => nodeReport('verify-windows-overlay.mjs',
         [image, join(output, 'windows-overlay.png')]));
       await check('windows-scale', () => nodeReport('verify-windows-canvas-scale.mjs', [image]));
+      await check('windows-multi-round', () => nodeReport('verify-windows-multi-round.mjs',
+        ['--clip', video, '--original', original]));
     }
     await check('video', () => acceptPhaseTwo({
       video, manifest, profileSource: original, pdfDirectory,

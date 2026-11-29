@@ -13,6 +13,8 @@ const laneHeight = 26;
 const panelLabel = [386, 509, 104, 27];
 const signedAmount = /^[+-](?:0|[1-9]\d{0,2}(?:,\d{3}){0,2})$/u;
 const pink = (r, g, b) => r >= 165 && g >= 92 && b >= 80 && Math.abs(g - b) <= 72;
+const dimPink = (r, g, b) => r >= 159 && g >= 88 && b >= 76 && Math.abs(g - b) <= 74;
+const darkerPink = (r, g, b) => r >= 155 && g >= 86 && b >= 74 && Math.abs(g - b) <= 74;
 const panelRed = (r, g, b) => r >= 135 && r > g + 90 && g < 60 && b < 37;
 const panelDark = (r, g, b) => r >= 36 && r < 100 && g < 38 && b < 28;
 const panelInk = (r, g, b) => r >= 171 && g >= 137 && b <= 130 && r - b >= 72 && g - b >= 48;
@@ -114,8 +116,8 @@ function glyphKind([, y, width, height]) {
   return null;
 }
 
-function digitShape(frame, box) {
-  return shape(frame, box, 13, 20, pink);
+function digitShape(frame, box, ink = pink) {
+  return shape(frame, box, 13, 20, ink);
 }
 
 export function createSettlementDeltaProfile(development) {
@@ -186,8 +188,7 @@ function readProfile() {
   return localProfile;
 }
 
-function classifyDigit(frame, box, profile) {
-  const mask = digitShape(frame, box);
+function classifyDigitMask(mask, profile) {
   const key = mask.toString('hex');
   if (profile.cache.has(key)) return profile.cache.get(key);
   const closest = profile.digits.map(([digit, examples]) => ({
@@ -198,6 +199,14 @@ function classifyDigit(frame, box, profile) {
   if (profile.cache.size >= cacheLimit) profile.cache.delete(profile.cache.keys().next().value);
   profile.cache.set(key, result);
   return result;
+}
+
+function classifyDigit(frame, box, profile) {
+  const normal = classifyDigitMask(digitShape(frame, box), profile);
+  if (normal !== null) return normal;
+  // Canvas composition can darken antialiased edges. Keep the original glyph box and require both masks to agree.
+  const adjusted = classifyDigitMask(digitShape(frame, box, dimPink), profile);
+  return adjusted !== null && adjusted === classifyDigitMask(digitShape(frame, box, darkerPink), profile) ? adjusted : null;
 }
 
 function readLane(frame, position, profile) {

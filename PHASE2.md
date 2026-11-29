@@ -136,11 +136,13 @@ node scripts/phase2-calibrate.mjs output/labeled-decisions.json output/risk-mode
 npm run accept:phase2:release -- --round <封存第1局目錄> --profile-source <原片.mp4> --output <新的本機驗收目錄> --desktop
 ```
 
-桌面模式先自動取第 501 幀，依序驗證視窗框選、擷取與點擊保護、受控 Chrome Canvas、即時面板、原視窗疊層及縮放，再跑 Node 測試及原速影片驗收。每階段寫入 JSON，`release.json` 記錄總結果。省略 `--desktop` 可只跑影片驗收。Windows 桌面檢查會操作程式自己開啟的測試視窗。
+桌面模式先自動取第 501 幀，依序驗證視窗框選、擷取與點擊保護、受控 Chrome Canvas、即時面板、原視窗疊層、縮放及跨局，再跑 Node 測試及原速影片驗收。每階段寫入 JSON，`release.json` 記錄總結果。省略 `--desktop` 可只跑影片驗收。Windows 桌面檢查會操作程式自己開啟的測試視窗。
 
 本機疊層里程碑的整合驗收通過六段及 126 項測試，零跳過。第 1 局 1 倍速的六次本人出牌都有完整建議，皆比各自的期限早。實機遮擋、舊畫面標註清除及新影格恢復皆由受控視窗驗證。
 
 80%、100%、125% 的緊貼牌桌裁切均辨識 17 張牌，實測牌框投影誤差不超過 0.47 像素。80% 畫面加上下留白的實測仍定位 17 個牌框，7 張留為未知，沒有產生點擊。
+
+跨局驗收用原片已封存影格在自建 Chrome Canvas 呈現兩局，可用 `node scripts/verify-windows-multi-round.mjs --clip "<封存第1局.mp4>" --original "<原片.mp4>"` 單獨執行。會比對有畫面證據的三次真實點擊、重複影格、逾時、提示畫面、結算及重開局。第一局的受控 Windows 擷取須讀到本人獲勝與淨額 +2,975。結算數字較暗時，只有在既有結算圖形和字框已確認，兩次較暗的遮罩又讀到同一數字時才採用。
 
 ### 後續實機驗收
 
