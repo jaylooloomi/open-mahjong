@@ -14,7 +14,7 @@ const visibleHand = ['1m', '2m', '3m', '5m', '5m', 'E', '7m', '9m', '2p', '3p', 
 
 function sample(timeMs, {
   activeSeat = 'right', hand = visibleHand, rows = [[], [], [], []], melds = {}, countdownSeconds = 5,
-  discardAnimation = null, observation = 'table', settlement = null, actionPrompts = null, delay = 20,
+  discardAnimation = null, observation = 'table', settlement = null, actionPrompts = null, delay = 20, remainingTiles = 66,
 } = {}) {
   const handSlots = hand?.map((tile, i) => ({ id: `hand-${i}`, tile, bounds: [i * 65, 570, 63, 100] })) ?? null;
   return {
@@ -22,7 +22,7 @@ function sample(timeMs, {
     observation: {
       handSlots,
       state: {
-        observation, activeSeat, countdownSeconds, discardAnimation, settlement, actionPrompts, remainingTiles: 66,
+        observation, activeSeat, countdownSeconds, discardAnimation, settlement, actionPrompts, remainingTiles,
         seats: positions.map((position, i) => ({ position, hand: i === 0 ? hand : null, discards: rows[i], melds: melds[position] ?? [], flowers: [] })),
         issues: [],
       },
@@ -208,6 +208,32 @@ test('a cold attach, unresolved source, or a declaration prompt stays unknown un
   assert.equal(offered.turn.declaredTenpaiUnknownReason, 'no-confirmed-declaration-marker');
 });
 
+test('a proven normal draw clears an ambiguous pre-existing meld, while a possible claim stays unknown', () => {
+  const waiting = visibleHand.slice(0, 13);
+  const melds = { bottom: [['P', 'P', 'P']] };
+  const prior = { activeSeat: null, hand: waiting, melds, remainingTiles: 46 };
+  const next = { activeSeat: 'bottom', hand: [...waiting, 'S'], melds, remainingTiles: 45 };
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(100, prior));
+  const drawn = engine.push(sample(180, next)).at(-1);
+  assert.equal(drawn.turn.canDiscard, true);
+  assert.equal(drawn.turn.precedingCall, null);
+  assert.equal(drawn.turn.precedingCallUnknownReason, null);
+
+  const mismatches = [
+    [next, { ...prior, actionPrompts: { visible: true } }],
+    [{ ...next, remainingTiles: 46 }, prior],
+    [{ ...next, hand: next.hand.with(3, '9p') }, prior],
+    [{ ...next, melds: { bottom: [['E', 'E', 'E']] } }, prior],
+  ];
+  for (const [after, before] of mismatches) {
+    const cold = createPhaseTwoVision(context);
+    cold.push(sample(100, before));
+    const unresolved = cold.push(sample(180, after)).at(-1);
+    assert.equal(unresolved.turn.precedingCallUnknownReason, 'missing-prior-meld-count');
+  }
+});
+
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
 const actual = delivery && existsSync(new URL('../vision-templates.local.json', import.meta.url));
 
@@ -285,6 +311,24 @@ test('real clip pixels expose hand slots at opening and cold mid-round attach wi
   assert.ok(firstOwn);
   assert.equal(firstOwn.turn.precedingCall, null);
   assert.equal(firstOwn.turn.precedingCallUnknownReason, null);
+});
+
+test('first-round cold join during the preceding discard recognizes a normal draw in the short fourth window', { skip: !actual }, async () => {
+  const engine = createPhaseTwoVision(context);
+  const checked = [];
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 38033, endMs: 38151 })) {
+    if (![2271, 2274, 2278].includes(frame.frameIndex)) continue;
+    const observation = recognizePhaseTwoFrame(frame);
+    const table = engine.push({ source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 10,
+      geometry: frameGeometry, observation }).at(-1);
+    checked.push(frame.frameIndex);
+    if (frame.frameIndex === 2278) {
+      assert.equal(table.turn.canDiscard, true);
+      assert.equal(table.turn.precedingCallUnknownReason, null);
+      assert.equal(table.turn.candidateSlots.at(-1).tile, 'S');
+    }
+  }
+  assert.deepEqual(checked, [2271, 2274, 2278]);
 });
 
 test('first-round live observations match the discard and settlement oracle without reading its future', { skip: !actual }, async () => {

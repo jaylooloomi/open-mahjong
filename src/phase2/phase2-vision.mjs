@@ -120,6 +120,26 @@ function noteClaim(round, state, now) {
   }
 }
 
+function confirmsDrawAfterUnseenMeld(call, state, own, handSlots, geometry, now) {
+  if (call.unknownReason !== 'missing-prior-meld-count' || !own.melds?.length ||
+      !own.melds.every(group => classifyVisibleGroup(group)) || !Number.isSafeInteger(state.remainingTiles) ||
+      state.actionPrompts?.visible || !Array.isArray(handSlots) ||
+      handSlots.some(slot => marker(slot.tile) === null || !validRect(slot.bounds, geometry))) return false;
+  const waitingCount = 16 - 3 * own.melds.length;
+  const melds = JSON.stringify(own.melds);
+  if (state.activeSeat !== 'bottom' && handSlots.length === waitingCount) {
+    call.beforeDraw = { handSlots, melds, wall: state.remainingTiles, observedAtMs: now };
+    return false;
+  }
+  const previous = call.beforeDraw;
+  // A witnessed draw preserves the full concealed rack and all visible melds,
+  // adds one separate tile slot and consumes one wall tile. A claim does not.
+  return state.activeSeat === 'bottom' && handSlots.length === waitingCount + 1 && previous &&
+    now - previous.observedAtMs <= 300 && previous.wall === state.remainingTiles + 1 && previous.melds === melds &&
+    previous.handSlots.every((slot, index) => slot.id === handSlots[index].id && slot.tile === handSlots[index].tile) &&
+    handSlots.at(-1).bounds[0] > handSlots.at(-2).bounds[0] + handSlots.at(-2).bounds[2];
+}
+
 function noteOwnCall(round, observation, geometry, now) {
   const { state, handSlots } = observation;
   const own = state.seats[0];
@@ -163,6 +183,7 @@ function noteOwnCall(round, observation, geometry, now) {
         call.unknownReason = null;
       }
     }
+    if (call && confirmsDrawAfterUnseenMeld(call, state, own, handSlots, geometry, now)) call = null;
   }
   round.ownCall = call;
 }
