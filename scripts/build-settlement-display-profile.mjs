@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { createSettlementProfile, SETTLEMENT_PROFILE_SOURCE_SHA256 } from '../src/phase1/settlement-display.mjs';
 
 const development = [

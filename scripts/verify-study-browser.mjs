@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -364,4 +365,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

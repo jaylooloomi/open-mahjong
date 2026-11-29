@@ -1,10 +1,11 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
-import { mediaToolPath } from '../media.mjs';
+import { mediaToolPath } from '../src/shared/media.mjs';
 import { readSnapshotDocument, snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
 
 const runFile = promisify(execFile);
@@ -360,4 +361,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

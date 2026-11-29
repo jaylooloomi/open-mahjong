@@ -1,6 +1,7 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { buildVideoSeekIndex, readImage } from '../media.mjs';
+import { buildVideoSeekIndex, readImage } from '../src/shared/media.mjs';
 import { snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
 import { buildTopMeldProfile, readTopMeldFixture, readTopMeldSample, sourceSha256, topMeldView } from './build-top-meld-profile.mjs';
 import { readTopMeldFaces } from '../src/phase1/top-meld-faces.mjs';
@@ -207,4 +208,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

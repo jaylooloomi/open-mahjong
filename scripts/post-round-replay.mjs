@@ -1,8 +1,9 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
 
 export function postRoundWindows(document, horizonMs = 15000) {
@@ -83,4 +84,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

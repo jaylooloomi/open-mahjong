@@ -1,4 +1,4 @@
-import { evaluateHandShape } from '../../rules-tw16.mjs';
+import { evaluateHandShape } from '../shared/rules-tw16.mjs';
 
 const suits = ['m', 'p', 's'];
 const tiles = [...suits.flatMap(suit => Array.from({ length: 9 }, (_, i) => (i + 1) + suit)),

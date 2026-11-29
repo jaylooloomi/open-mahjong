@@ -1,4 +1,4 @@
-import { classifyVisibleGroup } from '../../rules-tw16.mjs';
+import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 
 export const FACE_ORDER = Object.freeze([
   ...['m', 'p', 's'].flatMap(suit => Array.from({ length: 9 }, (_, index) => `${index + 1}${suit}`)),

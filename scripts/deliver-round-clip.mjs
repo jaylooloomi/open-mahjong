@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -6,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { buildRoundEvents } from './export-round-events.mjs';
 import { renderRoundFlow } from './render-round-flow.mjs';
-import { mediaToolPath } from '../media.mjs';
+import { mediaToolPath } from '../src/shared/media.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
 import { readRoundClipReference, verifyRoundClip } from './verify-round-clip.mjs';
 
@@ -242,4 +243,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

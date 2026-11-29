@@ -2,7 +2,7 @@ import { availableParallelism } from 'node:os';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
-import { readImage, decodeVideo } from '../../media.mjs';
+import { readImage, decodeVideo } from '../shared/media.mjs';
 import { recognizeFrame } from './vision.mjs';
 import { buildSnapshotDocument } from './snapshot.mjs';
 import { createTimeline } from './timeline.mjs';

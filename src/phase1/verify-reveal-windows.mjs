@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../shared/media.mjs';
 
 const required = ['bottom', 'left', 'top', 'right'];
 

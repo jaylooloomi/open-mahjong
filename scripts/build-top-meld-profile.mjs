@@ -1,7 +1,8 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { describeTopMeldFace, TOP_MELD_PROFILE_VERSION, TOP_MELD_SOURCE_SHA256 } from '../src/phase1/top-meld-faces.mjs';
 
 const fixtureUrl = new URL('../fixtures/top-meld-faces.json', import.meta.url);
@@ -98,4 +99,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

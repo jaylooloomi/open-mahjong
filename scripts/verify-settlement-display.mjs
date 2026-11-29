@@ -1,7 +1,8 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
 import { observeSettlementDisplay, SETTLEMENT_PROFILE_SOURCE_SHA256, SETTLEMENT_PROFILE_VERSION } from '../src/phase1/settlement-display.mjs';
 
@@ -137,4 +138,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

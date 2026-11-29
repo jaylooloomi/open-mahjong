@@ -1,8 +1,9 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { readSnapshotDocument, snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
 import { observeRightFlowers } from '../src/phase1/right-flowers.mjs';
 
@@ -132,4 +133,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

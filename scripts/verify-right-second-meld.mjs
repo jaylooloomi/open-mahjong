@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { readFile } from 'node:fs/promises';
 import { openRightSecondMeldSource, readRightSecondMeldFixture, readRightSecondMeldFrame } from './build-right-second-meld-profile.mjs';
 import { snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
@@ -124,4 +125,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

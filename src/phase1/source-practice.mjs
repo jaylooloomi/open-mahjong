@@ -1,4 +1,4 @@
-import { classifyVisibleGroup, RULE_PROFILE } from '../../rules-tw16.mjs';
+import { classifyVisibleGroup, RULE_PROFILE } from '../shared/rules-tw16.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const choices = [

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { probeMedia } from '../media.mjs';
+import { probeMedia } from '../src/shared/media.mjs';
 import { prepareLocalProfiles } from '../src/phase1/prepare-profiles.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
 import { checkCorrectionRoundTrip } from '../src/phase1/correction-check.mjs';

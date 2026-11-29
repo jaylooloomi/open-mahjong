@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { settlement, table } from '../fixtures/phase-two-contract.mjs';
-import { evaluateHandShape } from '../rules-tw16.mjs';
+import { evaluateHandShape } from '../src/shared/rules-tw16.mjs';
 import { createHandAnalyzer, knownVisibleCounts, tileCounts } from '../src/phase2/phase2-hand-efficiency.mjs';
 import {
   compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE,

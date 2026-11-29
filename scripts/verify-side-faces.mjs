@@ -1,8 +1,9 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { prepareLocalProfiles } from '../src/phase1/prepare-profiles.mjs';
 
 export async function verifySideFaces(source) {
@@ -72,4 +73,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

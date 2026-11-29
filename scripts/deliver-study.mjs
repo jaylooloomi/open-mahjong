@@ -11,8 +11,8 @@ import { openCatalog, restoreCatalog } from '../src/phase1/catalog.mjs';
 import { measureCoverage } from './coverage-report.mjs';
 import { checkCorrectionRoundTrip } from '../src/phase1/correction-check.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
-import { probeMedia } from '../media.mjs';
-import { selectLocalMedia } from '../local-media.mjs';
+import { probeMedia } from '../src/shared/media.mjs';
+import { selectLocalMedia } from '../src/shared/local-media.mjs';
 import { prepareLocalProfiles } from '../src/phase1/prepare-profiles.mjs';
 import { SIDE_MELD_SOURCE_SHA256 } from '../src/phase1/side-meld-faces.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
@@ -35,7 +35,7 @@ function runNode(args, label, cwd = process.cwd()) {
 }
 
 function launch(script, args) {
-  const file = fileURLToPath(new URL('../' + script, import.meta.url));
+  const file = fileURLToPath(new URL('./' + script, import.meta.url));
   return runNode([file, ...args], script);
 }
 

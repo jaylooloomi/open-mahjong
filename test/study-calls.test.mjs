@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCallEvidence } from '../study-calls.mjs';
+import { evaluateCallEvidence } from '../src/shared/study-calls.mjs';
 
 test('chi takes the previous seat and three suited consecutive tiles', () => {
   const input = { type: 'chi', actorSeat: 'bottom', discardedBy: 'left', discardedTile: '2p', handTiles: ['3p', '1p'] };

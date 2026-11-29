@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { makeSideFaceProfile, SIDE_MELD_PROFILE_VERSION, SIDE_MELD_SOURCE_SHA256 } from '../src/phase1/side-meld-faces.mjs';
 
 const annotations = [

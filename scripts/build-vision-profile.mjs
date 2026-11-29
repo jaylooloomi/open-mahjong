@@ -1,8 +1,9 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, writeFileSync } from 'node:fs';
 import { makeVisionDescriptor } from '../src/phase1/vision.mjs';
-import { mediaToolPath } from '../media.mjs';
+import { mediaToolPath } from '../src/shared/media.mjs';
 
 const width = 1150;
 const height = 720;
@@ -131,4 +132,4 @@ export async function runCli() {
   console.log(JSON.stringify(Object.fromEntries(Object.entries(profile).map(([name, refs]) => [name, refs.length]))));
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

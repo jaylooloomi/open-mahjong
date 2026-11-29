@@ -1,7 +1,8 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { sourceSha256 } from './build-top-meld-profile.mjs';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import {
   makeRightSecondMeldProfile, rightSecondMeldProfilePath, RIGHT_SECOND_MELD_PROFILE, RIGHT_SECOND_MELD_SOURCE_SHA256,
 } from '../src/phase1/right-second-meld.mjs';
@@ -78,4 +79,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

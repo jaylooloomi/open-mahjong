@@ -1,5 +1,5 @@
 import { PHASE_TWO_SCHEMA_VERSION, readPhaseTwoObservation } from './phase2-contract.mjs';
-import { classifyVisibleGroup } from '../../rules-tw16.mjs';
+import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const face = /^(?:[1-9][mps]|[ESWNCFP])$/u;

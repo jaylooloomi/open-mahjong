@@ -1,8 +1,9 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
-import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from '../rules-tw16.mjs';
-import { evaluateCallEvidence } from '../study-calls.mjs';
+import { classifyVisibleGroup, evaluateHandShape, RULE_PROFILE } from '../src/shared/rules-tw16.mjs';
+import { evaluateCallEvidence } from '../src/shared/study-calls.mjs';
 import { generateSyntheticExercises } from '../src/phase1/synthetic-study.mjs';
 import { postRoundWindows } from './post-round-replay.mjs';
 import { reviewRevealExamples } from '../src/phase1/review-reveals.mjs';
@@ -348,4 +349,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

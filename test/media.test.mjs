@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildVideoSeekIndex, decodeVideo, mediaToolPath, probeMedia, videoPresentationTimes } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo, mediaToolPath, probeMedia, videoPresentationTimes } from '../src/shared/media.mjs';
 
 async function collect(frames) {
   const result = [];

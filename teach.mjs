@@ -1,4 +1,5 @@
+import { isCliEntry } from './src/shared/cli-entry.mjs';
 import { runCli } from './scripts/teach.mjs';
 export * from './scripts/teach.mjs';
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

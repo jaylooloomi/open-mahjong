@@ -1,9 +1,10 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { postRoundWindows } from './post-round-replay.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
-import { classifyVisibleGroup } from '../rules-tw16.mjs';
+import { classifyVisibleGroup } from '../src/shared/rules-tw16.mjs';
 
 const minimumStableMs = 150;
 const tileFace = /^(?:[1-9][mps]|[ESWNCFP])$/u;
@@ -244,4 +245,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

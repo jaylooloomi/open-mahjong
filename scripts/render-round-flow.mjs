@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -132,4 +133,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

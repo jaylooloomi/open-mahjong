@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { readFile } from 'node:fs/promises';
 import { openTopFlowerFixture, readExactTopFlowerFrame } from './build-top-flower-profile.mjs';
 import { readSnapshotDocument, snapshotAtAnchor } from '../src/phase1/read-snapshots.mjs';
@@ -125,4 +126,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

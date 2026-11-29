@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateHandShape, RULE_PROFILE } from '../rules-tw16.mjs';
+import { evaluateHandShape, RULE_PROFILE } from '../src/shared/rules-tw16.mjs';
 
 const closedHand = [
   '1m', '2m', '3m', '7m', '8m', '9m', '2p', '3p', '4p',

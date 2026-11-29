@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { decodeVideo, mediaToolPath, readImage } from '../media.mjs';
+import { decodeVideo, mediaToolPath, readImage } from '../src/shared/media.mjs';
 import { postRoundWindows } from '../scripts/post-round-replay.mjs';
 import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 

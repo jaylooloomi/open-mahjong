@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { makeRevealedFaceProfile, observeRevealedHands, REVEALED_FACE_PROFILE_VERSION, REVEALED_FACE_SOURCE_SHA256 } from '../src/phase1/revealed-rows.mjs';
 
 const references = [

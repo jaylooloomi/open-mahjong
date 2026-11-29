@@ -1,9 +1,10 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { auditRounds } from './audit-rounds.mjs';
-import { buildVideoSeekIndex, decodeVideo, probeMedia } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo, probeMedia } from '../src/shared/media.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
 import { createTimeline } from '../src/phase1/timeline.mjs';
 import { recognizeInOrder } from '../src/phase1/vision-pool.mjs';
@@ -116,4 +117,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

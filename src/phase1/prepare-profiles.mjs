@@ -16,7 +16,7 @@ async function exists(url) {
 }
 
 function build(name, source) {
-  const script = fileURLToPath(new URL('../../' + name, import.meta.url));
+  const script = fileURLToPath(new URL('../../scripts/' + name, import.meta.url));
   const outcome = spawnSync(process.execPath, [script, source], { encoding: 'utf8', windowsHide: true });
   if (outcome.status !== 0) throw new Error(outcome.error?.message ?? (outcome.stderr?.trim() || 'Cannot prepare a visual profile.'));
 }

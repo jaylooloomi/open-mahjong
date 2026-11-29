@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { buildSettlementLineItemProfile, locateSettlementLineItemSource, readSettlementLineItemFixture, readSettlementLineItemFrame } from './build-settlement-line-item-profile.mjs';
@@ -119,4 +120,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

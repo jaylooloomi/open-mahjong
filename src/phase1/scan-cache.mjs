@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { link, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { mediaToolPath } from '../../media.mjs';
+import { mediaToolPath } from '../shared/media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 
 const exec = promisify(execFile);
@@ -19,7 +19,7 @@ const optionalProfiles = new Set([
 const engineFiles = [
   'scripts/acceptance.mjs', 'src/phase1/action-prompts.mjs', 'src/phase1/analyze.mjs', 'src/phase1/discard-animation.mjs', 'src/phase1/extra-result-overlays.mjs',
   'src/phase1/left-flowers.mjs', 'src/phase1/left-second-meld.mjs', 'src/phase1/right-flowers.mjs', 'src/phase1/settlement-deltas.mjs', 'src/phase1/settlement-line-items.mjs',
-  'media.mjs', 'package.json', 'src/phase1/prepare-profiles.mjs', 'src/phase1/raised-bottom-meld.mjs', 'src/phase1/read-snapshots.mjs', 'src/phase1/right-second-meld.mjs',
+  'src/shared/media.mjs', 'package.json', 'src/phase1/prepare-profiles.mjs', 'src/phase1/raised-bottom-meld.mjs', 'src/phase1/read-snapshots.mjs', 'src/phase1/right-second-meld.mjs',
   'src/phase1/reviewed-result.mjs', 'src/phase1/round-screen.mjs', 'src/phase1/settlement-display.mjs', 'src/phase1/settlement-roles.mjs', 'src/phase1/side-meld-faces.mjs', 'src/phase1/side-observations.mjs',
   'src/phase1/snapshot.mjs', 'src/phase1/timeline.mjs', 'src/phase1/top-flowers.mjs', 'src/phase1/top-meld-faces.mjs', 'src/phase1/top-observations.mjs',
   'src/phase1/vision-pool.mjs', 'src/phase1/vision-worker.mjs', 'src/phase1/vision.mjs',

@@ -4,7 +4,7 @@
 
 ## 專案導覽
 
-目前主要執行檔在根目錄。從工作目的找入口，詳細參數與資料格式見後面的說明。
+從工作目的找入口。根目錄的公開命令會呼叫各目錄的實作，詳細參數與資料格式見後面的說明。
 
 | 要做的事 | 入口 |
 | --- | --- |
@@ -14,10 +14,11 @@
 | 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](build-vision-profile.mjs)、[`acceptance.mjs`](acceptance.mjs)、[`fixtures/`](fixtures/) |
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](PHASE2.md#本機播放與驗收) |
+| 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
 
 ### 目錄整理計畫
 
-根目錄保留 README、`PHASE2.md`、`package.json`、Git 設定與現有公開命令入口。依下列職責逐步移動內部模組，既有公開命令可透過原入口或 npm 腳本啟動。
+以下是已採用的目錄結構。根目錄保留專案文件、Git 與 npm 設定，以及相容的公開命令入口。
 
 ```text
 open-mahjong/
@@ -36,9 +37,9 @@ open-mahjong/
 └── .tmp/                # 本機外部原始碼、辨識設定及暫存檔
 ```
 
-1. 固定目前命令和測試的基線，先盤點各工具相對匯入、`new URL(..., import.meta.url)`、網頁資源與本機資料路徑。用乾淨 checkout 驗證一遍。
-2. 先整理測試與小型範例，讓測試命令只從 `test/` 收集，避免重複執行本機封存版本的測試。再按離線、即時、共用模組分批遷移，將設定檔讀寫位置統一到專案的本機設定路徑。每次同步更新相對匯入、瀏覽器資源路由以及 CLI 入口。舊入口以轉呼叫明確執行命令，逐批跑回歸，通過後 commit、push。
-3. 最後整理驗收與回放路徑。`scan-cache.mjs` 以相對路徑與雜湊辨識引擎版本。搬移後產生新版本的快取識別，封存結果仍對應原本的 Git 提交。剪片命令需同時驗證新舊引擎目錄。最後開啟封存與新產生的回放頁，核對跳轉、媒體相對路徑和原片幀號。
+- 共用模組在 [`src/shared/`](src/shared/)，第一階段在 [`src/phase1/`](src/phase1/)，第二階段在 [`src/phase2/`](src/phase2/)。命令實作在 [`scripts/`](scripts/)，瀏覽器資源在 [`web/replay/`](web/replay/) 和 [`web/phase2/`](web/phase2/)。
+- `npm test` 及兩階段驗收從 `test/` 收集測試。新增命令時，把實作放進 `scripts/`，瀏覽器資源透過第二階段服務的資源清單發佈。
+- 掃描快取依實際引擎模組的相對路徑與內容雜湊辨識版本。封存剪片可指定原有引擎工作目錄及 Git 提交。新剪片和舊回放均可照來源時間及幀號定位。
 
 `doc/`、`output/`、`.tmp/` 及辨識器的本機設定繼續由 `.gitignore` 管理。提交只包含來源程式、規格、測試及可公開的小型範例。 [忽略規則](.gitignore)
 
@@ -99,7 +100,7 @@ open-mahjong/
 建議使用 Node.js 24 與 FFmpeg、ffprobe。SQLite 教材庫使用 Node 的內建 SQLite 模組。工具可放在 PATH，或用 OPEN_MAHJONG_FFMPEG 與 OPEN_MAHJONG_FFPROBE 指定。Windows 也會尋找已安裝的 WinGet 版本。
 
 ```powershell
-node --test
+npm test
 node cli.mjs image "<截圖路徑>" --output output/image.json --report output/image-report.json
 node cli.mjs video "<影片路徑>" --output output/video.json --report output/video-report.json
 node cli.mjs validate output/video.json

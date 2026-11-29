@@ -1,10 +1,11 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { createTopFlowerProfile, TOP_FLOWER_PROFILE_SOURCE_SHA256, TOP_FLOWER_PROFILE_URL } from '../src/phase1/top-flowers.mjs';
 
 export async function openTopFlowerFixture(video) {
@@ -49,4 +50,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

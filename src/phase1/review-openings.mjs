@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { buildVideoSeekIndex, decodeVideo } from '../../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../shared/media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 
 const positions = new Set(['bottom', 'left', 'top', 'right']);

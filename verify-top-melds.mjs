@@ -1,4 +1,5 @@
+import { isCliEntry } from './src/shared/cli-entry.mjs';
 import { runCli } from './scripts/verify-top-melds.mjs';
 export * from './scripts/verify-top-melds.mjs';
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

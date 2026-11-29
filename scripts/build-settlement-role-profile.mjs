@@ -1,7 +1,8 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
-import { buildVideoSeekIndex, decodeVideo } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { createSettlementRoleProfile, SETTLEMENT_ROLE_SOURCE_SHA256, settlementRoleProfileUrl } from '../src/phase1/settlement-roles.mjs';
 
 export async function readSettlementRoleFixture() {
@@ -71,4 +72,4 @@ export async function runCli() {
   });
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

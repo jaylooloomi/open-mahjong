@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { selectLocalMedia } from '../local-media.mjs';
+import { selectLocalMedia } from '../src/shared/local-media.mjs';
 
 test('one-command delivery selects unambiguous local media and keeps explicit arguments', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-sources-'));

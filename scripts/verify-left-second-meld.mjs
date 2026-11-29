@@ -1,3 +1,4 @@
+import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { readFile } from 'node:fs/promises';
 import { openLeftSecondMeldSource, readLeftSecondMeldFixture, readLeftSecondMeldFrame } from './build-left-second-meld-profile.mjs';
 import { makeLeftSecondMeldProfile, observeLeftSecondMeldFaces } from '../src/phase1/left-second-meld.mjs';
@@ -113,4 +114,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

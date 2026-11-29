@@ -1,10 +1,11 @@
+import { isCliEntry } from '../shared/cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildVideoSeekIndex, decodeVideo, probeMedia, videoPresentationTimes } from '../../media.mjs';
+import { buildVideoSeekIndex, decodeVideo, probeMedia, videoPresentationTimes } from '../shared/media.mjs';
 import { prepareLocalProfiles } from '../phase1/prepare-profiles.mjs';
 
 export function parseVideoRange(header, size) {
@@ -95,8 +96,8 @@ const publicAssets = new Map([
   ['/phase2-strategy.mjs', '/src/phase2/phase2-strategy.mjs'],
   ['/phase2-vision.mjs', '/src/phase2/phase2-vision.mjs'],
   ['/phase2.html', '/web/phase2/phase2.html'],
-  ['/rules-tw16.mjs', '/rules-tw16.mjs'],
-  ['/study-calls.mjs', '/study-calls.mjs'],
+  ['/rules-tw16.mjs', '/src/shared/rules-tw16.mjs'],
+  ['/study-calls.mjs', '/src/shared/study-calls.mjs'],
 ]);
 const canonicalAssets = new Set(publicAssets.values());
 
@@ -223,4 +224,4 @@ export async function runCli() {
   }
 }
 
-if (import.meta.main) await runCli();
+if (isCliEntry(import.meta.url)) await runCli();

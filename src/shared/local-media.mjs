@@ -7,7 +7,7 @@ const extensions = {
   video: new Set(['.mp4', '.m4v', '.mov', '.mkv', '.webm']),
 };
 
-export async function selectLocalMedia({ image, video }, directory = fileURLToPath(new URL('./doc/', import.meta.url))) {
+export async function selectLocalMedia({ image, video }, directory = fileURLToPath(new URL('../../doc/', import.meta.url))) {
   const result = { image, video };
   if (image && video) return result;
   let names = [];

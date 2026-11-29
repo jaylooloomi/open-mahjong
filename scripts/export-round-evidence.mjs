@@ -5,7 +5,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildVideoSeekIndex, decodeVideo, mediaToolPath } from '../media.mjs';
+import { buildVideoSeekIndex, decodeVideo, mediaToolPath } from '../src/shared/media.mjs';
 import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
 import { reviewRevealExamples } from '../src/phase1/review-reveals.mjs';
 

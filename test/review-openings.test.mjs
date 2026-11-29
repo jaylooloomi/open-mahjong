@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { decodeVideo, mediaToolPath } from '../media.mjs';
+import { decodeVideo, mediaToolPath } from '../src/shared/media.mjs';
 import { applyOpeningReview } from '../src/phase1/review-openings.mjs';
 import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
