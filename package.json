@@ -7,6 +7,7 @@
     "accept": "node acceptance.mjs",
     "phase2": "node src/phase2/phase2-server.mjs",
     "accept:phase2": "node scripts/phase2-acceptance.mjs",
+    "accept:phase2:release": "node scripts/verify-phase2-release.mjs",
     "phase2:window": "node scripts/phase2-window.mjs",
     "accept:phase2:window": "node scripts/verify-windows-source.mjs",
     "accept:phase2:canvas": "node scripts/verify-windows-canvas.mjs",

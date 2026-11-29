@@ -62,6 +62,11 @@ public static class MahjongWindowsCapture
 
     public static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height)
     {
+        return Inspect(handle, expectedProcessId, x, y, width, height, true);
+    }
+
+    private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, bool checkOcclusion)
+    {
         UsePhysicalCoordinates();
         var hwnd = new IntPtr(handle);
         uint processId;
@@ -84,7 +89,7 @@ public static class MahjongWindowsCapture
             crop.Right > info.Monitor.Right || crop.Bottom > info.Monitor.Bottom)
             throw new InvalidOperationException("capture-region-not-on-one-monitor");
         // A rectangle intersection can overestimate an irregular overlay. Prefer refusing its pixels.
-        for (var above = GetWindow(hwnd, 3); above != IntPtr.Zero; above = GetWindow(above, 3))
+        for (var above = checkOcclusion ? GetWindow(hwnd, 3) : IntPtr.Zero; above != IntPtr.Zero; above = GetWindow(above, 3))
         {
             if (!Visible(above)) continue;
             Rect other;
@@ -101,6 +106,16 @@ public static class MahjongWindowsCapture
             left = origin.X, top = origin.Y, width = width, height = height, processId = processId, dpi = dpi,
             foreground = GetForegroundWindow() == hwnd
         };
+    }
+
+    public static bool IsCurrentOverlayTarget(long handle, uint processId, int x, int y, int width, int height, string version)
+    {
+        try
+        {
+            var region = Inspect(handle, processId, x, y, width, height, false);
+            return region.foreground && region.version == version;
+        }
+        catch (InvalidOperationException) { return false; }
     }
 
     public static byte[] Pixels(int x, int y, int width, int height)

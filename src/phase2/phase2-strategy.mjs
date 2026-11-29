@@ -42,14 +42,20 @@ function afterSettlement(status, result) {
     : { ...status, reason: '確認本人勝局，維持防守並累計連勝。', winningStreak };
 }
 
-function scoreCandidate(candidate, weights) {
+const estimate = signal => signal?.calibrated === true && Number.isFinite(signal.probability) &&
+  signal.probability >= 0 && signal.probability <= 1 ? signal.probability : null;
+
+function scoreCandidate(candidate, weights, compareEstimates, compareNextSeatEstimates) {
   const offense = candidate.offense;
   const attack = offense === null ? -Infinity :
     offense.ukeire * weights.ukeire + offense.tatsu.quality * weights.tatsu - offense.shanten * weights.shanten +
     (offense.shanten === 0 && offense.ukeire > 0 ? 40 * weights.shanten : 0);
   const level = riskRank(candidate.dealInRisk?.level);
   const downseat = riskRank(candidate.nextSeatImpact?.level);
-  const risk = (level === -1 ? 1.25 : level) * weights.risk + (downseat === -1 ? 0.5 : downseat) * weights.nextSeat;
+  const dealIn = compareEstimates ? estimate(candidate.dealInRisk) * (RISK_LEVELS.length - 1) : level === -1 ? 1.25 : level;
+  const nextSeat = compareNextSeatEstimates
+    ? estimate(candidate.nextSeatImpact) * (RISK_LEVELS.length - 1) : downseat === -1 ? 0.5 : downseat;
+  const risk = dealIn * weights.risk + nextSeat * weights.nextSeat;
   return { attack, risk, level };
 }
 
@@ -57,17 +63,26 @@ function compareNumber(left, right) {
   return Number(left > right) - Number(left < right);
 }
 
-function rankCandidates(candidates, style) {
+export function rankCandidates(candidates, style) {
   const weights = style.rules.includes('shape-tatsu') ? style.weights : { ...style.weights, tatsu: 0 };
-  const scored = candidates.filter(candidate => candidate.legal === 'valid').map(candidate => ({
-    ...candidate, ...scoreCandidate(candidate, weights),
+  const legal = candidates.filter(candidate => candidate.legal === 'valid');
+  // Compare estimates only with coverage for the same set of legal choices.
+  const useDealIn = legal.length > 0 && legal.every(candidate =>
+    riskRank(candidate.dealInRisk?.level) < 0 && estimate(candidate.dealInRisk) !== null);
+  const useNextSeat = legal.length > 0 && legal.every(candidate =>
+    riskRank(candidate.nextSeatImpact?.level) < 0 && estimate(candidate.nextSeatImpact) !== null);
+  const scored = legal.map(candidate => ({
+    ...candidate, ...scoreCandidate(candidate, weights, useDealIn, useNextSeat),
   }));
   const offensives = scored.filter(candidate => Number.isFinite(candidate.attack));
-  const defenses = scored.filter(candidate => candidate.level >= 0);
+  const defenses = scored.filter(candidate => candidate.level >= 0 || useDealIn);
   const attack = offensives.toSorted((left, right) => compareNumber(right.attack, left.attack) || left.risk - right.risk)[0];
-  const defense = defenses.toSorted((left, right) => left.level - right.level || left.risk - right.risk ||
+  const dealInOrder = (left, right) => useDealIn
+    ? estimate(left.dealInRisk) - estimate(right.dealInRisk) : left.level - right.level;
+  const defense = defenses.toSorted((left, right) => dealInOrder(left, right) || left.risk - right.risk ||
     compareNumber(right.attack, left.attack))[0];
-  const balanced = offensives.filter(candidate => candidate.level >= 0 && candidate.level < 2 && candidate.offense.ukeire > 0)
+  const balanced = offensives.filter(candidate => candidate.offense.ukeire > 0 &&
+    (useDealIn ? dealInOrder(candidate, attack) < 0 : candidate.level >= 0 && candidate.level < 2))
     .toSorted((left, right) => compareNumber(right.attack - right.risk, left.attack - left.risk))[0];
   return { attack, defense, balanced };
 }

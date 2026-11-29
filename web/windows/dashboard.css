@@ -12,11 +12,20 @@
 .native-comparison { max-height: min(59vh, 650px); }
 @media (min-height: 900px) and (min-width: 1050px) { .native-comparison { max-height: none; } }
 .native-comparison td { white-space: nowrap; }
-.native-comparison details { display: inline; margin-left: .35em; }
-.native-comparison details summary { display: inline; color: var(--muted); font-size: .72rem; cursor: pointer; }
-.native-comparison details p { margin: .2em 0; }
 .native-comparison .first-choice { color: var(--accent); font-weight: 700; }
-.controls { display: flex; align-items: center; justify-content: space-between; gap: .75em; }
+.candidate-inspect, .candidate-detail button { color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 5px; }
+.candidate-inspect { font-size: .72rem; margin-left: .35em; padding: .05em .35em; }
+.candidate-inspect[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.candidate-detail { margin: 0 0 .7em; padding: .65em .75em; background: #141b16; border: 1px solid var(--line); border-radius: 8px; font-size: .85rem; }
+.candidate-detail header { display: flex; align-items: center; justify-content: space-between; gap: .6em; }
+.candidate-detail h3 { margin: 0; font-size: .93rem; }
+.candidate-detail dl, .candidate-detail ul { margin: .45em 0 0; }
+.candidate-detail dl { display: grid; grid-template-columns: max-content 1fr; column-gap: .65em; row-gap: .35em; }
+.candidate-detail dt { font-weight: 700; }
+.candidate-detail dd { margin: 0; }
+.candidate-detail dd p { margin: 0; }
+.candidate-detail ul { padding-left: 1.1rem; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55em; }
 .controls input { accent-color: var(--accent); }
 .controls button { padding: .3em .6em; background: #263329; color: var(--text); border: 1px solid var(--line); border-radius: 7px; }
 .controls button:disabled { color: var(--muted); opacity: .6; }
@@ -26,4 +35,4 @@
 .native-evidence div { border-left: 1px solid var(--line); padding-left: .75em; }
 .native-evidence dt { color: var(--muted); font-size: .8rem; }
 .native-evidence dd { margin: .18em 0; }
-#reasons:empty, #categories:empty, #strategy-reason:empty, #strategy-next:empty { display: none; }
+#reasons:empty, #categories:empty, #strategy-reason:empty, #strategy-next:empty, #overlay-status:empty { display: none; }

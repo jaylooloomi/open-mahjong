@@ -6,7 +6,7 @@ import { CALIBRATION_RULESET, CALIBRATION_TARGETS, calibrationPublicState, compi
 import { fitRiskCalibration } from '../src/phase2/phase2-calibration-fit.mjs';
 import { createHandAnalyzer } from '../src/phase2/phase2-hand-efficiency.mjs';
 import { createRiskEvaluator } from '../src/phase2/phase2-risk.mjs';
-import { createStrategyRuntime } from '../src/phase2/phase2-strategy.mjs';
+import { createStrategyRuntime, DEFAULT_STRATEGY_PROFILE, rankCandidates } from '../src/phase2/phase2-strategy.mjs';
 
 const digest = input => createHash('sha256').update(input).digest('hex');
 
@@ -147,4 +147,32 @@ test('eligible synthetic lookup exercises downseat and per-seat fields without c
   data.state.issues.push({ path: '/remainingTiles', reason: 'occluded' });
   assert.equal(calibrationPublicState(data).remainingTiles, null);
   assert.equal(evaluate(lookup).nextSeatImpact.probability, null);
+});
+
+test('estimates can rank qualified choices only when the same legal candidates are covered', () => {
+  const style = DEFAULT_STRATEGY_PROFILE.styles[DEFAULT_STRATEGY_PROFILE.defaultStyle];
+  const signal = probability => ({ level: null, probability, calibrated: probability !== null });
+  const candidate = (slotId, ukeire, risk, downstream) => ({
+    slotId, legal: 'valid', offense: { ukeire, tatsu: { quality: 0 }, shanten: 1 },
+    dealInRisk: signal(risk), nextSeatImpact: signal(downstream),
+  });
+  const attack = candidate('attack', 12, 0.26, 0.25);
+  const unsafeDownstream = candidate('downstream', 11, 0.10, 0.60);
+  const safe = candidate('balanced', 11, 0.10, 0.16);
+  const comparable = rankCandidates([attack, unsafeDownstream, safe], style);
+  assert.equal(comparable.attack.slotId, 'attack');
+  assert.equal(comparable.defense.slotId, 'balanced');
+  assert.equal(comparable.balanced.slotId, 'balanced');
+  assert.equal(comparable.attack.level, -1, 'the estimate does not invent a known risk grade');
+
+  const partial = rankCandidates([attack, unsafeDownstream, { ...safe, dealInRisk: signal(null) }], style);
+  assert.equal(partial.attack.slotId, 'attack');
+  assert.equal(partial.defense, undefined);
+  assert.equal(partial.balanced, undefined);
+
+  const known = rankCandidates([
+    attack, { ...unsafeDownstream, dealInRisk: { ...signal(0.01), level: 'high' } },
+    { ...safe, dealInRisk: { ...signal(0.9), level: 'low' } },
+  ], style);
+  assert.equal(known.defense.slotId, 'balanced', 'direct risk evidence has priority over an estimate');
 });

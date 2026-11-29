@@ -45,8 +45,14 @@ public static class NativeCaptureFixture
             var tile = new Rectangle(100, 140, 40, 45);
             var originalTile = Color.FromArgb(250, 229, 177);
             var tileColor = originalTile;
+            var imageChanged = false;
+            var imagePatch = new Rectangle(10, 10, 8, 8);
             board.Paint += (sender, args) => {
-                if (image != null) args.Graphics.DrawImageUnscaled(image, 0, 0);
+                if (image != null) {
+                    args.Graphics.DrawImageUnscaled(image, 0, 0);
+                    if (imageChanged) using (var brush = new SolidBrush(Color.FromArgb(129, 41, 166)))
+                        args.Graphics.FillRectangle(brush, imagePatch);
+                }
                 else using (var brush = new SolidBrush(tileColor)) args.Graphics.FillRectangle(brush, tile);
             };
             board.MouseDown += (sender, args) =>
@@ -88,13 +94,17 @@ public static class NativeCaptureFixture
                                     break;
                                 case "mutate": tileColor = Color.RosyBrown; break;
                                 case "restore-tile": tileColor = originalTile; break;
-                                case "mutate-board": board.BackColor = Color.Navy; break;
-                                case "restore-board": board.BackColor = Color.FromArgb(18, 73, 138); break;
+                                case "mutate-board": if (image == null) board.BackColor = Color.Navy; imageChanged = true; break;
+                                case "restore-board": if (image == null) board.BackColor = Color.FromArgb(18, 73, 138); imageChanged = false; break;
                                 case "minimize": board.WindowState = FormWindowState.Minimized; break;
                                 case "restore": board.WindowState = FormWindowState.Normal; FocusFixture(board); break;
                                 case "close": board.Close(); break;
                             }
-                            if (!board.IsDisposed) { board.Invalidate(); board.Update(); }
+                            if (!board.IsDisposed) {
+                                if (image != null && (command == "mutate-board" || command == "restore-board")) board.Invalidate(imagePatch);
+                                else board.Invalidate();
+                                board.Update();
+                            }
                             Console.WriteLine("done " + command);
                         }));
                         if (command == "close") break;

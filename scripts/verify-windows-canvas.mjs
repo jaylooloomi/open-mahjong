@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
+import { activateChromeFixture, findChromeFixture } from './windows-chrome-fixture.mjs';
 
 if (process.platform !== 'win32' || !process.argv[2])
   throw new Error('On interactive Windows run: node scripts/verify-windows-canvas.mjs <known-opening-frame.png> [--dashboard <screenshot.png>]');
@@ -18,7 +19,6 @@ const require = createRequire(import.meta.url);
 const bundled = join(process.env.USERPROFILE, '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const { chromium } = require(process.env.OPEN_MAHJONG_PLAYWRIGHT || bundled);
 const chrome = process.env.OPEN_MAHJONG_BROWSER || join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe');
-const powershell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
 const image = await readFile(resolve(process.argv[2]));
 const title = `Open Mahjong local Canvas fixture ${process.pid} ${Date.now()}`;
 const marker = [25, 229, 77];
@@ -55,16 +55,6 @@ async function until(callback, message) {
   throw new Error(message);
 }
 
-function ownBrowserWindow() {
-  const found = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command',
-    'Get-Process chrome | Where-Object { $_.MainWindowTitle.Contains($env:OPEN_MAHJONG_FIXTURE_TITLE) } | Select-Object Id,MainWindowHandle | ConvertTo-Json -Compress'],
-  { windowsHide: true, env: { ...process.env, OPEN_MAHJONG_FIXTURE_TITLE: title }, encoding: 'utf8' }).trim();
-  if (!found) return null;
-  const result = JSON.parse(found);
-  assert.ok(result.MainWindowHandle && result.Id, 'Only the distinctly named test Chrome window is allowed.');
-  return result;
-}
-
 function findCanvasOrigin(frame) {
   const { data, width, height } = frame;
   const matches = (x, y) => {
@@ -96,7 +86,9 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     const viewing = await observer.newContext({ viewport: { width: 1380, height: 1080 } });
     async function openViewer() {
       const viewer = await viewing.newPage();
+      const pageErrors = [];
       let address;
+      viewer.on('pageerror', error => pageErrors.push(error.message));
       viewer.on('request', request => {
         const url = new URL(request.url());
         if (url.pathname === '/stream') {
@@ -105,7 +97,29 @@ async function verifyDashboard(page, { handle, processId, crop }) {
         }
       });
       await viewer.goto(dashboard.url);
-      await viewer.waitForFunction(() => !document.getElementById('auto').disabled);
+      const ready = () => viewer.waitForFunction(() => !document.getElementById('auto').disabled, null, { timeout: 9000 });
+      try {
+        await ready();
+      } catch (initialError) {
+        let activationAccepted = null;
+        try {
+          const canRetry = pageErrors.length === 0 && await viewer.evaluate(() =>
+            document.getElementById('state')?.dataset.status === 'blocked');
+          if (!canRetry) throw initialError;
+          await page.bringToFront();
+          activationAccepted = activateChromeFixture(title, { handle, processId });
+          await ready();
+        } catch (error) {
+          const pageStatus = await viewer.evaluate(() => ({
+            state: document.getElementById('state')?.textContent,
+            control: document.getElementById('control-status')?.textContent,
+            hidden: document.hidden,
+          }));
+          throw new Error('Dashboard control did not become ready: ' + JSON.stringify({
+            ...pageStatus, streamRequested: Boolean(address), pageErrors, activationAccepted,
+          }), { cause: error });
+        }
+      }
       assert.ok(address);
       return { viewer, address };
     }
@@ -118,6 +132,11 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     });
     assert.equal(denied.status, 403);
     assert.equal(await preview.locator('#auto').isChecked(), false);
+    const overlayToggle = preview.locator('#target-overlay');
+    assert.equal(await overlayToggle.isChecked(), false);
+    await overlayToggle.check();
+    await preview.waitForFunction(() => document.getElementById('target-overlay').checked &&
+      !document.getElementById('target-overlay').disabled);
     const displayStartedAt = performance.now();
     await page.evaluate(() => window.paintBoard());
     const observed = await preview.waitForFunction(() => {
@@ -145,6 +164,10 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     assert.equal(appearance.color, 'rgb(255, 225, 92)');
     assert.ok(appearance.finalRowFits && appearance.dx < 2 && appearance.dy < 2);
     assert.deepEqual(await page.evaluate(() => window.inputAt), []);
+    await preview.waitForFunction(() => document.getElementById('overlay-status').textContent.includes('原視窗顯示 17 個標註'));
+    await preview.locator('#pause').click();
+    await preview.waitForFunction(() => document.getElementById('overlay-status').textContent.includes('標註已暫停') &&
+      document.getElementById('state').textContent === '擷取已暫停');
     await preview.locator('#style').selectOption('保守');
     await preview.waitForFunction(() => document.getElementById('strategy-next').textContent.includes('下一手使用「保守」') &&
       document.getElementById('strategy').textContent.includes('均衡'));
@@ -156,6 +179,7 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     const { viewer } = await openViewer();
     const auto = viewer.locator('#auto');
     assert.equal(await auto.isChecked(), false);
+    assert.equal(await viewer.locator('#target-overlay').isChecked(), false);
     assert.match(await viewer.locator('#strategy').textContent(), /保守.*偏進攻/u);
     await auto.check();
     await viewer.waitForFunction(() => document.getElementById('control-status').textContent.startsWith('已開啟'));
@@ -199,6 +223,7 @@ async function verifyDashboard(page, { handle, processId, crop }) {
       candidates: 17, markers: 17, recommendation: '6m', countdown: 3, riskWhenUnseen: 'unknown', nativeClicks: 1,
       defaultOff: true, pausedOff: true, closedAndReopenedOff: true, windowLostOff: true, foreignOriginDenied: true,
       modeChangeDisarmed: true, styleRestored: true, recorded: records.map(record => record.type),
+      targetOverlayDefaultOff: true, targetOverlayDisplayed: true, targetOverlayPaused: true,
       displayLatencyMs, screenshot: dashboardScreenshot }, null, 2));
   } finally {
     await observer?.close();
@@ -215,10 +240,21 @@ try {
   const page = await until(() => browser.pages().find(tab => tab.url() === url), 'Chrome did not show the controlled Canvas.');
   await page.waitForFunction(() => Boolean(window.paintBoard));
   assert.equal(await page.evaluate(() => devicePixelRatio), 1);
-  const { MainWindowHandle: handle, Id: processId } = await until(ownBrowserWindow, 'Chrome fixture window was not discoverable.');
+  const fixtureWindow = await until(() => findChromeFixture(title), 'Chrome fixture window was not discoverable.');
+  const { handle, processId } = fixtureWindow;
   capture = createWindowsWindowSource({ handle, processId, region: { x: 0, y: 0, width: 1190, height: 775 } });
-  const frame = await capture.capture();
-  assert.equal(frame.geometry.foreground, true, 'Chrome fixture did not own the foreground.');
+  await page.bringToFront();
+  const activationAccepted = activateChromeFixture(title, fixtureWindow);
+  const frame = await until(async () => {
+    try {
+      const candidate = await capture.capture();
+      return candidate.geometry.foreground ? candidate : null;
+    } catch (error) {
+      if (error.message !== 'capture-region-occluded') throw error;
+      return null;
+    }
+  }, 'Chrome fixture stayed behind another window during launch (Windows activation ' +
+    (activationAccepted ? 'accepted' : 'declined') + ').');
   const crop = findCanvasOrigin(frame);
   capture.close();
   capture = null;

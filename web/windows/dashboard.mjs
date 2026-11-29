@@ -5,6 +5,12 @@ const suits = { m: '萬', p: '筒', s: '索' };
 const seatNames = { bottom: '底家', left: '左家', top: '對家', right: '右家' };
 const modes = { offense: '偏進攻', defense: '偏防守' };
 const riskLevels = { low: '低', medium: '中', moderate: '中', high: '高', severe: '很高', critical: '很高' };
+const seatEvidence = {
+  'passed-win': '畫面有過水證據', 'visible-wait': '候選牌符合可確認的牌形等待',
+  'visible-non-wait': '候選牌未列在可確認的牌形等待',
+  'visible-blocked-shape': '可見牌數排除成牌形狀',
+  'declared-and-compatible-shape': '有宣告，且可見牌數無法排除牌形', 'reading-discard': '牌河可見同牌',
+};
 const blockedReasons = {
   'window-identity-changed': '找不到選定的視窗', 'window-hidden-or-minimized': '視窗已隱藏或最小化',
   'capture-region-occluded': '擷取範圍被其他視窗蓋住', 'capture-region-not-on-one-monitor': '擷取範圍移出單一螢幕',
@@ -28,8 +34,10 @@ const offenseText = offense => offense
     Number.isFinite(offense.shanten) && `${offense.shanten} 向聽`].filter(Boolean).join(' · ') || unknown : unknown;
 const setText = (id, content) => { if ($(id).textContent !== content) $(id).textContent = content; };
 const node = (tag, content) => Object.assign(document.createElement(tag), { textContent: content });
-const canvas = $('board');
-const graphics = canvas.getContext('2d');
+const canvas = globalThis.document?.getElementById('board');
+const graphics = canvas?.getContext('2d');
+let config;
+let preferenceKey;
 let stream;
 let endpoint;
 let latest = null;
@@ -39,6 +47,41 @@ let expiryTimer = null;
 let previousRows = '';
 let previousMarkers = null;
 let pendingControl = false;
+let inspectedSlot = null;
+let currentTurn = null;
+let previousDetail = '';
+
+export function describeCandidateDetails(candidate) {
+  return {
+    opponents: (candidate.dealInRisk?.bySeat ?? []).map(seat => {
+      const readiness = seat.tenpai;
+      const readinessLabel = { ready: '已聽牌', 'not-ready': '未聽牌', declared: '已宣告聽牌' }[readiness?.state];
+      const waits = readiness?.waits;
+      const observed = [readinessLabel ?? '聽牌狀態未知',
+        Array.isArray(waits) ? `牌形等待 ${waits.map(tileText).join('、') || '無'}` : '牌形等待未知',
+        riskLevels[seat.level] ? '放槍風險 ' + riskLevels[seat.level] : null].filter(Boolean);
+      const chanceOfReadiness = estimateText(readiness?.probability, readiness?.calibrated);
+      const chanceOfWaiting = estimateText(readiness?.waitProbability, readiness?.waitCalibrated);
+      const chanceOfDealIn = estimateText(seat.probability, seat.calibrated);
+      const estimates = [chanceOfReadiness && '聽牌 ' + chanceOfReadiness,
+        chanceOfWaiting && `等 ${tileText(candidate.tile)} ${chanceOfWaiting}`,
+        chanceOfDealIn && '放槍 ' + chanceOfDealIn].filter(Boolean);
+      const evidence = (seat.evidence ?? []).map(reason => seatEvidence[reason] ?? '其他牌局證據');
+      return { seat: seatNames[seat.position] ?? unknown, observed, estimates, evidence };
+    }),
+    reasons: candidate.reasons ?? [],
+  };
+}
+
+export function describeNextStrategy(strategy, result) {
+  if (!strategy) return '';
+  const ownResultKnown = ['win', 'loss'].includes(result?.selfResult) || result?.outcome === 'draw' ||
+    Number.isFinite(result?.netDelta) && result.netDelta < 0;
+  return [`下局${modes[strategy.nextMode] ?? unknown}`, strategy.nextReason,
+    ownResultKnown && Number.isSafeInteger(strategy.nextWinningStreak) ? `連勝 ${strategy.nextWinningStreak}` : null,
+    strategy.requestedStyle && strategy.requestedStyle !== strategy.styleName ? `下一手使用「${strategy.requestedStyle}」` : null]
+    .filter(Boolean).join(' · ');
+}
 
 function renderMarkers(state) {
   const overlay = $('markers');
@@ -77,7 +120,12 @@ function renderMarkers(state) {
 }
 
 function renderRows(decision) {
-  const key = JSON.stringify(decision?.candidates.map(candidate => [candidate.slotId, candidate.tile,
+  const turn = decision ? JSON.stringify([decision.runId, decision.roundId, decision.turnId]) : null;
+  if (turn !== currentTurn) {
+    currentTurn = turn;
+    inspectedSlot = null;
+  }
+  const key = turn + JSON.stringify(decision?.candidates.map(candidate => [candidate.slotId, candidate.tile,
     offenseText(candidate.offense), candidate.dealInRisk, candidate.nextSeatImpact]) ?? null) +
     (decision?.recommendedSlotId ?? '');
   if (key === previousRows) return;
@@ -96,32 +144,49 @@ function renderRows(decision) {
     row.title = candidate.reasons.join('\n');
     if (candidate.slotId === decision.recommendedSlotId) row.className = 'first-choice';
     const risk = node('td', riskText(candidate.dealInRisk));
-    const perSeat = candidate.dealInRisk?.bySeat?.map(seat => {
-      const readiness = seat.tenpai;
-      const estimate = estimateText(readiness?.probability, readiness?.calibrated);
-      const wait = estimateText(readiness?.waitProbability, readiness?.waitCalibrated);
-      const known = readiness?.state === 'ready' ? '已聽牌' : readiness?.state === 'not-ready' ? '未聽牌' :
-        readiness?.state === 'declared' ? '已宣告聽牌' : null;
-      const danger = riskText(seat);
-      return known || estimate || wait || danger !== unknown ? [
-        seatNames[seat.position], known ?? (estimate && '聽牌 ' + estimate),
-        wait && '等' + tileText(candidate.tile) + ' ' + wait, danger !== unknown && '放槍 ' + danger,
-      ].filter(Boolean).join(' · ') : null;
-    }).filter(Boolean) ?? [];
-    if (perSeat.length > 0) {
-      const details = document.createElement('details');
-      details.append(node('summary', '各家'), ...perSeat.map(line => node('p', line)));
-      risk.append(details);
-    }
+    const inspect = node('button', '詳情');
+    inspect.type = 'button';
+    inspect.className = 'candidate-inspect';
+    inspect.dataset.inspectSlot = candidate.slotId;
+    inspect.setAttribute('aria-label', `第 ${index + 1} 張 ${tileText(candidate.tile)} 的詳情`);
+    inspect.setAttribute('aria-controls', 'candidate-detail');
+    inspect.setAttribute('aria-expanded', String(inspectedSlot === candidate.slotId));
+    risk.append(inspect);
     row.append(node('td', `${index + 1} · ${tileText(candidate.tile)}`), node('td', offenseText(candidate.offense)),
       risk, node('td', riskText(candidate.nextSeatImpact)));
     return row;
   }));
 }
 
+function renderCandidateDetail(decision) {
+  const selection = decision?.candidates.find(candidate => candidate.slotId === inspectedSlot);
+  $('candidate-detail').hidden = !selection;
+  for (const button of $('candidates').querySelectorAll('[data-inspect-slot]'))
+    button.setAttribute('aria-expanded', String(selection?.slotId === button.dataset.inspectSlot));
+  if (!selection) {
+    previousDetail = '';
+    return;
+  }
+  const detail = describeCandidateDetails(selection);
+  const key = JSON.stringify([selection.slotId, selection.tile, detail]);
+  if (key === previousDetail) return;
+  previousDetail = key;
+  setText('candidate-detail-title', `${tileText(selection.tile)} · 候選詳情`);
+  $('candidate-detail-seats').replaceChildren(...detail.opponents.flatMap(opponent => {
+    const content = document.createElement('dd');
+    content.append(node('p', opponent.observed.join(' · ')));
+    if (opponent.estimates.length) content.append(node('p', opponent.estimates.join(' · ')));
+    content.append(node('p', '依據 ' + (opponent.evidence.join(' · ') || '未知')));
+    return [node('dt', opponent.seat), content];
+  }));
+  $('candidate-detail-reasons').replaceChildren(...(detail.reasons.length ? detail.reasons : ['推薦依據未知'])
+    .map(reason => node('li', reason)));
+}
+
 function showDecision(state) {
   const decision = state?.decision;
   renderRows(decision);
+  renderCandidateDetail(decision);
   const find = id => decision?.candidates.find(candidate => candidate.slotId === id);
   const choice = find(decision?.recommendedSlotId);
   setText('recommendation', `總推薦　${tileText(choice?.tile)}`);
@@ -180,6 +245,12 @@ function render(state) {
   const control = $('auto');
   if (!pendingControl) control.checked = state?.armed === true;
   control.disabled = pendingControl || !(state?.controller && state.status === 'live' && !state.paused);
+  const targetOverlay = $('target-overlay');
+  if (!pendingControl) targetOverlay.checked = state?.overlay?.enabled === true;
+  targetOverlay.disabled = control.disabled;
+  setText('overlay-status', state?.overlay?.visible ? `原視窗顯示 ${state.overlay.markers} 個標註。`
+    : state?.overlay?.enabled ? state.paused ? '原視窗標註已暫停。' : '等待目標視窗的有效牌位。'
+      : state?.overlay?.reason ? '原視窗標註暫時無法使用。' : '');
   $('pause').disabled = pendingControl || !state?.controller;
   $('mode').disabled = $('style').disabled = pendingControl || !state?.controller || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
@@ -197,8 +268,7 @@ function render(state) {
   }
   setText('strategy', strategy ? `${strategy.styleName} · ${modes[strategy.mode]}` : unknown);
   setText('strategy-reason', strategy?.reason ?? '');
-  const changes = strategy?.requestedStyle !== strategy?.styleName ? `下一手使用「${strategy.requestedStyle}」。` : '';
-  setText('strategy-next', strategy ? `下局${modes[strategy.nextMode]} · ${strategy.nextReason}${changes}` : '');
+  setText('strategy-next', describeNextStrategy(strategy, state?.lastResult));
   const source = state?.source;
   setText('source', source ? `影格 ${source.frameIndex} · ${(source.timeMs / 1000).toFixed(2)} 秒` : '等待影格');
   const action = state?.lastAction;
@@ -237,7 +307,7 @@ async function command(commandName, value) {
 async function control(commandName, value) {
   if (pendingControl) return;
   pendingControl = true;
-  for (const id of ['auto', 'pause', 'mode', 'style']) $(id).disabled = true;
+  for (const id of ['auto', 'target-overlay', 'pause', 'mode', 'style']) $(id).disabled = true;
   let error;
   try {
     const ack = await command(commandName, value);
@@ -254,14 +324,6 @@ async function control(commandName, value) {
   }
 }
 
-$('auto').addEventListener('change', event => void control('auto', event.target.checked));
-$('pause').addEventListener('click', () => void control('pause', !latest?.paused));
-$('mode').addEventListener('change', event => void control('mode', event.target.value));
-$('style').addEventListener('change', event => void control('style', event.target.value));
-const config = await (await fetch('/config')).json();
-const preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
-$('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
-$('style-picker').hidden = config.strategy.styles.length < 2;
 function connect() {
   if (stream || document.hidden) return;
   const query = new URLSearchParams({ key: config.key, id: crypto.randomUUID() });
@@ -287,9 +349,37 @@ function leave() {
   render(null);
 }
 
-setInterval(() => {
-  if (latest?.controller && !document.hidden) void command('heartbeat').catch(() => {});
-}, Math.floor(config.leaseMs / 3));
-window.addEventListener('pagehide', leave);
-document.addEventListener('visibilitychange', () => document.hidden ? leave() : connect());
-connect();
+async function launch() {
+  $('auto').addEventListener('change', event => void control('auto', event.target.checked));
+  $('target-overlay').addEventListener('change', event => void control('overlay', event.target.checked));
+  $('pause').addEventListener('click', () => void control('pause', !latest?.paused));
+  $('mode').addEventListener('change', event => void control('mode', event.target.value));
+  $('style').addEventListener('change', event => void control('style', event.target.value));
+  $('candidates').addEventListener('click', event => {
+    const button = event.target.closest('button[data-inspect-slot]');
+    if (!button || !latest?.decision) return;
+    const slot = button.dataset.inspectSlot;
+    inspectedSlot = inspectedSlot === slot ? null : slot;
+    renderCandidateDetail(latest.decision);
+    if (inspectedSlot) $('candidate-detail-title').focus();
+  });
+  $('candidate-detail-close').addEventListener('click', () => {
+    const button = [...$('candidates').querySelectorAll('button[data-inspect-slot]')]
+      .find(item => item.dataset.inspectSlot === inspectedSlot);
+    inspectedSlot = null;
+    renderCandidateDetail(latest?.decision);
+    button?.focus();
+  });
+  config = await (await fetch('/config')).json();
+  preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
+  $('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
+  $('style-picker').hidden = config.strategy.styles.length < 2;
+  setInterval(() => {
+    if (latest?.controller && !document.hidden) void command('heartbeat').catch(() => {});
+  }, Math.floor(config.leaseMs / 3));
+  window.addEventListener('pagehide', leave);
+  document.addEventListener('visibilitychange', () => document.hidden ? leave() : connect());
+  connect();
+}
+
+if (canvas) await launch();

@@ -29,9 +29,11 @@
         <section class="phase2-hud native-hud" aria-label="即時建議">
           <div class="controls">
             <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
+            <label for="target-overlay"><input id="target-overlay" type="checkbox" disabled> 標註原視窗</label>
             <button id="pause" type="button" disabled>暫停擷取</button>
           </div>
           <p id="control-status" class="phase2-reason" role="status">預設由你出牌。</p>
+          <p id="overlay-status" class="phase2-reason" aria-live="polite"></p>
           <dl class="phase2-readouts">
             <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>
             <div><dt>輪到</dt><dd id="turn">未知</dd></div>
@@ -47,6 +49,14 @@
           <p id="strategy-next" class="phase2-reason"></p>
           <p id="recommendation" class="phase2-recommendation" aria-live="polite">總推薦　未知</p>
           <p id="categories" class="phase2-reason"></p>
+          <section id="candidate-detail" class="candidate-detail" aria-labelledby="candidate-detail-title" hidden>
+            <header>
+              <h3 id="candidate-detail-title" tabindex="-1"></h3>
+              <button id="candidate-detail-close" type="button">關閉詳情</button>
+            </header>
+            <dl id="candidate-detail-seats"></dl>
+            <ul id="candidate-detail-reasons"></ul>
+          </section>
           <div class="phase2-comparison native-comparison" tabindex="0" aria-label="各候選牌比較">
             <table>
               <thead><tr><th scope="col">牌位</th><th scope="col">進攻</th><th scope="col">放槍</th><th scope="col">下家</th></tr></thead>

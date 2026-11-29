@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createWindowsWindowSource } from './windows-source.mjs';
+import { createWindowsPhaseTwoOverlay } from './windows-overlay.mjs';
 import { recognizePhaseTwoFrame } from './phase2-live-frame.mjs';
 import { createPhaseTwoVision } from './phase2-vision.mjs';
 import { createStrategyRuntime, DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
@@ -17,18 +18,40 @@ export function pickWindowsNativeSlot(table, decision) {
 }
 
 export function createWindowsPhaseTwoLive({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, style, calibrationModel,
-  now = () => performance.now() }) {
+  worker, now = () => performance.now() }) {
   const runId = randomUUID();
   const mediaId = `windows:${handle}:${runId}`;
   const start = now();
   const strategy = createStrategyRuntime(profile, style, { calibrationModel });
-  const source = createWindowsWindowSource({ handle, region, processId, now });
+  const source = createWindowsWindowSource({ handle, region, processId, worker, now });
+  const overlay = createWindowsPhaseTwoOverlay(source, { now });
   const vision = createPhaseTwoVision({ runId, mediaId, matchId: mediaId });
   let armed = false;
   let lastTimeMs = -1;
   let active = false;
   let lastTurn = null;
   let requestedStyle = style ?? profile.defaultStyle;
+  let overlayEpoch = 0;
+  let overlayState = { enabled: false, visible: false, markers: 0, reason: null };
+
+  function clearOverlay() {
+    overlayEpoch++;
+    overlayState = { ...overlayState, visible: false, markers: 0 };
+    return overlay.hide();
+  }
+
+  async function setOverlayEnabled(enabled) {
+    overlayState = { enabled, visible: false, markers: 0, reason: null };
+    if (!enabled) {
+      await clearOverlay();
+      return;
+    }
+    const epoch = ++overlayEpoch;
+    const ready = await overlay.prepare();
+    if (epoch === overlayEpoch && !ready.ready) {
+      overlayState = { ...overlayState, enabled: false, reason: ready.reason };
+    }
+  }
 
   function setStyle(name) {
     if (!Object.hasOwn(profile.styles, name)) throw new Error('Unknown strategy style.');
@@ -42,11 +65,13 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile =
   }
 
   async function tick() {
+    const captureOverlayEpoch = overlayEpoch;
     let frame;
     try {
       frame = await source.capture();
     } catch (error) {
       setAutoEnabled(false);
+      await setOverlayEnabled(false);
       // A missing interval breaks the evidence chain for any prior turn.
       const observedAtMs = now();
       lastTimeMs = Math.max(observedAtMs - start, lastTimeMs + 0.001);
@@ -76,6 +101,13 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile =
         });
       }
     }
+    if (overlayState.enabled && captureOverlayEpoch === overlayEpoch) {
+      if (action?.performed) await clearOverlay();
+      else {
+        const result = await overlay.update({ frame, table, decision });
+        if (captureOverlayEpoch === overlayEpoch) overlayState = { ...result, enabled: true };
+      }
+    }
     return { frame, messages, decision, action, blocked: null, armed, strategy: strategy.status() };
   }
 
@@ -101,11 +133,13 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, profile =
       try { return await tick(); }
       finally { active = false; }
     },
-    setAutoEnabled, setStyle,
+    setAutoEnabled, setStyle, setOverlayEnabled, clearOverlay,
+    overlayStatus: () => overlayState,
     setMode: strategy.setMode,
     strategyStatus: () => ({ ...strategy.status(), requestedStyle }),
     close() {
       setAutoEnabled(false);
+      void overlay.dispose();
       source.close();
     },
   });

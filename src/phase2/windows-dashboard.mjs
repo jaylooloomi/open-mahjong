@@ -43,6 +43,8 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
   function invalidate(reason) {
     generation++;
     setArmed(false);
+    if (reason === 'blocked' || reason === 'waiting' || reason === 'closed') void live.setOverlayEnabled(false);
+    else void live.clearOverlay();
     current = null;
     previews.clear();
     status = reason;
@@ -55,6 +57,7 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
     const { preview = null, table = null } = current ?? {};
     return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult,
       foreground: current?.foreground ?? false,
+      overlay: live.overlayStatus(),
       turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
       validMs: active ? cutoff - now : 0,
       decision: active ? current?.decision : null, blocked: current?.blocked ?? null, refusal: current?.refusal ?? null };
@@ -207,6 +210,10 @@ export async function serveWindowsDashboard({ handle, region, processId, profile
       } else if (command === 'auto' && typeof enabled === 'boolean') {
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         setArmed(enabled);
+      } else if (command === 'overlay' && typeof enabled === 'boolean') {
+        if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
+        invalidate(paused ? 'paused' : 'starting');
+        await live.setOverlayEnabled(enabled);
       } else if (command === 'mode' && (value === 'offense' || value === 'defense')) {
         live.setMode(value);
         invalidate(paused ? 'paused' : 'starting');
