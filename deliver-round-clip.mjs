@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs, promisify } from 'node:util';
+import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
 import { buildRoundEvents } from './export-round-events.mjs';
 import { mediaToolPath } from './media.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
@@ -12,6 +13,7 @@ const runFile = promisify(execFile);
 const defaultEngine = dirname(fileURLToPath(import.meta.url));
 const prerollMs = 2000;
 const postrollMs = 500;
+const commitSha = /^[a-f0-9]{40}$/u;
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -103,14 +105,59 @@ async function writeNewJson(path, document) {
   await writeFile(path, JSON.stringify(document, null, 2) + '\n', { flag: 'wx' });
 }
 
+export async function verifyRecognitionEngine(engine, expectedCommit, git = process.env.OPEN_MAHJONG_GIT || 'git') {
+  check(commitSha.test(expectedCommit), 'Recognition commit must be a full Git commit SHA.');
+  const local = await realpath(engine);
+  const matchPath = path => process.platform === 'win32' ? path.toLowerCase() : path;
+  const gitEnv = { ...process.env };
+  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete gitEnv[key];
+  async function readGit(...args) {
+    try {
+      const { stdout } = await runFile(git, [
+        '--no-optional-locks', '--no-replace-objects', '-C', local, '-c', 'core.fsmonitor=false', ...args,
+      ], { env: gitEnv, encoding: 'buffer', windowsHide: true });
+      return stdout;
+    } catch (error) {
+      if (error.code === 'ENOENT') throw new Error('Git is required to verify the recognition engine. Set --git or OPEN_MAHJONG_GIT.');
+      throw error;
+    }
+  }
+
+  const root = (await readGit('rev-parse', '--show-toplevel')).toString().trimEnd();
+  check(matchPath(await realpath(root)) === matchPath(local), 'Recognition engine must be the root of its Git worktree.');
+  const head = (await readGit('rev-parse', '--verify', 'HEAD')).toString().trim();
+  check(head === expectedCommit, 'Recognition engine HEAD mismatch. Expected ' + expectedCommit + ', found ' + head + '.');
+  const [tree, index, status] = await Promise.all([
+    readGit('rev-parse', '--verify', expectedCommit + '^{tree}'),
+    readGit('ls-files', '-v', '--stage', '-z'),
+    readGit('status', '--porcelain=v1', '-z', '--untracked-files=no', '--ignore-submodules=none'),
+  ]);
+  const entries = index.toString().split('\0').filter(Boolean);
+  check(entries.every(entry => entry.startsWith('H ')),
+    'Recognition engine index has paths Git may omit from worktree checks.');
+  check(entries.some(entry => /^H 100(?:644|755) [a-f0-9]{40} 0\tcli\.mjs$/u.test(entry)),
+    'Recognition engine must contain a regular tracked cli.mjs.');
+  check(status.length === 0, 'Recognition engine has tracked changes.');
+  check((await readGit('rev-parse', '--verify', 'HEAD')).toString().trim() === head,
+    'Recognition engine HEAD changed during verification.');
+  return {
+    head,
+    tree: tree.toString().trim(),
+    trackedIndexSha256: createHash('sha256').update(index).digest('hex'),
+    trackedStatusSha256: createHash('sha256').update(status).digest('hex'),
+    trackedTreeClean: true,
+  };
+}
+
 export async function deliverRoundClip({ original, referenceDir, round, output, engine = defaultEngine,
-  recognitionCommit, firstFrame, endFrame }) {
+  recognitionCommit, firstFrame, endFrame, git }) {
   const originalPath = resolve(original);
   const directory = resolve(output);
   const enginePath = resolve(engine);
   const cli = join(enginePath, 'cli.mjs');
-  check(recognitionCommit === undefined || /^[a-f0-9]{40}$/u.test(recognitionCommit),
+  check(recognitionCommit === undefined || commitSha.test(recognitionCommit),
     'Recognition commit must be a full Git commit SHA.');
+  const before = recognitionCommit ? await verifyRecognitionEngine(enginePath, recognitionCommit, git) : null;
   const [reference, hasAudio] = await Promise.all([
     readRoundClipReference(originalPath, resolve(referenceDir), round), hasAudioStream(originalPath), access(cli),
   ]);
@@ -126,6 +173,8 @@ export async function deliverRoundClip({ original, referenceDir, round, output, 
   await runFile(mediaToolPath('ffmpeg'), roundClipFfmpegArgs(originalPath, clip, plan, hasAudio), { windowsHide: true });
   await runFile(process.execPath, [cli, 'video', clip, '--output', snapshots, '--report', analysis],
     { cwd: enginePath, windowsHide: true });
+  const after = before ? await verifyRecognitionEngine(enginePath, recognitionCommit, git) : null;
+  check(isDeepStrictEqual(before, after), 'Recognition engine tracked tree changed while the analyzer was running.');
 
   const document = readSnapshotDocument(await readFile(snapshots, 'utf8'));
   const selected = document.rounds.find(item => item.start?.frameIndex === plan.relativeOpeningFrame) ?? document.rounds[0];
@@ -141,6 +190,17 @@ export async function deliverRoundClip({ original, referenceDir, round, output, 
     firstFrame: plan.firstFrame, endFrame: plan.endFrame, events: eventStream ? eventPath : undefined,
   });
   await writeNewJson(validation, report);
+  const engineVerification = before ? join(directory, 'engine-verification.json') : null;
+  if (engineVerification) {
+    await writeNewJson(engineVerification, {
+      schemaVersion: 1, verified: true, commit: recognitionCommit, before, after,
+      files: {
+        'round.mp4': report.technical.clip.sha256,
+        'clip-snapshots.json': report.technical.snapshotsSha256,
+        'clip-analysis.json': report.technical.analysisSha256,
+      },
+    });
+  }
   return {
     passed: report.passed,
     output: directory,
@@ -148,12 +208,13 @@ export async function deliverRoundClip({ original, referenceDir, round, output, 
     eventCount: eventStream?.events.length ?? 0,
     frameCount: report.technical.mapping.framesCompared,
     differences: report.recognition.differences,
+    ...(engineVerification ? { engineVerification } : {}),
   };
 }
 
 async function main() {
   const required = ['original', 'reference-dir', 'round', 'output'];
-  const optional = ['engine', 'recognition-commit', 'first-frame', 'end-frame'];
+  const optional = ['engine', 'recognition-commit', 'first-frame', 'end-frame', 'git'];
   const { values } = parseArgs({ options: Object.fromEntries([...required, ...optional].map(name => [name, { type: 'string' }])) });
   check(required.every(name => values[name]?.trim()), 'Usage: node deliver-round-clip.mjs '
     + required.map(name => '--' + name + ' <value>').join(' ')
@@ -161,7 +222,7 @@ async function main() {
   check(optional.every(name => values[name] === undefined || values[name].trim()), 'Optional arguments must have a nonempty value.');
   const result = await deliverRoundClip({
     original: values.original, referenceDir: values['reference-dir'], round: values.round, output: values.output,
-    engine: values.engine, recognitionCommit: values['recognition-commit'],
+    engine: values.engine, recognitionCommit: values['recognition-commit'], git: values.git,
     firstFrame: values['first-frame'] === undefined ? undefined : Number(values['first-frame']),
     endFrame: values['end-frame'] === undefined ? undefined : Number(values['end-frame']),
   });

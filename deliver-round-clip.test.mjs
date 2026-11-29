@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planRoundClip, roundClipFfmpegArgs } from './deliver-round-clip.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { deliverRoundClip, planRoundClip, roundClipFfmpegArgs, verifyRecognitionEngine } from './deliver-round-clip.mjs';
 
 const anchor = frameIndex => ({ frameIndex, timeMs: frameIndex * 100 });
 
@@ -65,4 +69,49 @@ test('requests exact source PTS for video and clips an audio stream only when pr
   const silent = roundClipFfmpegArgs('silent.mp4', 'round.mp4', plan, false);
   assert.equal(silent.includes('-af'), false);
   assert.equal(silent.includes('0:a:0'), false);
+});
+
+const git = process.env.OPEN_MAHJONG_GIT || 'git';
+const gitAvailable = spawnSync(git, ['--version'], { windowsHide: true }).status === 0;
+
+test('checks the pinned worktree before trusting the engine and detects hidden tracked edits', { skip: !gitAvailable }, async t => {
+  const engine = await mkdtemp(join(tmpdir(), 'open-mahjong-engine-'));
+  t.after(() => rm(engine, { recursive: true, force: true }));
+  const gitInEngine = (...args) => execFileSync(git, ['-C', engine, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+  await writeFile(join(engine, 'cli.mjs'), 'export {};\n');
+  await writeFile(join(engine, '.gitignore'), '/vision-templates.local.json\n');
+  gitInEngine('init', '--quiet');
+  gitInEngine('config', 'core.autocrlf', 'false');
+  gitInEngine('add', 'cli.mjs', '.gitignore');
+  gitInEngine('-c', 'user.name=Engine Check', '-c', 'user.email=check@example.invalid', '-c', 'commit.gpgsign=false',
+    'commit', '--no-verify', '--quiet', '-m', 'Create recognition engine');
+  const commit = gitInEngine('rev-parse', 'HEAD');
+  const tree = gitInEngine('rev-parse', 'HEAD^{tree}');
+  await writeFile(join(engine, 'vision-templates.local.json'), '{}\n');
+  const before = await verifyRecognitionEngine(engine, commit, git);
+  assert.equal(before.head, commit);
+  assert.equal(before.tree, tree);
+  assert.equal(before.trackedTreeClean, true);
+  assert.match(before.trackedIndexSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(before.trackedStatusSha256, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  assert.deepEqual(await verifyRecognitionEngine(engine, commit, git), before);
+
+  await assert.rejects(verifyRecognitionEngine(engine, '0'.repeat(40), git), /HEAD mismatch/);
+  const output = join(engine, 'uncreated-output');
+  await assert.rejects(deliverRoundClip({ original: join(engine, 'unopened.mp4'), output,
+    engine, recognitionCommit: '0'.repeat(40), git, round: 'round-1' }), /HEAD mismatch/);
+  await assert.rejects(lstat(output), { code: 'ENOENT' });
+  const subdirectory = join(engine, 'untracked-engine');
+  await mkdir(subdirectory);
+  await writeFile(join(subdirectory, 'cli.mjs'), 'export {};\n');
+  await assert.rejects(verifyRecognitionEngine(subdirectory, commit, git), /root of its Git worktree/);
+  await writeFile(join(engine, 'cli.mjs'), 'throw new Error("dirty tracked code");\n');
+  await assert.rejects(verifyRecognitionEngine(engine, commit, git), /tracked changes/);
+  gitInEngine('add', 'cli.mjs');
+  await assert.rejects(verifyRecognitionEngine(engine, commit, git), /tracked changes/);
+  gitInEngine('restore', '--source=HEAD', '--staged', '--worktree', 'cli.mjs');
+  gitInEngine('update-index', '--assume-unchanged', 'cli.mjs');
+  await writeFile(join(engine, 'cli.mjs'), 'throw new Error("dirty tracked code");\n');
+  assert.equal(gitInEngine('status', '--porcelain=v1', '--untracked-files=no'), '');
+  await assert.rejects(verifyRecognitionEngine(engine, commit, git), /Git may omit from worktree checks/);
 });

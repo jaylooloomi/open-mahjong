@@ -88,6 +88,8 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 
 從已封存的整片資料選一局，可用單一命令剪片、逐幀辨識、匯出事件並核對結果。程式會用封存的原片時間切出首捨前與結算後的畫面，並在相鄰局次前截斷。可以指定 `--first-frame` 與 `--end-frame` 重現固定剪輯範圍，也可以用 `--engine <工作目錄>` 沿用另一版已配置好的辨識器。
 
+指定 `--recognition-commit <完整 Git 雜湊>` 時，程式會在辨識前後核對該工作目錄和追蹤檔案，並將執行版本、短片及辨識輸出的雜湊寫入 `engine-verification.json`。可用 `--git <執行檔>` 指定本機 Git。
+
 ```powershell
 node deliver-round-clip.mjs --original "<原影片>" --reference-dir "<已封存的原影片交付目錄>" --round round-1 --output output/round-1
 ```
