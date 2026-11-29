@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class MahjongWindowsCapture
 {
@@ -16,7 +18,9 @@ public static class MahjongWindowsCapture
     private struct MouseInput { public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)]
     private struct Input { public uint Type; public MouseInput Mouse; }
+    private delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
 
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
@@ -25,6 +29,8 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect coordinates);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int capacity);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect coordinates);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect coordinates, uint flags);
@@ -47,6 +53,14 @@ public static class MahjongWindowsCapture
         public bool foreground;
     }
 
+    public sealed class Target
+    {
+        public long handle;
+        public uint processId, dpi;
+        public int clientWidth, clientHeight;
+        public string title;
+    }
+
     public static void UsePhysicalCoordinates()
     {
         if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
@@ -58,6 +72,58 @@ public static class MahjongWindowsCapture
         int cloaked;
         return IsWindowVisible(hwnd) && !IsIconic(hwnd) &&
             (DwmGetWindowAttribute(hwnd, 14, out cloaked, sizeof(int)) != 0 || cloaked == 0);
+    }
+
+    public static Target[] ListTargets()
+    {
+        UsePhysicalCoordinates();
+        var targets = new List<Target>();
+        var completed = EnumWindows(delegate(IntPtr hwnd, IntPtr parameter) {
+            try
+            {
+                var target = ReadTarget(hwnd, 0);
+                if (!String.IsNullOrWhiteSpace(target.title)) targets.Add(target);
+            }
+            catch (InvalidOperationException) { }
+            return true;
+        }, IntPtr.Zero);
+        if (!completed) throw new Win32Exception(Marshal.GetLastWin32Error(), "window-enumeration-failed");
+        return targets.ToArray();
+    }
+
+    public static Target DescribeTarget(long handle, uint expectedProcessId)
+    {
+        UsePhysicalCoordinates();
+        return ReadTarget(new IntPtr(handle), expectedProcessId);
+    }
+
+    private static Target ReadTarget(IntPtr hwnd, uint expectedProcessId)
+    {
+        uint processId;
+        if (!IsWindow(hwnd) || GetAncestor(hwnd, 2) != hwnd ||
+            GetWindowThreadProcessId(hwnd, out processId) == 0 || processId == 0 ||
+            (expectedProcessId != 0 && expectedProcessId != processId))
+            throw new InvalidOperationException("window-identity-changed");
+        if (!Visible(hwnd)) throw new InvalidOperationException("window-hidden-or-minimized");
+        Rect client;
+        var dpi = GetDpiForWindow(hwnd);
+        if (!GetClientRect(hwnd, out client) || client.Right <= 0 || client.Bottom <= 0 || dpi == 0)
+            throw new InvalidOperationException("window-client-unavailable");
+
+        var title = String.Empty;
+        var titleLength = GetWindowTextLength(hwnd);
+        if (titleLength > 0 && titleLength < 32767)
+        {
+            // Leave room to detect a caption growing while metadata is read.
+            var caption = new StringBuilder(titleLength + 2);
+            var copied = GetWindowText(hwnd, caption, caption.Capacity);
+            if (copied <= titleLength) title = caption.ToString();
+        }
+        uint currentProcessId;
+        if (GetWindowThreadProcessId(hwnd, out currentProcessId) == 0 || currentProcessId != processId)
+            throw new InvalidOperationException("window-identity-changed");
+        return new Target { handle = hwnd.ToInt64(), processId = processId, dpi = dpi,
+            clientWidth = client.Right, clientHeight = client.Bottom, title = title };
     }
 
     public static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height)

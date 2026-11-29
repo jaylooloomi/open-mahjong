@@ -19,6 +19,20 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
     $resume = $false
     try {
         $command = ConvertFrom-Json -InputObject $line
+        if ($command.op -eq 'list-targets' -or $command.op -eq 'describe-target') {
+            try {
+                if ($command.op -eq 'list-targets') {
+                    $metadata = @{ targets = @([MahjongWindowsCapture]::ListTargets()) }
+                } else {
+                    $metadata = [MahjongWindowsCapture]::DescribeTarget([long]$command.handle, [uint32]$command.processId)
+                }
+                $reply = @{ id = $command.id; ok = $true; result = $metadata }
+            } catch {
+                $reply = @{ id = $command.id; ok = $false; error = $_.Exception.GetBaseException().Message }
+            }
+            [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 5))
+            continue
+        }
         if ($command.op -eq 'overlay-prepare') {
             if (!$overlayWindow) { $overlayWindow = [MahjongWindowsOverlay]::new() }
             [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{ ready = $true } } -Compress))
