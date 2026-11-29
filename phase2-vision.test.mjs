@@ -123,6 +123,58 @@ test('a claim can remove the known claimed tile without erasing history or unrel
   assert.deepEqual(events.at(-1).state.discardHistory.map(({ position, tile }) => [position, tile]), [['right', 'F'], ['left', 'P'], ['left', 'P']]);
 });
 
+test('a confirmed self chi supplies the two hand tiles and expires after the following discard', () => {
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(1, { activeSeat: 'left' }));
+  engine.push(sample(200, { activeSeat: 'left', discardAnimation: { position: 'left', tile: '3m' } }));
+  const options = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['3m', '4m', '5m']] } };
+  const afterCall = engine.push(sample(350, options)).at(-1);
+  assert.equal(afterCall.turn.canDiscard, true);
+  assert.deepEqual(afterCall.turn.precedingCall, { type: 'chi', claimedTile: '3m', handTiles: ['4m', '5m'] });
+  assert.equal(afterCall.turn.precedingCallUnknownReason, null);
+  assert.deepEqual(engine.push(sample(500, options)).at(-1).turn.precedingCall, afterCall.turn.precedingCall);
+  const next = engine.push(sample(600, { ...options, discardAnimation: { position: 'bottom', tile: '1m' } })).at(-1);
+  assert.equal(next.turn.precedingCall, null);
+  const sameMeldLater = engine.push(sample(900, options)).at(-1);
+  assert.equal(sameMeldLater.turn.precedingCall, null);
+});
+
+test('a cold attach, unresolved source, or a declaration prompt stays unknown until supported', () => {
+  const options = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['P', 'P', 'P']] } };
+  const cold = createPhaseTwoVision(context);
+  const afterColdAttach = cold.push(sample(1, options)).at(-1);
+  assert.equal(afterColdAttach.turn.precedingCall, null);
+  assert.equal(afterColdAttach.turn.precedingCallUnknownReason, 'missing-prior-meld-count');
+
+  const witnessedOpponent = createPhaseTwoVision(context);
+  witnessedOpponent.push(sample(1, { ...options, activeSeat: 'left' }));
+  const freshOwn = witnessedOpponent.push(sample(200, options)).at(-1);
+  assert.equal(freshOwn.turn.precedingCall, null);
+  assert.equal(freshOwn.turn.precedingCallUnknownReason, null);
+
+  const wrongSeat = createPhaseTwoVision(context);
+  wrongSeat.push(sample(1));
+  wrongSeat.push(sample(200, { discardAnimation: { position: 'right', tile: '3m' } }));
+  const incompatible = wrongSeat.push(sample(300, { ...options, melds: { bottom: [['3m', '4m', '5m']] } })).at(-1);
+  assert.equal(incompatible.turn.precedingCall, null);
+  assert.equal(incompatible.turn.precedingCallUnknownReason, 'unconfirmed-claim-source');
+
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(1));
+  engine.push(sample(200, { discardAnimation: { position: 'right', tile: null } }));
+  const unresolved = engine.push(sample(300, options)).at(-1);
+  assert.equal(unresolved.turn.precedingCall, null);
+  assert.equal(unresolved.turn.precedingCallUnknownReason, 'unknown-claimed-tile');
+  const supported = engine.push(sample(350, { ...options, discardAnimation: { position: 'right', tile: 'P' } })).at(-1);
+  assert.deepEqual(supported.turn.precedingCall, { type: 'pon', claimedTile: 'P', handTiles: ['P', 'P'] });
+  const noLongerOwn = engine.push(sample(500, { ...options, activeSeat: 'right' })).at(-1);
+  assert.equal(noLongerOwn.turn.precedingCall, null);
+  assert.equal(engine.push(sample(800, options)).at(-1).turn.precedingCall, null);
+  const offered = engine.push(sample(900, { ...options, actionPrompts: { visible: true, labels: ['聽'] } })).at(-1);
+  assert.equal(offered.turn.declaredTenpai, null);
+  assert.equal(offered.turn.declaredTenpaiUnknownReason, 'no-confirmed-declaration-marker');
+});
+
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
 const actual = delivery && existsSync(new URL('./vision-templates.local.json', import.meta.url));
 
@@ -146,6 +198,18 @@ test('real clip pixels expose hand slots at opening and a cold mid-round attach 
     assert.equal(eligible.turn.countdownSeconds, 5);
     assert.ok(eligible.turn.candidateSlots.every(slot => slot.bounds[1] === 568 && slot.bounds[2] === 65));
   }
+  const engine = createPhaseTwoVision(context);
+  let firstOwn = null;
+  for await (const frame of decodeVideo(media, { startMs: 36000, endMs: 38400, sampleIntervalMs: 100 })) {
+    const table = engine.push({
+      source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 15,
+      geometry: frameGeometry, observation: recognizePhaseTwoFrame(frame),
+    }).at(-1);
+    if (table.turn.canDiscard) { firstOwn = table; break; }
+  }
+  assert.ok(firstOwn);
+  assert.equal(firstOwn.turn.precedingCall, null);
+  assert.equal(firstOwn.turn.precedingCallUnknownReason, null);
 });
 
 test('first-round live observations match the discard and settlement oracle without reading its future', { skip: !actual }, async () => {
@@ -155,6 +219,7 @@ test('first-round live observations match the discard and settlement oracle with
   const results = [];
   const gaps = [];
   const ownTurns = new Set();
+  const observedPon = [];
   // At 100 ms sampling the two adjacent frames of the late animation may be
   // missed. The settled river must nonetheless identify the one discard.
   for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { endMs: 85000, sampleIntervalMs: 100 })) {
@@ -171,6 +236,7 @@ test('first-round live observations match the discard and settlement oracle with
       if (message.type === 'gap') gaps.push(message);
       if (message.type === 'settlement') results.push(message);
       if (message.type === 'table' && message.turn.canDiscard) ownTurns.add(message.turnId);
+      if (message.type === 'table' && message.turn.precedingCall?.type === 'pon') observedPon.push(message);
     }
   }
   assert.equal(ownTurns.size, 6);
@@ -188,6 +254,9 @@ test('first-round live observations match the discard and settlement oracle with
   assert.equal(late.length, oracle.cases.lateDiscardFace.expectedDiscard.count);
   assert.equal(late[0][0].discard.tile, null);
   assert.ok(late[0].at(-1).availableAtMs >= lateSource.identified.source.timeMs);
+  assert.ok(observedPon.length > 0);
+  assert.deepEqual(observedPon[0].turn.precedingCall, { type: 'pon', claimedTile: 'P', handTiles: ['P', 'P'] });
+  assert.ok(observedPon[0].source.timeMs >= 24367 && observedPon.at(-1).source.timeMs < 25500);
   const [, , end] = oracle.cases.resultAfterGap.observations;
   assert.ok(gaps.some(message => message.gap.status === 'open' && message.source.timeMs > 77000 &&
     message.source.timeMs < end.source.timeMs));

@@ -1,4 +1,5 @@
 import { PHASE_TWO_SCHEMA_VERSION, readPhaseTwoObservation } from './phase2-contract.mjs';
+import { classifyVisibleGroup } from './rules-tw16.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const face = /^(?:[1-9][mps]|[ESWNCFP])$/u;
@@ -46,6 +47,7 @@ function createRound(number, discardHistoryComplete) {
     discardHistoryComplete,
     rivers: positions.map(() => ({ last: null, candidate: null, pending: [], melds: null })),
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
+    ownMeldCount: null, ownCall: null,
     result: null, settled: false,
   };
 }
@@ -79,6 +81,12 @@ function noteAnimation(round, observation, current, emit) {
   emit('discard', { turnId: action.turnId, discard: { id: action.id, position: action.position, tile, evidence: 'animation' } });
 }
 
+function precedingDiscard(round, position, now) {
+  const latest = round.timeline.at(-1);
+  return latest?.ordering === 'observed' && latest.position !== position &&
+    now - latest.source.timeMs <= mergeWindowMs ? latest : null;
+}
+
 function noteClaim(round, state, now) {
   for (const [index, river] of round.rivers.entries()) {
     const seat = state.seats[index];
@@ -87,11 +95,58 @@ function noteClaim(round, state, now) {
     const priorCount = river.melds ?? 0;
     river.melds = count;
     if (count <= priorCount || river.last === null) continue;
-    const latest = round.timeline.at(-1);
-    if (!latest?.tile || latest.position === seat.position || now - latest.source.timeMs > mergeWindowMs) continue;
+    const latest = precedingDiscard(round, seat.position, now);
+    if (!latest?.tile) continue;
     const addedFaces = seat.melds?.slice(priorCount).flat() ?? seat.visibleMeldFaces?.slice(priorCount).flatMap(group => group.faces) ?? [];
     if (addedFaces.includes(latest.tile)) round.lastClaim = { position: latest.position, tile: latest.tile, timeMs: now };
   }
+}
+
+function noteOwnCall(round, observation, geometry, now) {
+  const { state, handSlots } = observation;
+  const own = state.seats[0];
+  const latest = round.timeline.at(-1);
+  let call = round.ownCall;
+  const nextSeat = positions.includes(state.activeSeat) && state.activeSeat !== 'bottom';
+  if (call && (call.sawOwnActive && nextSeat || latest?.source.timeMs > call.observedTimeMs ||
+      !call.sawOwnActive && now - call.observedTimeMs > mergeWindowMs)) call = null;
+
+  const noOpenGroups = handSlots?.length >= 16 && handSlots.length === own.hand?.length &&
+    handSlots.every(slot => validRect(slot.bounds, geometry));
+  const visibleCount = meldCount(own) ?? (noOpenGroups ? 0 : null);
+  const before = round.ownMeldCount;
+  if (visibleCount !== null && (before === null || visibleCount > before)) {
+    round.ownMeldCount = visibleCount;
+    if (visibleCount > 0 && (before !== null || !nextSeat)) {
+      const source = precedingDiscard(round, 'bottom', now);
+      const reason = before === null || visibleCount !== before + 1 ? 'missing-prior-meld-count'
+        : source === null ? 'missing-preceding-discard' : null;
+      call = {
+        observedTimeMs: now, sawOwnActive: false, source, groupIndex: reason ? null : before,
+        result: null, unknownReason: reason,
+      };
+    }
+  }
+  if (state.discardAnimation?.position === 'bottom') call = null;
+  if (call) {
+    call.sawOwnActive ||= state.activeSeat === 'bottom';
+    if (call.groupIndex !== null && call.result === null) {
+      const group = own.melds?.[call.groupIndex];
+      const type = classifyVisibleGroup(group);
+      const tile = call.source.tile;
+      if (type === 'kong') call = null;
+      else if (type !== 'chi' && type !== 'pon') call.unknownReason = 'unknown-meld-shape';
+      else if (tile === null) call.unknownReason = 'unknown-claimed-tile';
+      else if (!group.includes(tile) || type === 'chi' && call.source.position !== 'left') {
+        call.unknownReason = 'unconfirmed-claim-source';
+      } else {
+        const claimedIndex = group.indexOf(tile);
+        call.result = { type, claimedTile: tile, handTiles: group.filter((_, index) => index !== claimedIndex) };
+        call.unknownReason = null;
+      }
+    }
+  }
+  round.ownCall = call;
 }
 
 function updateRivers(round, state, current, emit) {
@@ -228,6 +283,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     if (round && blocked && !round.settled) {
       round.discardHistoryComplete = false;
       for (const river of round.rivers) river.candidate = null;
+      round.ownMeldCount = null;
+      round.ownCall = null;
     }
     if (round && resultVisible) {
       const result = settlementIn(round, state);
@@ -241,6 +298,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     if (round && board && !round.settled && !fresh) {
       noteAnimation(round, observation, current, emit);
       updateRivers(round, state, current, emit);
+      noteOwnCall(round, observation, geometry, source.timeMs);
     }
 
     const turnSignal = ownTurnSignal(state, observation, geometry);
@@ -257,11 +315,16 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         round.turn.deadlineAtMs = Math.min(round.turn.deadlineAtMs ?? Infinity, lowerBound);
       }
     }
+    const visibleCall = board && !round?.settled && state.activeSeat === 'bottom' ? round?.ownCall : null;
     const turn = {
       selfSeat: 'bottom', activeSeat: board && positions.includes(state.activeSeat) ? state.activeSeat : null,
       ...turnSignal, eligibleSinceMs: round?.turn?.eligibleSinceMs ?? null,
       deadlineAtMs: round?.turn?.deadlineAtMs ?? null,
       countdownSeconds: board && Number.isSafeInteger(state.countdownSeconds) && state.countdownSeconds >= 0 ? state.countdownSeconds : null,
+      precedingCall: visibleCall?.result ?? null,
+      precedingCallUnknownReason: visibleCall?.unknownReason ?? null,
+      declaredTenpai: null,
+      declaredTenpaiUnknownReason: 'no-confirmed-declaration-marker',
     };
     const discardHistory = (round?.timeline ?? []).map(action => ({
       id: action.id, position: action.position, tile: action.tile, source: action.source,
