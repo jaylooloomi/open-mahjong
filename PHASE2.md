@@ -161,8 +161,11 @@ npm run accept:phase2:release -- --round <封存第1局目錄> --profile-source 
 ### 後續實機驗收
 
 - [ ] 正式《神來也》網頁牌桌。官方限制未經許可的第三方程式。正式驗收需要平台授權的測試對局，確認各種 Canvas 尺寸、倒數、碰槓胡提示及點牌後的牌局變化。 [Gamesofa 遊戲管理規章](https://ssl.gamesofa.com/mj/?op=block)
-- [ ] 混合 DPI 與其他牌桌來源。現有驗收為兩台 96 DPI 螢幕，跨 DPI、其他遊戲與實體牌桌需各自測試。
+- [x] 本機 Windows 混合 DPI。已在兩台實體螢幕以 96 DPI／100% 與 120 DPI／125% 驗收跨螢幕、重新框選及點牌。
+- [ ] 其他遊戲與實體牌桌。各來源需以自己的台麻畫面和規則驗收。
 - [ ] 放槍、聽牌及下家叫牌百分比。使用能核對當手的標註獨立量測校準及誤差。
+
+用 `npm run accept:phase2:window -- --require-mixed-dpi` 跑專項桌面驗收。測試用自己的視窗選擇不同縮放的螢幕，確認舊位置無點擊、移回仍需重新框選、在新螢幕重新開啟後只點一次。實測舊選區代點為零，重新框選及重新開啟後，確認一次點擊命中牌中心。兩台同縮放時，嚴格模式會回報未通過。座標版本包含虛擬桌面的實體邊界，點擊前重新取得並核對範圍。 [Microsoft 虛擬螢幕座標](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaymonitors)
 
 正式桌可透過官方客服詢問是否有隔離的 PC 測試環境，並確認畫面擷取、即時建議及代點各自的允許範圍。取得許可後，用至少兩局有核對資料的對局測試開局、中途接入及跨局。建議須在五秒內且早於當手截止時間。代點在核准的範圍內驗證，正常操作每個回合至多一筆，逾時與取消案例皆為零。 [Gamesofa 官方客服](https://www.gamesofa.com/?op=report)
 

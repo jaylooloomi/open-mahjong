@@ -17,7 +17,7 @@ const refusedBeforeInput = new Set([
   'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
-  'capture-monitor-scale-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
+  'capture-monitor-scale-unavailable', 'virtual-desktop-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
 ]);
 
 export function isWindowsWindowHandle(value) {

@@ -6,13 +6,19 @@ $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies 'System.Windows.Forms.dll','System.Drawing.dll' -TypeDefinition @'
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 public static class NativeCaptureFixture
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
+    [DllImport("shcore.dll")] private static extern int GetScaleFactorForMonitor(IntPtr monitor, out int scale);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint first, uint second, bool attach);
@@ -26,6 +32,20 @@ public static class NativeCaptureFixture
         var attached = active != 0 && active != own && AttachThreadInput(own, active, true);
         try { board.Activate(); SetForegroundWindow(board.Handle); }
         finally { if (attached) AttachThreadInput(own, active, false); }
+    }
+
+    private static void RaiseFixture(Form board)
+    {
+        board.TopMost = false;
+        board.TopMost = true;
+        FocusFixture(board);
+    }
+
+    private static int Scale(Screen screen)
+    {
+        var point = new NativePoint { X = screen.Bounds.Left, Y = screen.Bounds.Top };
+        int scale;
+        return GetScaleFactorForMonitor(MonitorFromPoint(point, 0), out scale) == 0 ? scale : 0;
     }
 
     public static void Run(string imagePath)
@@ -77,7 +97,7 @@ public static class NativeCaptureFixture
                                     cover.Bounds = new Rectangle(board.Left + 110, board.Top + 150, 20, 20);
                                     cover.Show(board);
                                     break;
-                                case "uncover": cover.Hide(); FocusFixture(board); break;
+                                case "uncover": cover.Hide(); RaiseFixture(board); break;
                                 case "defocus":
                                     cover.Bounds = new Rectangle(board.Right + 20, board.Top, 25, 25);
                                     cover.Show(board);
@@ -88,18 +108,22 @@ public static class NativeCaptureFixture
                                 case "restore-client": board.ClientSize = new Size(board.ClientSize.Width - 29, board.ClientSize.Height - 19); break;
                                 case "other-monitor":
                                     var current = Screen.FromHandle(board.Handle);
-                                    foreach (var next in Screen.AllScreens)
-                                        if (next.DeviceName != current.DeviceName) {
-                                            board.Location = new Point(next.WorkingArea.Left + 100, next.WorkingArea.Top + 80);
-                                            break;
-                                        }
+                                    var currentScale = Scale(current);
+                                    var next = Screen.AllScreens.Where(screen => screen.DeviceName != current.DeviceName)
+                                        .OrderByDescending(screen => Scale(screen) != currentScale).FirstOrDefault();
+                                    if (next != null) board.Location = new Point(next.WorkingArea.Left + 100, next.WorkingArea.Top + 80);
                                     break;
+                                case "home-monitor": board.Location = new Point(area.Left + 80, area.Top + 80); break;
                                 case "mutate": tileColor = Color.RosyBrown; break;
                                 case "restore-tile": tileColor = originalTile; break;
                                 case "mutate-board": if (image == null) board.BackColor = Color.Navy; imageChanged = true; break;
                                 case "restore-board": if (image == null) board.BackColor = Color.FromArgb(18, 73, 138); imageChanged = false; break;
                                 case "minimize": board.WindowState = FormWindowState.Minimized; break;
-                                case "restore": board.WindowState = FormWindowState.Normal; FocusFixture(board); break;
+                                case "restore":
+                                    board.WindowState = FormWindowState.Normal;
+                                    cover.Hide();
+                                    RaiseFixture(board);
+                                    break;
                                 case "close": board.Close(); break;
                             }
                             if (!board.IsDisposed) {

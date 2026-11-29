@@ -3,12 +3,20 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
 import { createWindowsWindowSource, windowsRegionReselectionRequired } from '../src/phase2/windows-source.mjs';
+import { resolveWindowsTarget } from '../src/phase2/windows-target-selection.mjs';
 
 if (process.platform !== 'win32') throw new Error('This integration check requires an interactive Windows desktop.');
 const powershell = process.env.SystemRoot + '/System32/WindowsPowerShell/v1.0/powershell.exe';
 const fixture = fileURLToPath(new URL('../test/fixtures/windows-capture-fixture.ps1', import.meta.url));
-const image = process.argv[2] && resolve(process.argv[2]);
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { 'require-mixed-dpi': { type: 'boolean' } } });
+const requireMixed = values['require-mixed-dpi'] === true;
+if (positionals.length > 1 || requireMixed && positionals.length > 0) {
+  throw new Error('Use a board image or --require-mixed-dpi for the plain desktop fixture.');
+}
+const image = positionals[0] && resolve(positionals[0]);
 const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-File', fixture, ...(image ? ['-ImagePath', image] : [])],
   { windowsHide: true });
 const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -24,7 +32,7 @@ async function waitFor(phrase, { since = 0, exact = false } = {}) {
     const match = received.slice(since).find(line => exact ? line === phrase : line.startsWith(phrase));
     if (match) return match;
     if (fixtureError || child.exitCode !== null) break;
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await setTimeout(40);
   }
   throw new Error(`Did not receive ${phrase}: ${fixtureError || received.join(', ')}`);
 }
@@ -33,6 +41,16 @@ async function command(input) {
   const since = received.length;
   child.stdin.write(input + '\n');
   await waitFor('done ' + input, { since, exact: true });
+}
+
+async function waitForRestoredCapture(source) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await source.capture(); }
+    catch (error) {
+      if (attempt >= 9 || !['capture-region-occluded', 'window-hidden-or-minimized'].includes(error.message)) throw error;
+      await setTimeout(80);
+    }
+  }
 }
 
 const records = [];
@@ -86,6 +104,8 @@ try {
     records.push({ name: 'window-loss-publishes-gap-and-disarms' });
     console.log(JSON.stringify({ passed: true, target: 'local-WinForms-displaying-known-board-frame', cases: records }, null, 2));
   } else {
+    if (requireMixed) assert.ok(monitorCount >= 2, 'Mixed DPI requires two Windows monitors with different display scales.');
+    let mixedScaleVerified = false;
     source = createWindowsWindowSource({ handle, processId: child.pid, region });
     const frame = await source.capture();
     assert.equal(frame.geometry.foreground, true, 'Fixture must own the foreground for an input test.');
@@ -111,15 +131,26 @@ try {
 
     if (monitorCount >= 2) {
       await command('other-monitor');
+      const oldMonitorRefusal = await source.click(afterMove, choice('old-monitor-before-refresh'));
+      assert.equal(oldMonitorRefusal.performed, false);
+      assert.ok([windowsRegionReselectionRequired, 'click-target-not-current', 'click-deadline-passed'].includes(oldMonitorRefusal.reason),
+        oldMonitorRefusal.reason);
       let other;
       let reselected = false;
       try { other = await source.capture(); }
       catch (error) {
         assert.equal(error.message, windowsRegionReselectionRequired);
+        await command('home-monitor');
         await assert.rejects(source.capture(), { message: windowsRegionReselectionRequired });
+        assert.equal((await source.click(afterMove, choice('moved-back'))).reason, windowsRegionReselectionRequired);
+        await command('other-monitor');
         source.close();
-        source = createWindowsWindowSource({ handle, processId: child.pid, region });
-        other = await source.capture();
+        const { clientWidth, clientHeight, dpi } = await resolveWindowsTarget({ handle, processId: child.pid, region });
+        source = createWindowsWindowSource({ handle, processId: child.pid, region, layout: { clientWidth, clientHeight, dpi } });
+        other = await source.capture().catch(error => {
+          throw new Error(`Fresh monitor selection (${clientWidth}×${clientHeight} at ${dpi} DPI) failed: ${error.message}`, { cause: error });
+        });
+        assert.equal((await source.click(other, choice('new-monitor-before-rearm'))).reason, 'automation-off');
         reselected = true;
       }
       assert.notEqual(other.geometry.version.split(':').at(-1), afterMove.geometry.version.split(':').at(-1));
@@ -128,10 +159,13 @@ try {
         .some(key => other.geometry[key] !== afterMove.geometry[key]));
       if (reselected) source.setAutoEnabled(true);
       assert.equal((await source.click(afterMove, choice('old-monitor'))).reason, 'frame-not-current');
+      assert.equal(received.filter(line => line.startsWith('clicked ')).length, 0);
+      mixedScaleVerified = reselected && afterMove.geometry.monitorScale !== other.geometry.monitorScale;
       records.push({ name: 'monitor-transition-and-old-geometry-refused',
         firstDpi: afterMove.geometry.dpi, secondDpi: other.geometry.dpi, firstScale: afterMove.geometry.monitorScale,
-        secondScale: other.geometry.monitorScale, reselected });
+        secondScale: other.geometry.monitorScale, reselected, oldMonitorRefusal: oldMonitorRefusal.reason, clicksBeforeRearm: 0 });
     }
+    if (requireMixed) assert.ok(mixedScaleVerified, 'Mixed DPI requires two Windows monitors with different display scales.');
 
     const beforeResize = await source.capture();
     await command('resize-client');
@@ -169,7 +203,7 @@ try {
     await command('restore');
     records.push({ name: 'covered-and-minimized-refused' });
 
-    const beforeMutation = await source.capture();
+    const beforeMutation = await waitForRestoredCapture(source);
     await command('mutate');
     assert.equal((await source.click(beforeMutation, choice('changed-tile'))).reason, 'click-frame-pixels-changed');
     await command('restore-tile');
@@ -192,14 +226,15 @@ try {
     assert.equal(action.performed, true, action.reason);
     assert.deepEqual(action.screenPoint, { x: current.geometry.left + tileCenter.x, y: current.geometry.top + tileCenter.y });
     assert.equal(await waitFor('clicked '), 'clicked 120 162');
-    assert.equal((await source.click(await source.capture(), selected)).reason, 'already-clicked');
+    await command('uncover');
+    assert.equal((await source.click(await waitForRestoredCapture(source), selected)).reason, 'already-clicked');
     assert.equal(received.filter(line => line.startsWith('clicked ')).length, 1);
     records.push({ name: 'one-real-click-at-verified-tile-center', action });
 
     await command('close');
     await assert.rejects(source.capture(), /window-identity-changed/);
     records.push({ name: 'closed-window-refused' });
-    console.log(JSON.stringify({ passed: true, target: 'local-WinForms-board', cases: records }, null, 2));
+    console.log(JSON.stringify({ passed: true, target: 'local-WinForms-board', mixedScaleVerified, cases: records }, null, 2));
   }
 } catch (error) {
   console.error(JSON.stringify({ completedCases: records.map(record => record.name), recentFixtureMessages: received.slice(-8) }));

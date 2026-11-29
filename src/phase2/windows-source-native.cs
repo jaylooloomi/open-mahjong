@@ -11,7 +11,7 @@ public static class MahjongWindowsCapture
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X, Y; public Point(int x, int y) { X = x; Y = y; } }
     [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { public int Left, Top, Right, Bottom; }
+    internal struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo { public int Size; public Rect Monitor, Work; public uint Flags; }
     [StructLayout(LayoutKind.Sequential)]
@@ -19,6 +19,7 @@ public static class MahjongWindowsCapture
     [StructLayout(LayoutKind.Sequential)]
     private struct Input { public uint Type; public MouseInput Mouse; }
     private delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
+    private delegate bool EnumMonitorCallback(IntPtr monitor, IntPtr hdc, ref Rect bounds, IntPtr parameter);
 
     [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
@@ -35,11 +36,12 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect coordinates, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo information);
+    [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clipping,
+        EnumMonitorCallback callback, IntPtr parameter);
     [DllImport("shcore.dll")] private static extern int GetScaleFactorForMonitor(IntPtr monitor, out int scale);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
@@ -52,6 +54,7 @@ public static class MahjongWindowsCapture
         public uint processId, dpi;
         public int left, top, width, height, clientWidth, clientHeight, monitorScale;
         public bool foreground;
+        internal Rect desktopBounds;
     }
 
     public sealed class CropLayout
@@ -168,6 +171,26 @@ public static class MahjongWindowsCapture
         return Inspect(handle, expectedProcessId, x, y, width, height, layout, true);
     }
 
+    private static Rect ReadVirtualDesktop(IntPtr selectedMonitor, Rect selectedBounds)
+    {
+        var desktop = new Rect { Left = Int32.MaxValue, Top = Int32.MaxValue, Right = Int32.MinValue, Bottom = Int32.MinValue };
+        var selectedFound = false;
+        var completed = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
+            delegate(IntPtr monitor, IntPtr hdc, ref Rect bounds, IntPtr parameter) {
+                if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) return false;
+                if (monitor == selectedMonitor)
+                    selectedFound = bounds.Left == selectedBounds.Left && bounds.Top == selectedBounds.Top &&
+                        bounds.Right == selectedBounds.Right && bounds.Bottom == selectedBounds.Bottom;
+                desktop.Left = Math.Min(desktop.Left, bounds.Left);
+                desktop.Top = Math.Min(desktop.Top, bounds.Top);
+                desktop.Right = Math.Max(desktop.Right, bounds.Right);
+                desktop.Bottom = Math.Max(desktop.Bottom, bounds.Bottom);
+                return true;
+            }, IntPtr.Zero);
+        if (!completed || !selectedFound) throw new InvalidOperationException("virtual-desktop-unavailable");
+        return desktop;
+    }
+
     private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, CropLayout layout,
         bool checkOcclusion)
     {
@@ -200,6 +223,7 @@ public static class MahjongWindowsCapture
         if (GetScaleFactorForMonitor(monitor, out monitorScale) != 0 || monitorScale <= 0)
             throw new InvalidOperationException("capture-monitor-scale-unavailable");
         if (layout != null) layout.CheckMonitor(monitorScale);
+        var desktop = ReadVirtualDesktop(monitor, info.Monitor);
         // A rectangle intersection can overestimate an irregular overlay. Prefer refusing its pixels.
         for (var above = checkOcclusion ? GetWindow(hwnd, 3) : IntPtr.Zero; above != IntPtr.Zero; above = GetWindow(above, 3))
         {
@@ -213,10 +237,11 @@ public static class MahjongWindowsCapture
         }
         if (layout != null) layout.Accept(client.Right, client.Bottom, dpi, monitorScale);
         return new Region {
-            version = String.Format("{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}:{9}:{10}", handle, processId,
-                origin.X, origin.Y, width, height, client.Right, client.Bottom, dpi, monitorScale, monitor.ToInt64()),
+            version = String.Format("{0}:{1}:{2}:{3}:{4}:{5}:{6}:{7}:{8}:{9}:{10}:{11}:{12}:{13}:{14}", handle, processId,
+                origin.X, origin.Y, width, height, client.Right, client.Bottom, dpi, monitorScale,
+                desktop.Left, desktop.Top, desktop.Right, desktop.Bottom, monitor.ToInt64()),
             left = origin.X, top = origin.Y, width = width, height = height, processId = processId, dpi = dpi,
-            clientWidth = client.Right, clientHeight = client.Bottom, monitorScale = monitorScale,
+            clientWidth = client.Right, clientHeight = client.Bottom, monitorScale = monitorScale, desktopBounds = desktop,
             foreground = GetForegroundWindow() == hwnd
         };
     }
@@ -268,21 +293,22 @@ public static class MahjongWindowsCapture
             throw new InvalidOperationException("click-target-not-current");
         if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
             throw new InvalidOperationException("mouse-button-in-use");
-        var screenLeft = GetSystemMetrics(76);
-        var screenTop = GetSystemMetrics(77);
-        var screenWidth = GetSystemMetrics(78);
-        var screenHeight = GetSystemMetrics(79);
-        if (screenWidth < 1 || screenHeight < 1) throw new InvalidOperationException("virtual-desktop-unavailable");
-        var atX = (int)((2L * (point.X - screenLeft) + 1) * 32768 / screenWidth);
-        var atY = (int)((2L * (point.Y - screenTop) + 1) * 32768 / screenHeight);
+        var current = Inspect(handle, region.processId, cropX, cropY, region.width, region.height, layout, false);
+        if (current.version != region.version || !current.foreground || GetAncestor(WindowFromPoint(point), 2) != hwnd)
+            throw new InvalidOperationException("click-target-not-current");
+        var desktop = current.desktopBounds;
+        var screenWidth = (long)desktop.Right - desktop.Left;
+        var screenHeight = (long)desktop.Bottom - desktop.Top;
+        if (screenWidth > 65536 || screenHeight > 65536 ||
+            point.X < desktop.Left || point.X >= desktop.Right || point.Y < desktop.Top || point.Y >= desktop.Bottom)
+            throw new InvalidOperationException("virtual-desktop-unavailable");
+        var atX = (int)((2 * (point.X - (long)desktop.Left) + 1) * 32768 / screenWidth);
+        var atY = (int)((2 * (point.Y - (long)desktop.Top) + 1) * 32768 / screenHeight);
         var input = new[] {
             new Input { Mouse = new MouseInput { X = atX, Y = atY, Flags = 0xc001 } },
             new Input { Mouse = new MouseInput { Flags = 0x0002 } },
             new Input { Mouse = new MouseInput { Flags = 0x0004 } }
         };
-        var current = Inspect(handle, region.processId, cropX, cropY, region.width, region.height, layout, false);
-        if (current.version != region.version || !current.foreground || GetAncestor(WindowFromPoint(point), 2) != hwnd)
-            throw new InvalidOperationException("click-target-not-current");
         if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
             throw new InvalidOperationException("mouse-button-in-use");
         if (GetTickCount64() >= expectedUntil) throw new InvalidOperationException("click-deadline-passed");
