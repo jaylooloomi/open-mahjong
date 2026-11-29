@@ -14,7 +14,7 @@ const visibleHand = ['1m', '2m', '3m', '5m', '5m', 'E', '7m', '9m', '2p', '3p', 
 
 function sample(timeMs, {
   activeSeat = 'right', hand = visibleHand, rows = [[], [], [], []], melds = {}, countdownSeconds = 5,
-  discardAnimation = null, observation = 'table', settlement = null, actionPrompts = null, delay = 20,
+  discardAnimation = null, observation = 'table', settlement = null, actionPrompts = null, delay = 20, remainingTiles = 66,
 } = {}) {
   const handSlots = hand?.map((tile, i) => ({ id: `hand-${i}`, tile, bounds: [i * 65, 570, 63, 100] })) ?? null;
   return {
@@ -22,7 +22,7 @@ function sample(timeMs, {
     observation: {
       handSlots,
       state: {
-        observation, activeSeat, countdownSeconds, discardAnimation, settlement, actionPrompts, remainingTiles: 66,
+        observation, activeSeat, countdownSeconds, discardAnimation, settlement, actionPrompts, remainingTiles,
         seats: positions.map((position, i) => ({ position, hand: i === 0 ? hand : null, discards: rows[i], melds: melds[position] ?? [], flowers: [] })),
         issues: [],
       },
@@ -139,6 +139,39 @@ test('a confirmed self chi supplies the two hand tiles and expires after the fol
   assert.equal(sameMeldLater.turn.precedingCall, null);
 });
 
+test('a confirmed pon may show advice through its optional ready tray while claim and win trays stay blocked', () => {
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(1, { activeSeat: 'left' }));
+  engine.push(sample(200, { activeSeat: 'left', discardAnimation: { position: 'left', tile: 'P' } }));
+  const afterCall = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['P', 'P', 'P']] } };
+  const buttons = [
+    { label: '吃', enabled: false, kind: 'action' }, { label: '碰', enabled: false, kind: 'action' },
+    { label: '槓', enabled: false, kind: 'action' }, { label: null, enabled: null, kind: 'action' },
+    { label: '胡', enabled: false, kind: 'action' }, { label: '取消', enabled: true, kind: 'control' },
+  ];
+  const tray = { visible: true, layout: 'ready', buttons };
+  assert.equal(engine.push(sample(300, { ...afterCall, actionPrompts: tray,
+    hand: afterCall.hand.with(0, null) })).at(-1).turn.canDiscard, null);
+  const ready = engine.push(sample(350, { ...afterCall, actionPrompts: tray })).at(-1);
+  assert.equal(ready.turn.canDiscard, true);
+  assert.equal(ready.turn.advisoryOnly, true);
+  assert.equal(ready.turn.candidateSlots.length, 14);
+  assert.equal(ready.turn.precedingCall?.type, 'pon');
+  for (const [time, prompt] of [
+    [400, { ...tray, buttons: buttons.with(1, { ...buttons[1], enabled: true }) }],
+    [450, { ...tray, buttons: buttons.with(2, { ...buttons[2], label: null, enabled: null }) }],
+    [500, { ...tray, buttons: buttons.with(4, { ...buttons[4], label: '自摸', enabled: true }) }],
+    [550, { ...tray, buttons: buttons.slice(0, 5) }],
+    [600, { ...tray, layout: null }],
+  ]) {
+    const blocked = engine.push(sample(time, { ...afterCall, actionPrompts: prompt })).at(-1);
+    assert.equal(blocked.turn.canDiscard, false);
+    assert.equal(blocked.turn.candidateSlots, null);
+  }
+  const cold = createPhaseTwoVision(context);
+  assert.equal(cold.push(sample(350, { ...afterCall, actionPrompts: tray })).at(-1).turn.canDiscard, false);
+});
+
 test('a cold attach, unresolved source, or a declaration prompt stays unknown until supported', () => {
   const options = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['P', 'P', 'P']] } };
   const cold = createPhaseTwoVision(context);
@@ -175,6 +208,32 @@ test('a cold attach, unresolved source, or a declaration prompt stays unknown un
   assert.equal(offered.turn.declaredTenpaiUnknownReason, 'no-confirmed-declaration-marker');
 });
 
+test('a proven normal draw clears an ambiguous pre-existing meld, while a possible claim stays unknown', () => {
+  const waiting = visibleHand.slice(0, 13);
+  const melds = { bottom: [['P', 'P', 'P']] };
+  const prior = { activeSeat: null, hand: waiting, melds, remainingTiles: 46 };
+  const next = { activeSeat: 'bottom', hand: [...waiting, 'S'], melds, remainingTiles: 45 };
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(100, prior));
+  const drawn = engine.push(sample(180, next)).at(-1);
+  assert.equal(drawn.turn.canDiscard, true);
+  assert.equal(drawn.turn.precedingCall, null);
+  assert.equal(drawn.turn.precedingCallUnknownReason, null);
+
+  const mismatches = [
+    [next, { ...prior, actionPrompts: { visible: true } }],
+    [{ ...next, remainingTiles: 46 }, prior],
+    [{ ...next, hand: next.hand.with(3, '9p') }, prior],
+    [{ ...next, melds: { bottom: [['E', 'E', 'E']] } }, prior],
+  ];
+  for (const [after, before] of mismatches) {
+    const cold = createPhaseTwoVision(context);
+    cold.push(sample(100, before));
+    const unresolved = cold.push(sample(180, after)).at(-1);
+    assert.equal(unresolved.turn.precedingCallUnknownReason, 'missing-prior-meld-count');
+  }
+});
+
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
 const actual = delivery && existsSync(new URL('../vision-templates.local.json', import.meta.url));
 
@@ -200,6 +259,20 @@ test('the briefly clear opening hand classifies the same after different observa
   assert.deepEqual(read(), baseline);
   for (const frame of lastFrames.toReversed()) recognizePhaseTwoFrame(frame);
   assert.deepEqual(read(), baseline);
+});
+
+test('real second turn holdout frames retain the four of bamboo before its neighbour is discarded', { skip: !actual }, async () => {
+  const expected = '6m 6m 1p 3p 6p 7p 8p 1s 4s 6s 6s N N N P P 2p'.split(' ');
+  const selectedFrames = [876, 922, 949];
+  const checked = [];
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 14670, endMs: 15909 })) {
+    if (!selectedFrames.includes(frame.frameIndex)) continue;
+    const observation = recognizePhaseTwoFrame(frame);
+    assert.equal(observation.state.activeSeat, 'bottom');
+    assert.deepEqual(observation.handSlots.map(slot => slot.tile), expected);
+    checked.push(frame.frameIndex);
+  }
+  assert.deepEqual(checked, selectedFrames);
 });
 
 test('real clip pixels expose hand slots at opening and cold mid-round attach with Phase 1 state fields', { skip: !actual }, async () => {
@@ -240,13 +313,31 @@ test('real clip pixels expose hand slots at opening and cold mid-round attach wi
   assert.equal(firstOwn.turn.precedingCallUnknownReason, null);
 });
 
+test('first-round cold join during the preceding discard recognizes a normal draw in the short fourth window', { skip: !actual }, async () => {
+  const engine = createPhaseTwoVision(context);
+  const checked = [];
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 38033, endMs: 38151 })) {
+    if (![2271, 2274, 2278].includes(frame.frameIndex)) continue;
+    const observation = recognizePhaseTwoFrame(frame);
+    const table = engine.push({ source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 10,
+      geometry: frameGeometry, observation }).at(-1);
+    checked.push(frame.frameIndex);
+    if (frame.frameIndex === 2278) {
+      assert.equal(table.turn.canDiscard, true);
+      assert.equal(table.turn.precedingCallUnknownReason, null);
+      assert.equal(table.turn.candidateSlots.at(-1).tile, 'S');
+    }
+  }
+  assert.deepEqual(checked, [2271, 2274, 2278]);
+});
+
 test('first-round live observations match the discard and settlement oracle without reading its future', { skip: !actual }, async () => {
   const oracle = JSON.parse(readFileSync(new URL('../fixtures/phase-two-round-one.json', import.meta.url), 'utf8'));
   const engine = createPhaseTwoVision(context);
   const discards = new Map();
   const results = [];
   const gaps = [];
-  const ownTurns = new Set();
+  const measuredTurns = new Map();
   const observedPon = [];
   // At 100 ms sampling the two adjacent frames of the late animation may be
   // missed. The settled river must nonetheless identify the one discard.
@@ -263,11 +354,15 @@ test('first-round live observations match the discard and settlement oracle with
       }
       if (message.type === 'gap') gaps.push(message);
       if (message.type === 'settlement') results.push(message);
-      if (message.type === 'table' && message.turn.canDiscard) ownTurns.add(message.turnId);
+      if (message.type === 'table' && message.turn.canDiscard && message.turn.candidateSlots.every(slot => slot.tile !== null)) {
+        const window = oracle.discardWindows.find(({ startFrame, endFrame }) => frame.frameIndex >= startFrame && frame.frameIndex < endFrame);
+        if (window) measuredTurns.set(window.id, message.turnId);
+      }
       if (message.type === 'table' && message.turn.precedingCall?.type === 'pon') observedPon.push(message);
     }
   }
-  assert.equal(ownTurns.size, 6);
+  assert.deepEqual([...measuredTurns.keys()], oracle.discardWindows.map(window => window.id));
+  assert.equal(new Set(measuredTurns.values()).size, oracle.discardWindows.length);
   const opening = oracle.cases.openingDiscard.expectedDiscard;
   const [, openingSource] = oracle.cases.openingDiscard.observations;
   const firstAction = [...discards.values()][0];

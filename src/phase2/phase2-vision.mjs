@@ -26,19 +26,37 @@ function meldCount(seat) {
   return Number.isSafeInteger(seat.visibleMeldGroups) ? seat.visibleMeldGroups : Array.isArray(seat.melds) ? seat.melds.length : null;
 }
 
-function ownTurnSignal(state, observation, geometry) {
+function hasOptionalReadyPrompt(prompt, call) {
+  if (prompt.layout !== 'ready' || call?.result?.type !== 'pon' || !Array.isArray(prompt.buttons)) return false;
+  const actionButtons = prompt.buttons.filter(button => button.kind === 'action');
+  if (actionButtons.length !== 5) return false;
+  const [chi, pon, kong, ready, win] = actionButtons;
+  // In this tray the fourth button is the ready option. A completed pon can
+  // obscure its label while the known claim and win buttons remain disabled.
+  return chi.label === '吃' && chi.enabled === false && pon.label === '碰' && pon.enabled === false &&
+    kong.label === '槓' && kong.enabled === false && win.label === '胡' && win.enabled === false &&
+    (ready.label === '聽' || ready.label === null && ready.enabled === null) &&
+    prompt.buttons.some(button => button.kind === 'control' && button.label === '取消' && button.enabled === true);
+}
+
+function ownTurnSignal(state, observation, geometry, call) {
   if (state.observation !== 'table' || observation.signals?.gap) return { canDiscard: null, candidateSlots: null };
   if (positions.includes(state.activeSeat) && state.activeSeat !== 'bottom') return { canDiscard: false, candidateSlots: null };
-  if (state.actionPrompts?.visible || state.discardAnimation?.position === 'bottom') return { canDiscard: false, candidateSlots: null };
+  const advisoryOnly = state.actionPrompts?.visible === true;
+  if (state.discardAnimation?.position === 'bottom' || advisoryOnly && !hasOptionalReadyPrompt(state.actionPrompts, call)) {
+    return { canDiscard: false, candidateSlots: null };
+  }
   const self = state.seats[0];
   const melds = meldCount(self) ?? 0;
   const slots = observation.handSlots;
   if (state.activeSeat !== 'bottom' || !Array.isArray(slots) || slots.length !== 17 - 3 * melds ||
       !Array.isArray(self.hand) || self.hand.length !== slots.length ||
-      slots.some((slot, index) => marker(slot.tile) !== marker(self.hand[index]) || !validRect(slot.bounds, geometry))) {
+      slots.some((slot, index) => marker(slot.tile) !== marker(self.hand[index]) || !validRect(slot.bounds, geometry) ||
+        advisoryOnly && marker(slot.tile) === null)) {
     return { canDiscard: null, candidateSlots: null };
   }
-  return { canDiscard: true, candidateSlots: slots.map(slot => ({ ...slot, tile: marker(slot.tile) })) };
+  return { canDiscard: true, candidateSlots: slots.map(slot => ({ ...slot, tile: marker(slot.tile) })),
+    ...(advisoryOnly ? { advisoryOnly: true } : {}) };
 }
 
 function createRound(number, discardHistoryComplete) {
@@ -102,6 +120,26 @@ function noteClaim(round, state, now) {
   }
 }
 
+function confirmsDrawAfterUnseenMeld(call, state, own, handSlots, geometry, now) {
+  if (call.unknownReason !== 'missing-prior-meld-count' || !own.melds?.length ||
+      !own.melds.every(group => classifyVisibleGroup(group)) || !Number.isSafeInteger(state.remainingTiles) ||
+      state.actionPrompts?.visible || !Array.isArray(handSlots) ||
+      handSlots.some(slot => marker(slot.tile) === null || !validRect(slot.bounds, geometry))) return false;
+  const waitingCount = 16 - 3 * own.melds.length;
+  const melds = JSON.stringify(own.melds);
+  if (state.activeSeat !== 'bottom' && handSlots.length === waitingCount) {
+    call.beforeDraw = { handSlots, melds, wall: state.remainingTiles, observedAtMs: now };
+    return false;
+  }
+  const previous = call.beforeDraw;
+  // A witnessed draw preserves the full concealed rack and all visible melds,
+  // adds one separate tile slot and consumes one wall tile. A claim does not.
+  return state.activeSeat === 'bottom' && handSlots.length === waitingCount + 1 && previous &&
+    now - previous.observedAtMs <= 300 && previous.wall === state.remainingTiles + 1 && previous.melds === melds &&
+    previous.handSlots.every((slot, index) => slot.id === handSlots[index].id && slot.tile === handSlots[index].tile) &&
+    handSlots.at(-1).bounds[0] > handSlots.at(-2).bounds[0] + handSlots.at(-2).bounds[2];
+}
+
 function noteOwnCall(round, observation, geometry, now) {
   const { state, handSlots } = observation;
   const own = state.seats[0];
@@ -145,6 +183,7 @@ function noteOwnCall(round, observation, geometry, now) {
         call.unknownReason = null;
       }
     }
+    if (call && confirmsDrawAfterUnseenMeld(call, state, own, handSlots, geometry, now)) call = null;
   }
   round.ownCall = call;
 }
@@ -301,8 +340,10 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       noteOwnCall(round, observation, geometry, source.timeMs);
     }
 
-    const turnSignal = ownTurnSignal(state, observation, geometry);
-    if (round?.settled || fresh && round?.resetSinceMs !== null) Object.assign(turnSignal, { canDiscard: null, candidateSlots: null });
+    const visibleCall = board && !round?.settled && state.activeSeat === 'bottom' ? round?.ownCall : null;
+    const turnSignal = round?.settled || fresh && round?.resetSinceMs !== null
+      ? { canDiscard: null, candidateSlots: null }
+      : ownTurnSignal(state, observation, geometry, visibleCall);
     if (round && !round.settled) {
       const activeChanged = positions.includes(state.activeSeat) && state.activeSeat !== 'bottom';
       if (activeChanged || state.discardAnimation?.position === 'bottom') round.turn = null;
@@ -315,7 +356,6 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         round.turn.deadlineAtMs = Math.min(round.turn.deadlineAtMs ?? Infinity, lowerBound);
       }
     }
-    const visibleCall = board && !round?.settled && state.activeSeat === 'bottom' ? round?.ownCall : null;
     const turn = {
       selfSeat: 'bottom', activeSeat: board && positions.includes(state.activeSeat) ? state.activeSeat : null,
       ...turnSignal, eligibleSinceMs: round?.turn?.eligibleSinceMs ?? null,

@@ -55,7 +55,7 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
   function perform(mode, slotId, inputTable) {
     const at = now();
     const key = turnKey(inputTable);
-    if (!current(inputTable, at) || played.has(key) ||
+    if (!current(inputTable, at) || observation.turn.advisoryOnly || inputTable.turn.advisoryOnly || played.has(key) ||
       (mode === 'automatic' && (!autoEnabled || observation.turn.deadlineAtMs === null))) return null;
     const slot = observation.turn.candidateSlots.find(candidate => candidate.id === slotId);
     const legality = advice?.decision.candidates.find(candidate => candidate.slotId === slotId)?.legal;
@@ -76,6 +76,7 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
 
   function scheduleAdvice() {
     if (!autoEnabled || !advice?.decision.recommendedSlotId || pending || !current(advice.inputTable, now()) ||
+      observation.turn.advisoryOnly || advice.inputTable.turn.advisoryOnly ||
       played.has(turnKey(advice.inputTable)) || observation.turn.deadlineAtMs === null) return;
     const item = { ...advice, handle: null };
     pending = item;
@@ -128,6 +129,7 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
         message.observedAtMs < observation.observedAtMs || message.source.timeMs < observation.source.timeMs)) return false;
       if (message.type === 'table') observation = message;
       else if (message.type === 'settlement' || (message.type === 'gap' && message.gap.status === 'open')) observation = null;
+      if (observation?.turn.advisoryOnly) cancel('advisory-only');
       if (advice && !current(advice.inputTable, now())) {
         cancel('observation-changed');
         advice = null;
@@ -159,7 +161,8 @@ export function createPhaseTwoMockController({ now, onChange = () => {}, onActio
       return perform('manual', slotId, observation);
     },
     bindingFor(slotId) {
-      if (!observation || autoEnabled || !current(observation, now()) || played.has(turnKey(observation))) return null;
+      if (!observation || observation.turn.advisoryOnly || autoEnabled || !current(observation, now()) ||
+        played.has(turnKey(observation))) return null;
       const slot = observation.turn.candidateSlots.find(candidate => candidate.id === slotId);
       const legality = advice?.decision.candidates.find(candidate => candidate.slotId === slotId)?.legal;
       if (!slot?.tile || !slot.bounds || legality === 'invalid' || legality === 'unknown') return null;

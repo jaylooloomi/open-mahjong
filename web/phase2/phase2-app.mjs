@@ -19,6 +19,37 @@ export function frameAtMediaTime(frameTimes, mediaTimeMs) {
   return index !== null && Math.abs(frameTimes[index] - mediaTimeMs) <= 2 ? index : null;
 }
 
+// Keep at most one already-presented frame waiting for a decode. When the
+// active decode finishes, the newest observation can run without another callback.
+export function createPresentedFrameQueue(onFrame, onBusy) {
+  const minimumSpacingMs = 30;
+  let latest = null;
+  let busy = false;
+  let lastTimeMs = -Infinity;
+  return {
+    async present(frame) {
+      if (frame.mediaTimeMs - lastTimeMs < minimumSpacingMs) return;
+      latest = frame;
+      if (busy) {
+        onBusy();
+        return;
+      }
+      busy = true;
+      try {
+        while (latest) {
+          const next = latest;
+          latest = null;
+          lastTimeMs = next.mediaTimeMs;
+          await onFrame(next);
+        }
+      } finally {
+        busy = false;
+      }
+    },
+    clear() { latest = null; },
+  };
+}
+
 async function launch(root) {
   const response = await fetch('/phase2-config');
   if (!response.ok) throw new Error('無法取得本機影片設定。');
@@ -37,20 +68,13 @@ async function launch(root) {
     view.setStrategy({ ...status, name: status.styleName, version: status.strategyVersion });
   }
 
-  async function recognize(frame) {
-    const run = active;
-    if (!run || frame.runId !== run.id || frame.mediaTimeMs - run.lastTimeMs < 45) return;
-    if (run.pending) {
-      sampling.busy++;
-      return;
-    }
+  async function recognize(run, frame) {
+    if (active !== run || frame.runId !== run.id) return;
     const frameIndex = frameAtMediaTime(config.frameTimesMs, frame.mediaTimeMs);
     if (frameIndex === null) {
       sampling.missingLocator++;
       return;
     }
-    run.lastTimeMs = frame.mediaTimeMs;
-    run.pending = true;
     sampling.captured++;
     const signal = run.cancel.signal;
     try {
@@ -101,26 +125,29 @@ async function launch(root) {
       if (error.name === 'AbortError') return;
       if (sampling.errors.length < 30) sampling.errors.push(error.message);
       throw error;
-    } finally {
-      run.pending = false;
     }
   }
 
   const view = mountPhaseTwoInterface(root, {
     onRun({ runId, mediaId }) {
       active?.cancel.abort();
-      active = {
-        id: runId, cancel: new AbortController(), lastTimeMs: -Infinity, pending: false, latestTurn: null,
+      active?.frames.clear();
+      const run = {
+        id: runId, cancel: new AbortController(), latestTurn: null,
         strategy: createStrategyRuntime(profile, selectedStyle),
         vision: createPhaseTwoVision({
           runId, mediaId, matchId: mediaId, originalOffsetMs: config.originalOffsetMs,
           originalOffsetFrame: config.originalOffsetFrame,
         }),
       };
+      run.frames = createPresentedFrameQueue(frame => recognize(run, frame), () => sampling.busy++);
+      active = run;
       pendingStyle = null;
       syncStrategy();
     },
-    onFrame: recognize,
+    onFrame(frame) {
+      if (active?.id === frame.runId) return active.frames.present(frame);
+    },
     onStrategyMode({ mode }) {
       active?.strategy.setMode(mode);
       syncStrategy();
@@ -139,6 +166,7 @@ async function launch(root) {
   view.setStyleOptions({ styles: Object.keys(profile.styles), selected: selectedStyle });
   view.video.addEventListener('pause', () => {
     if (!active) return;
+    active.frames.clear();
     active.cancel.abort();
     active.cancel = new AbortController();
   });

@@ -11,7 +11,7 @@ const annotationSource = '3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47
 
 const handReferences = [
   [25, 0, '6m 6m 1p 6p 7p 8p 1s 4s 6s 6s N N N C P P'],
-  [40, 0, '6m 6m 1p 2p 3p 6p 7p 8p 3s 6s 6s N N N P P'],
+  [40, 0, '6m 6m 1p 2p 3p 6p 7p 8p 4s 6s 6s N N N P P'],
   [60, 3, '6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N'],
   [123, 3, '4m 5m 2p 4p 6p 6p 3s 3s 5s 6s N C P'],
   [183, 3, '4m 5m 4p 5p 6p 6p 3s 3s 5s 6s 6s C C'],

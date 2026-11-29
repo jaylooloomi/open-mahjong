@@ -35,9 +35,13 @@ function readTemplates() {
 const TEMPLATES = readTemplates();
 const unpack = entries => entries.map(([label, bytes]) => [label, Buffer.from(bytes, 'base64')]);
 const tiles = unpack(TEMPLATES.tiles);
-// Older locally generated tables included a green 6索 sample labeled 紅中.
-// Omit the mislabeled color signature when using exact live hand recognition.
-const liveHandTiles = tiles.filter(([label, shape]) => label !== 'C' || !shape.includes(3) || shape.includes(2));
+// Preserve compatibility with earlier local profiles in exact hand recognition.
+// The 40-second calibration frame's four of bamboo was once labeled three.
+const oldFourBamboo = 'b350f08bd85fe464a456c66fa0a8753580613b8d8ac2045bb5a55b83207a329c';
+const liveHandTiles = tiles
+  .filter(([label, shape]) => label !== 'C' || !shape.includes(3) || shape.includes(2))
+  .map(([label, shape]) => [label === '3s' && createHash('sha256').update(shape).digest('hex') === oldFourBamboo
+    ? '4s' : label, shape]);
 const digits = unpack(TEMPLATES.digits);
 const winds = unpack(TEMPLATES.winds);
 const terminalGlyphs = unpack(TEMPLATES.terminal);
