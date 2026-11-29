@@ -1,4 +1,4 @@
-import { isWindowsCaptureRegion, openWindowsWindowWorker } from './windows-source.mjs';
+import { isWindowsCaptureRegion, isWindowsWindowHandle, openWindowsWindowWorker } from './windows-source.mjs';
 
 const isPositiveInteger = value => Number.isSafeInteger(value) && value > 0;
 const isProcessId = value => isPositiveInteger(value) && value <= 0xffffffff;
@@ -10,7 +10,7 @@ async function withWorker(worker, resolve) {
 }
 
 function validateTarget(target) {
-  if (!isPositiveInteger(target?.handle) || !isProcessId(target.processId) ||
+  if (!isWindowsWindowHandle(target?.handle) || !isProcessId(target.processId) ||
       !isPositiveInteger(target.clientWidth) || !isPositiveInteger(target.clientHeight) ||
       !isPositiveInteger(target.dpi) || typeof target.title !== 'string') {
     throw new Error('Invalid Windows target metadata.');
@@ -32,8 +32,8 @@ export async function listWindowsTargets({ worker } = {}) {
 /** Resolve the caller's window and region, pinning its process identity before capture starts. */
 export async function resolveWindowsTarget({ title, handle, processId = 0, region, wholeClient = false } = {}, { worker } = {}) {
   const byTitle = title !== undefined;
-  if (byTitle ? typeof title !== 'string' || !title.trim() || handle !== undefined : !isPositiveInteger(handle)) {
-    throw new TypeError('Provide one exact window title or a positive window handle.');
+  if (byTitle ? typeof title !== 'string' || !title.trim() || handle !== undefined : !isWindowsWindowHandle(handle)) {
+    throw new TypeError('Provide one exact window title or a nonzero window handle.');
   }
   if (processId !== 0 && !isProcessId(processId)) throw new TypeError('Invalid Windows process ID.');
   if (typeof wholeClient !== 'boolean' || (wholeClient ? region !== undefined : !isWindowsCaptureRegion(region))) {

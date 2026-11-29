@@ -6,8 +6,8 @@ import { chooseWindowsTarget } from './windows-target-picker.mjs';
 const usage = `npm run phase2:dashboard -- [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
   不指定視窗即開啟框選工具。
   --list-windows 可列出可選視窗。
-  --title <完整視窗標題> 或 --handle <HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
-  --handle <HWND> 可加 --process-id <PID> 核對視窗程序。`;
+  --title <完整視窗標題> 或 --handle=<HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
+  --handle=<HWND> 可加 --process-id <PID> 核對視窗程序。`;
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
   title: { type: 'string' }, 'whole-client': { type: 'boolean' }, 'list-windows': { type: 'boolean' },

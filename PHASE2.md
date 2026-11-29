@@ -79,7 +79,7 @@ Windows 本機開啟一個受控牌桌視窗後，可先列出視窗控制代碼
 
 ```powershell
 Get-Process | Where-Object MainWindowHandle -ne 0 | Select-Object Id, MainWindowHandle, MainWindowTitle
-npm run phase2:window -- --handle <HWND> --process-id <PID> --region <x,y,寬,高> --profile-source <原片.mp4>
+npm run phase2:window -- --handle=<HWND> --process-id <PID> --region <x,y,寬,高> --profile-source <原片.mp4>
 ```
 
 區域座標以指定視窗的用戶端原點為準，單位是實體像素。命令預設只輸出讀牌、事件與建議。明確加 `--auto-click` 才會嘗試點牌，Ctrl+C 停止。點牌會重新核對視窗、前景、牌框、畫面像素、有效期限及回合去重。辨識提示仍在畫面、遮蔽、最小化、視窗關閉或畫面改變時，會拒絕或停止點牌。
@@ -94,7 +94,7 @@ npm run phase2:window -- --handle <HWND> --process-id <PID> --region <x,y,寬,�
 
 `npm run phase2:dashboard -- --profile-source "<原片.mp4>"` 會開啟 Windows 框選工具。將要讀取的牌桌移到單一螢幕並切到前景，按 **Ctrl + Shift + F8**，拖曳框住整個牌桌，再按 **Enter**。按 **Esc** 回到選擇畫面。工具以實體像素記錄選區，框選時牌桌視窗移動或改變大小會要求重新框選。
 
-可用 `npm run phase2:dashboard -- --list-windows` 列出可選的視窗中繼資料。知道完整視窗標題時，用 `--title "<完整視窗標題>" --region <x,y,寬,高>`。牌桌鋪滿視窗用戶端區域時可改用 `--whole-client`。也可沿用 `--handle <HWND> --process-id <PID> --region <x,y,寬,高>`。相同標題有多個視窗時，用 HWND 指定。
+可用 `npm run phase2:dashboard -- --list-windows` 列出可選的視窗中繼資料。知道完整視窗標題時，用 `--title "<完整視窗標題>" --region <x,y,寬,高>`。牌桌鋪滿視窗用戶端區域時可改用 `--whole-client`。相同標題有多個視窗時，用 `--handle=<HWND> --process-id <PID> --region <x,y,寬,高>` 指定，照清單上的代號輸入並保留負號。
 
 開啟終端顯示的本機網址，預設為 `http://127.0.0.1:43183/`。可把面板放在目標視窗旁或放到另一個螢幕。面板用實際擷取的影像顯示倒數、完整候選、風險和牌旁標記。自動點擊由面板開關控制，啟用後需讓目標視窗回到前景。暫停、關閉控制頁、連線中斷或目標無法擷取時會停止代點，重新開啟仍從建議模式開始。
 

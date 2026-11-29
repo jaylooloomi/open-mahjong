@@ -8,7 +8,7 @@ import { decision, table } from '../fixtures/phase-two-contract.mjs';
 const crop = { x: 20, y: 40, width: 5, height: 4 };
 const action = { runId: 'r', matchId: 'm', roundId: 'g', turnId: 't', tile: 'F', bounds: [2, 1, 2, 2], deadlineAtMs: 2500 };
 
-function createFixture(failure = [], layout) {
+function createFixture(failure = [], layout, handle = 123) {
   let now = 1000;
   const sent = [];
   const pixels = Buffer.alloc(crop.width * crop.height * 3, 123);
@@ -24,8 +24,20 @@ function createFixture(failure = [], layout) {
     close() {},
   };
   return { sent, pixels, advance: delay => { now += delay; },
-    source: createWindowsWindowSource({ handle: 123, region: crop, layout, worker, now: () => now }) };
+    source: createWindowsWindowSource({ handle, region: crop, layout, worker, now: () => now }) };
 }
+
+test('passes a signed native HWND to capture and input without changing its identity', async () => {
+  const handle = -2147418112;
+  const { source, sent } = createFixture([], undefined, handle);
+  try {
+    const frame = await source.capture();
+    source.setAutoEnabled(true);
+    assert.equal(frame.handle, handle);
+    assert.equal((await source.click(frame, action)).performed, true);
+    assert.deepEqual(sent.map(command => [command.op, command.handle]), [['capture', handle], ['click', handle]]);
+  } finally { source.close(); }
+});
 
 test('Windows input requires opt-in, the same freshly captured frame, and one action per turn', async () => {
   const { source, pixels, sent } = createFixture();

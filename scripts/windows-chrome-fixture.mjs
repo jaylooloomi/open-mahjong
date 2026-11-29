@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
 
 const powershell = join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
 
@@ -22,7 +23,7 @@ Get-Process -Name chrome -ErrorAction SilentlyContinue |
 `);
   if (!found) return null;
   const { Id: processId, MainWindowHandle: handle } = JSON.parse(found);
-  if (!Number.isSafeInteger(handle) || handle < 1 || !Number.isSafeInteger(processId) || processId < 1) {
+  if (!isWindowsWindowHandle(handle) || !Number.isSafeInteger(processId) || processId < 1) {
     throw new Error('Exactly one distinctly titled Chrome test window is required.');
   }
   return { handle, processId };

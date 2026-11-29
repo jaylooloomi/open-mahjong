@@ -289,7 +289,7 @@ try {
   } else {
 
     const cli = fileURLToPath(new URL('./phase2-window.mjs', import.meta.url));
-    cliProcess = spawn(process.execPath, [cli, '--handle', String(handle), '--process-id', String(processId),
+    cliProcess = spawn(process.execPath, [cli, `--handle=${handle}`, '--process-id', String(processId),
       '--region', [crop.x, crop.y, crop.width, crop.height].join(','), '--frames', '6', '--auto-click'], { windowsHide: true });
     let stderr = '';
     const records = [];

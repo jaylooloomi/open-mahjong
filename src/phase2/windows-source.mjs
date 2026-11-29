@@ -20,6 +20,11 @@ const refusedBeforeInput = new Set([
   'capture-monitor-scale-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
 ]);
 
+export function isWindowsWindowHandle(value) {
+  // Win32 returns an opaque IntPtr; ToInt64 can preserve a negative sign.
+  return Number.isSafeInteger(value) && value !== 0;
+}
+
 export function isWindowsCaptureRegion(region) {
   return Boolean(region && ['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) &&
     region.width > 0 && region.height > 0 && region.width * region.height <= 4200000);
@@ -87,7 +92,7 @@ export function openWindowsWindowWorker() {
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
 export function createWindowsWindowSource({ handle, region, processId = 0, layout,
   now = () => performance.now(), worker, recordActionIntent } = {}) {
-  if (!validInteger(handle) || handle === 0 || !validInteger(processId) || processId > 0xffffffff ||
+  if (!isWindowsWindowHandle(handle) || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
   }

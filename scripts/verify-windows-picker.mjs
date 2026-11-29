@@ -101,10 +101,10 @@ try {
   const { stdout } = await run(process.execPath, [dashboardFile, '--list-windows'], { windowsHide: true, timeout: 12000 });
   assert.ok(JSON.parse(stdout).some(target => target.handle === handle && target.processId === board.pid));
   await verifyLaunch(['--title', verified.title, '--whole-client']);
-  await verifyLaunch(['--handle', String(handle), '--process-id', String(board.pid), '--region', '10,20,250,155']);
+  await verifyLaunch([`--handle=${handle}`, '--process-id', String(board.pid), '--region', '10,20,250,155']);
   assert.ok(!messages.some(line => line.startsWith('clicked ')), 'Selection must not click through to the board.');
   console.log(JSON.stringify({ passed: true, isolatedWindow: true, region: selected.region, cancelledWithNoSelection: true,
-    metadataListing: true, titleLaunch: true, legacyLaunch: true }, null, 2));
+    metadataListing: true, titleLaunch: true, legacyLaunch: true, signedHandleObserved: handle < 0 }, null, 2));
 } finally {
   lines.close();
   if (board.exitCode === null) board.kill();

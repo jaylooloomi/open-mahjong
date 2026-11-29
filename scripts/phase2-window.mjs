@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { setTimeout } from 'node:timers/promises';
+import { isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
 
-const usage = 'node scripts/phase2-window.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--frames <n>] [--auto-click]';
+const usage = 'node scripts/phase2-window.mjs --handle=<HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--frames <n>] [--auto-click]';
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
   'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, frames: { type: 'string' },
@@ -15,7 +16,7 @@ if (values.help) {
   const handle = Number(values.handle);
   const processId = values['process-id'] ? Number(values['process-id']) : 0;
   const frames = values.frames === undefined ? Infinity : Number(values.frames);
-  if (!values.region || !/^\d+,\d+,\d+,\d+$/u.test(values.region) || !Number.isSafeInteger(handle) || handle <= 0 ||
+  if (!values.region || !/^\d+,\d+,\d+,\d+$/u.test(values.region) || !isWindowsWindowHandle(handle) ||
       values.frames !== undefined && (!Number.isSafeInteger(frames) || frames < 1)) throw new Error(usage);
   const [x, y, width, height] = values.region.split(',').map(Number);
   if (values['profile-source']) {

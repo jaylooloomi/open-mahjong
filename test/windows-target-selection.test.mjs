@@ -58,6 +58,18 @@ test('resolves an explicit handle with a whole-client rectangle in physical pixe
   assert.deepEqual(calls, [{ op: 'describe-target', handle: first.handle, processId: 0 }]);
 });
 
+test('keeps a signed native HWND unchanged from enumeration and explicit selection', async () => {
+  const signed = { ...first, handle: -2147418112 };
+  const { calls, worker } = fixture([signed]);
+  assert.deepEqual(await listWindowsTargets({ worker }), [signed]);
+  assert.deepEqual(await resolveWindowsTarget({ title: signed.title, region: crop }, { worker }), { ...signed, region: crop });
+  assert.deepEqual(await resolveWindowsTarget({ handle: signed.handle, processId: signed.processId, region: crop }, { worker }),
+    { ...signed, region: crop });
+  assert.deepEqual(calls.slice(-2), Array.from({ length: 2 }, () => ({
+    op: 'describe-target', handle: signed.handle, processId: signed.processId,
+  })));
+});
+
 test('rejects invalid or competing selectors and region options before consulting Windows', async () => {
   const { calls, worker } = fixture([first]);
   for (const options of [
