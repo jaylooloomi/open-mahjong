@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
 
 if (process.platform !== 'win32' || !process.argv[2])
-  throw new Error('On interactive Windows run: node scripts/verify-windows-canvas.mjs <known-opening-frame.png>');
+  throw new Error('On interactive Windows run: node scripts/verify-windows-canvas.mjs <known-opening-frame.png> [--dashboard <screenshot.png>]');
+const dashboardScreenshot = process.argv[3] === '--dashboard' && process.argv[4] ? resolve(process.argv[4]) : null;
 const require = createRequire(import.meta.url);
 const bundled = join(process.env.USERPROFILE, '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const { chromium } = require(process.env.OPEN_MAHJONG_PLAYWRIGHT || bundled);
@@ -34,6 +35,7 @@ const image = new Image();
 const context = board.getContext('2d');
 window.inputAt = [];
 window.paintBoard = async () => { image.src = '/board.png'; await image.decode(); context.drawImage(image,0,0); };
+window.clearBoard = () => context.clearRect(0,0,board.width,board.height);
 board.addEventListener('mousedown', event => {
   inputAt.push({ x: event.offsetX, y: event.offsetY, trusted: event.isTrusted });
 });
@@ -76,6 +78,105 @@ function findCanvasOrigin(frame) {
   throw new Error('Windows screen RGB did not contain the controlled crop marker.');
 }
 
+async function verifyDashboard(page, { handle, processId, crop }) {
+  const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
+  const startDashboard = () => serveWindowsDashboard({ handle, processId, region: crop, port: 0 });
+  let dashboard, observer;
+  try {
+    observer = await chromium.launch({ executablePath: chrome, headless: true });
+    async function openViewer() {
+      const viewer = await observer.newPage({ viewport: { width: 1380, height: 1080 } });
+      let address;
+      viewer.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/stream') {
+          url.pathname = '/control';
+          address = url;
+        }
+      });
+      await viewer.goto(dashboard.url);
+      await viewer.waitForFunction(() => !document.getElementById('auto').disabled);
+      assert.ok(address);
+      return { viewer, address };
+    }
+    dashboard = await startDashboard();
+    const { viewer: preview, address } = await openViewer();
+    const denied = await fetch(address, {
+      method: 'POST', headers: { Origin: 'https://not-local.invalid', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: 'auto', enabled: true }),
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(await preview.locator('#auto').isChecked(), false);
+    const displayStartedAt = performance.now();
+    await page.evaluate(() => window.paintBoard());
+    const observed = await preview.waitForFunction(() => {
+      const rows = document.querySelectorAll('#candidates tr[data-slot-id]');
+      const marker = document.querySelector('#markers [data-recommended]');
+      if (rows.length !== 17 || !marker || document.querySelectorAll('#markers [data-slot-id]').length !== 17) return null;
+      const resolved = getComputedStyle(marker);
+      const marked = marker.getBoundingClientRect();
+      const board = document.getElementById('board').getBoundingClientRect();
+      return { recommendation: document.getElementById('recommendation').textContent,
+        countdown: document.getElementById('countdown').textContent, risk: rows[0].cells[2].textContent,
+        finalRowFits: rows[16].getBoundingClientRect().bottom <= document.querySelector('.native-comparison').getBoundingClientRect().bottom + 1,
+        callout: marker.textContent, border: resolved.borderLeftWidth, color: resolved.borderLeftColor,
+        dx: Math.abs(marked.x - board.x - 7 / 1150 * board.width), dy: Math.abs(marked.y - board.y - 568 / 720 * board.height) };
+    }, null, { timeout: 5000 });
+    const displayLatencyMs = performance.now() - displayStartedAt;
+    assert.ok(displayLatencyMs < 5000);
+    await preview.screenshot({ path: dashboardScreenshot, animations: 'disabled' });
+    const appearance = await observed.jsonValue();
+    assert.match(appearance.recommendation, /6萬/u);
+    assert.match(appearance.countdown, /3 秒/u);
+    assert.match(appearance.risk, /未知/u);
+    assert.match(appearance.callout, /推薦 · 未知/u);
+    assert.equal(appearance.border, '3px');
+    assert.equal(appearance.color, 'rgb(255, 225, 92)');
+    assert.ok(appearance.finalRowFits && appearance.dx < 2 && appearance.dy < 2);
+    assert.deepEqual(await page.evaluate(() => window.inputAt), []);
+    await preview.close();
+    await dashboard.close();
+
+    await page.evaluate(() => window.clearBoard());
+    dashboard = await startDashboard();
+    const { viewer } = await openViewer();
+    const auto = viewer.locator('#auto');
+    assert.equal(await auto.isChecked(), false);
+    await auto.check();
+    await viewer.waitForFunction(() => document.getElementById('control-status').textContent.startsWith('已開啟'));
+    assert.deepEqual(await page.evaluate(() => window.inputAt), []);
+    await page.evaluate(() => window.paintBoard());
+    await viewer.waitForFunction(() => document.getElementById('action').textContent.includes('6萬'));
+    assert.deepEqual(await page.evaluate(() => window.inputAt), [{ x: 39, y: 618, trusted: true }]);
+
+    await viewer.locator('#pause').click();
+    await viewer.waitForFunction(() => document.getElementById('state').textContent === '擷取已暫停' &&
+      !document.getElementById('auto').checked && document.getElementById('auto').disabled &&
+      !document.querySelector('#candidates tr[data-slot-id]'));
+    await viewer.locator('#pause').click();
+    await viewer.waitForFunction(() => !document.getElementById('auto').disabled);
+    assert.equal(await auto.isChecked(), false);
+    await auto.check();
+    await viewer.waitForFunction(() => document.getElementById('control-status').textContent.startsWith('已開啟'));
+    await viewer.close();
+    const { viewer: reopened } = await openViewer();
+    assert.equal(await reopened.locator('#auto').isChecked(), false);
+    assert.deepEqual(await page.evaluate(() => window.inputAt), [{ x: 39, y: 618, trusted: true }]);
+    await reopened.locator('#auto').check();
+    await page.close();
+    await reopened.waitForFunction(() => document.getElementById('state').dataset.status === 'blocked' &&
+      document.getElementById('auto').disabled && !document.getElementById('auto').checked &&
+      !document.querySelector('#markers [data-slot-id]'));
+    console.log(JSON.stringify({ passed: true, target: 'controlled local visible Chrome Canvas',
+      candidates: 17, markers: 17, recommendation: '6m', countdown: 3, riskWhenUnseen: 'unknown', nativeClicks: 1,
+      defaultOff: true, pausedOff: true, closedAndReopenedOff: true, windowLostOff: true, foreignOriginDenied: true,
+      displayLatencyMs, screenshot: dashboardScreenshot }, null, 2));
+  } finally {
+    await observer?.close();
+    await dashboard?.close();
+  }
+}
+
 let browser, capture, cliProcess;
 try {
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
@@ -92,52 +193,56 @@ try {
   const crop = findCanvasOrigin(frame);
   capture.close();
   capture = null;
+  if (dashboardScreenshot) {
+    await verifyDashboard(page, { handle, processId, crop });
+  } else {
 
-  const cli = fileURLToPath(new URL('./phase2-window.mjs', import.meta.url));
-  cliProcess = spawn(process.execPath, [cli, '--handle', String(handle), '--process-id', String(processId),
-    '--region', [crop.x, crop.y, crop.width, crop.height].join(','), '--frames', '6', '--auto-click'], { windowsHide: true });
-  let stderr = '';
-  const records = [];
-  cliProcess.stderr.setEncoding('utf8').on('data', value => { stderr += value; });
-  const exit = new Promise(resolve => {
-    cliProcess.once('error', error => resolve({ error }));
-    cliProcess.once('close', code => resolve({ code }));
-  });
-  for await (const line of createInterface({ input: cliProcess.stdout, crlfDelay: Infinity })) {
-    const record = JSON.parse(line);
-    records.push(record);
-    if (records.length === 1) {
-      assert.equal(record.blocked, null);
-      assert.equal(record.decision, null);
-      await page.evaluate(() => window.paintBoard());
+    const cli = fileURLToPath(new URL('./phase2-window.mjs', import.meta.url));
+    cliProcess = spawn(process.execPath, [cli, '--handle', String(handle), '--process-id', String(processId),
+      '--region', [crop.x, crop.y, crop.width, crop.height].join(','), '--frames', '6', '--auto-click'], { windowsHide: true });
+    let stderr = '';
+    const records = [];
+    cliProcess.stderr.setEncoding('utf8').on('data', value => { stderr += value; });
+    const exit = new Promise(resolve => {
+      cliProcess.once('error', error => resolve({ error }));
+      cliProcess.once('close', code => resolve({ code }));
+    });
+    for await (const line of createInterface({ input: cliProcess.stdout, crlfDelay: Infinity })) {
+      const record = JSON.parse(line);
+      records.push(record);
+      if (records.length === 1) {
+        assert.equal(record.blocked, null);
+        assert.equal(record.decision, null);
+        await page.evaluate(() => window.paintBoard());
+      }
     }
+    const { error, code } = await exit;
+    if (error) throw error;
+    assert.equal(code, 0, stderr);
+    assert.equal(records.length, 6);
+    const decision = records.find(record => record.decision?.recommendedSlotId);
+    assert.ok(decision, 'CLI did not issue a complete recommendation from the actual Canvas.');
+    assert.equal(decision.decision.candidates.length, 17);
+    assert.ok(decision.decision.candidates.every(candidate => candidate.tile));
+    const latency = decision.decision.computedAtMs - decision.turn.eligibleSinceMs;
+    assert.ok(latency < 5000);
+    const clicks = records.filter(record => record.action?.performed);
+    assert.equal(clicks.length, 1, JSON.stringify(records.map(record => record.blocked ?? record.action?.reason ?? 'none')));
+    const selected = clicks[0].turn.candidateSlots.find(slot => slot.id === clicks[0].decision.recommendedSlotId);
+    assert.equal(clicks[0].action.tile, selected.tile);
+    const [x, y, width, height] = selected.bounds;
+    const event = { x: x + Math.floor(width / 2), y: y + Math.floor(height / 2), trusted: true };
+    const browserClicks = await page.evaluate(() => window.inputAt);
+    assert.deepEqual(browserClicks, [event]);
+    const cdp = await browser.browser()?.newBrowserCDPSession();
+    const browserGraphics = cdp ? (await cdp.send('SystemInfo.getInfo')).gpu.featureStatus : null;
+    await cdp?.detach();
+    console.log(JSON.stringify({ passed: true, target: 'controlled local visible Chrome Canvas', crop,
+      imageSha256: createHash('sha256').update(image).digest('hex'), candidateCount: 17, latencyMs: latency,
+      recommended: selected.tile, sourceWindowDpi: frame.geometry.dpi, browserClicks,
+      browserGraphics: { canvas2d: browserGraphics?.['2d_canvas'] ?? null,
+        compositing: browserGraphics?.gpu_compositing ?? null } }, null, 2));
   }
-  const { error, code } = await exit;
-  if (error) throw error;
-  assert.equal(code, 0, stderr);
-  assert.equal(records.length, 6);
-  const decision = records.find(record => record.decision?.recommendedSlotId);
-  assert.ok(decision, 'CLI did not issue a complete recommendation from the actual Canvas.');
-  assert.equal(decision.decision.candidates.length, 17);
-  assert.ok(decision.decision.candidates.every(candidate => candidate.tile));
-  const latency = decision.decision.computedAtMs - decision.turn.eligibleSinceMs;
-  assert.ok(latency < 5000);
-  const clicks = records.filter(record => record.action?.performed);
-  assert.equal(clicks.length, 1, JSON.stringify(records.map(record => record.blocked ?? record.action?.reason ?? 'none')));
-  const selected = clicks[0].turn.candidateSlots.find(slot => slot.id === clicks[0].decision.recommendedSlotId);
-  assert.equal(clicks[0].action.tile, selected.tile);
-  const [x, y, width, height] = selected.bounds;
-  const event = { x: x + Math.floor(width / 2), y: y + Math.floor(height / 2), trusted: true };
-  const browserClicks = await page.evaluate(() => window.inputAt);
-  assert.deepEqual(browserClicks, [event]);
-  const cdp = await browser.browser()?.newBrowserCDPSession();
-  const browserGraphics = cdp ? (await cdp.send('SystemInfo.getInfo')).gpu.featureStatus : null;
-  await cdp?.detach();
-  console.log(JSON.stringify({ passed: true, target: 'controlled local visible Chrome Canvas', crop,
-    imageSha256: createHash('sha256').update(image).digest('hex'), candidateCount: 17, latencyMs: latency,
-    recommended: selected.tile, sourceWindowDpi: frame.geometry.dpi, browserClicks,
-    browserGraphics: { canvas2d: browserGraphics?.['2d_canvas'] ?? null,
-      compositing: browserGraphics?.gpu_compositing ?? null } }, null, 2));
 } finally {
   capture?.close();
   if (cliProcess?.exitCode === null) cliProcess.kill();
