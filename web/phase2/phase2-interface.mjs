@@ -263,7 +263,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
     const recommended = table?.turn.candidateSlots?.find(slot => slot.id === advice?.recommendedSlotId);
     item('auto').checked = value.autoEnabled;
     item('strategy-mode').value = strategy.mode;
-    text('status', currentStatus);
+    text('status', live && table.turn.advisoryOnly ? '聽牌選項仍在畫面上。這一手提供建議，等選項關閉再啟用模擬點牌。' : currentStatus);
     text('strategy', `${strategy.name} · ${modeLabels[strategy.mode]}`);
     text('strategy-reason', strategy.reason ?? '等待策略。');
     const nextMode = modeLabels[strategy.nextMode];

@@ -26,19 +26,37 @@ function meldCount(seat) {
   return Number.isSafeInteger(seat.visibleMeldGroups) ? seat.visibleMeldGroups : Array.isArray(seat.melds) ? seat.melds.length : null;
 }
 
-function ownTurnSignal(state, observation, geometry) {
+function hasOptionalReadyPrompt(prompt, call) {
+  if (prompt.layout !== 'ready' || call?.result?.type !== 'pon' || !Array.isArray(prompt.buttons)) return false;
+  const actionButtons = prompt.buttons.filter(button => button.kind === 'action');
+  if (actionButtons.length !== 5) return false;
+  const [chi, pon, kong, ready, win] = actionButtons;
+  // In this tray the fourth button is the ready option. A completed pon can
+  // obscure its label while the known claim and win buttons remain disabled.
+  return chi.label === '吃' && chi.enabled === false && pon.label === '碰' && pon.enabled === false &&
+    kong.label === '槓' && kong.enabled === false && win.label === '胡' && win.enabled === false &&
+    (ready.label === '聽' || ready.label === null && ready.enabled === null) &&
+    prompt.buttons.some(button => button.kind === 'control' && button.label === '取消' && button.enabled === true);
+}
+
+function ownTurnSignal(state, observation, geometry, call) {
   if (state.observation !== 'table' || observation.signals?.gap) return { canDiscard: null, candidateSlots: null };
   if (positions.includes(state.activeSeat) && state.activeSeat !== 'bottom') return { canDiscard: false, candidateSlots: null };
-  if (state.actionPrompts?.visible || state.discardAnimation?.position === 'bottom') return { canDiscard: false, candidateSlots: null };
+  const advisoryOnly = state.actionPrompts?.visible === true;
+  if (state.discardAnimation?.position === 'bottom' || advisoryOnly && !hasOptionalReadyPrompt(state.actionPrompts, call)) {
+    return { canDiscard: false, candidateSlots: null };
+  }
   const self = state.seats[0];
   const melds = meldCount(self) ?? 0;
   const slots = observation.handSlots;
   if (state.activeSeat !== 'bottom' || !Array.isArray(slots) || slots.length !== 17 - 3 * melds ||
       !Array.isArray(self.hand) || self.hand.length !== slots.length ||
-      slots.some((slot, index) => marker(slot.tile) !== marker(self.hand[index]) || !validRect(slot.bounds, geometry))) {
+      slots.some((slot, index) => marker(slot.tile) !== marker(self.hand[index]) || !validRect(slot.bounds, geometry) ||
+        advisoryOnly && marker(slot.tile) === null)) {
     return { canDiscard: null, candidateSlots: null };
   }
-  return { canDiscard: true, candidateSlots: slots.map(slot => ({ ...slot, tile: marker(slot.tile) })) };
+  return { canDiscard: true, candidateSlots: slots.map(slot => ({ ...slot, tile: marker(slot.tile) })),
+    ...(advisoryOnly ? { advisoryOnly: true } : {}) };
 }
 
 function createRound(number, discardHistoryComplete) {
@@ -301,8 +319,10 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       noteOwnCall(round, observation, geometry, source.timeMs);
     }
 
-    const turnSignal = ownTurnSignal(state, observation, geometry);
-    if (round?.settled || fresh && round?.resetSinceMs !== null) Object.assign(turnSignal, { canDiscard: null, candidateSlots: null });
+    const visibleCall = board && !round?.settled && state.activeSeat === 'bottom' ? round?.ownCall : null;
+    const turnSignal = round?.settled || fresh && round?.resetSinceMs !== null
+      ? { canDiscard: null, candidateSlots: null }
+      : ownTurnSignal(state, observation, geometry, visibleCall);
     if (round && !round.settled) {
       const activeChanged = positions.includes(state.activeSeat) && state.activeSeat !== 'bottom';
       if (activeChanged || state.discardAnimation?.position === 'bottom') round.turn = null;
@@ -315,7 +335,6 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         round.turn.deadlineAtMs = Math.min(round.turn.deadlineAtMs ?? Infinity, lowerBound);
       }
     }
-    const visibleCall = board && !round?.settled && state.activeSeat === 'bottom' ? round?.ownCall : null;
     const turn = {
       selfSeat: 'bottom', activeSeat: board && positions.includes(state.activeSeat) ? state.activeSeat : null,
       ...turnSignal, eligibleSinceMs: round?.turn?.eligibleSinceMs ?? null,

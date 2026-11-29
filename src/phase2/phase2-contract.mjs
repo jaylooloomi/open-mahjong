@@ -44,6 +44,8 @@ function validateTable(message) {
     nullable(turn.deadlineAtMs, value => isTime(value) &&
       (turn.eligibleSinceMs === null || value >= turn.eligibleSinceMs)) &&
     nullable(turn.countdownSeconds, isIndex), 'Invalid turn observations or timing.');
+  requireField(turn.advisoryOnly === undefined || typeof turn.advisoryOnly === 'boolean' &&
+    (turn.advisoryOnly === false || turn.canDiscard === true), 'Only observed discard opportunities may be advisory-only.');
   requireField(turn.canDiscard !== true || (roundId !== null && turnId !== null &&
     turn.selfSeat === turn.activeSeat && turn.eligibleSinceMs !== null),
   'A visible discard opportunity needs its round, turn, self seat, and first eligible time.');

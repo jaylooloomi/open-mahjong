@@ -139,6 +139,39 @@ test('a confirmed self chi supplies the two hand tiles and expires after the fol
   assert.equal(sameMeldLater.turn.precedingCall, null);
 });
 
+test('a confirmed pon may show advice through its optional ready tray while claim and win trays stay blocked', () => {
+  const engine = createPhaseTwoVision(context);
+  engine.push(sample(1, { activeSeat: 'left' }));
+  engine.push(sample(200, { activeSeat: 'left', discardAnimation: { position: 'left', tile: 'P' } }));
+  const afterCall = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['P', 'P', 'P']] } };
+  const buttons = [
+    { label: '吃', enabled: false, kind: 'action' }, { label: '碰', enabled: false, kind: 'action' },
+    { label: '槓', enabled: false, kind: 'action' }, { label: null, enabled: null, kind: 'action' },
+    { label: '胡', enabled: false, kind: 'action' }, { label: '取消', enabled: true, kind: 'control' },
+  ];
+  const tray = { visible: true, layout: 'ready', buttons };
+  assert.equal(engine.push(sample(300, { ...afterCall, actionPrompts: tray,
+    hand: afterCall.hand.with(0, null) })).at(-1).turn.canDiscard, null);
+  const ready = engine.push(sample(350, { ...afterCall, actionPrompts: tray })).at(-1);
+  assert.equal(ready.turn.canDiscard, true);
+  assert.equal(ready.turn.advisoryOnly, true);
+  assert.equal(ready.turn.candidateSlots.length, 14);
+  assert.equal(ready.turn.precedingCall?.type, 'pon');
+  for (const [time, prompt] of [
+    [400, { ...tray, buttons: buttons.with(1, { ...buttons[1], enabled: true }) }],
+    [450, { ...tray, buttons: buttons.with(2, { ...buttons[2], label: null, enabled: null }) }],
+    [500, { ...tray, buttons: buttons.with(4, { ...buttons[4], label: '自摸', enabled: true }) }],
+    [550, { ...tray, buttons: buttons.slice(0, 5) }],
+    [600, { ...tray, layout: null }],
+  ]) {
+    const blocked = engine.push(sample(time, { ...afterCall, actionPrompts: prompt })).at(-1);
+    assert.equal(blocked.turn.canDiscard, false);
+    assert.equal(blocked.turn.candidateSlots, null);
+  }
+  const cold = createPhaseTwoVision(context);
+  assert.equal(cold.push(sample(350, { ...afterCall, actionPrompts: tray })).at(-1).turn.canDiscard, false);
+});
+
 test('a cold attach, unresolved source, or a declaration prompt stays unknown until supported', () => {
   const options = { activeSeat: 'bottom', hand: visibleHand.slice(0, 14), melds: { bottom: [['P', 'P', 'P']] } };
   const cold = createPhaseTwoVision(context);
@@ -202,6 +235,20 @@ test('the briefly clear opening hand classifies the same after different observa
   assert.deepEqual(read(), baseline);
 });
 
+test('real second turn holdout frames retain the four of bamboo before its neighbour is discarded', { skip: !actual }, async () => {
+  const expected = '6m 6m 1p 3p 6p 7p 8p 1s 4s 6s 6s N N N P P 2p'.split(' ');
+  const selectedFrames = [876, 922, 949];
+  const checked = [];
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: 14670, endMs: 15909 })) {
+    if (!selectedFrames.includes(frame.frameIndex)) continue;
+    const observation = recognizePhaseTwoFrame(frame);
+    assert.equal(observation.state.activeSeat, 'bottom');
+    assert.deepEqual(observation.handSlots.map(slot => slot.tile), expected);
+    checked.push(frame.frameIndex);
+  }
+  assert.deepEqual(checked, selectedFrames);
+});
+
 test('real clip pixels expose hand slots at opening and cold mid-round attach with Phase 1 state fields', { skip: !actual }, async () => {
   const media = join(delivery, 'round.mp4');
   const withoutOwnFaces = state => ({ ...state, seats: state.seats.map((seat, index) => index === 0 ? { ...seat, hand: null } : seat),
@@ -246,7 +293,7 @@ test('first-round live observations match the discard and settlement oracle with
   const discards = new Map();
   const results = [];
   const gaps = [];
-  const ownTurns = new Set();
+  const measuredTurns = new Map();
   const observedPon = [];
   // At 100 ms sampling the two adjacent frames of the late animation may be
   // missed. The settled river must nonetheless identify the one discard.
@@ -263,11 +310,15 @@ test('first-round live observations match the discard and settlement oracle with
       }
       if (message.type === 'gap') gaps.push(message);
       if (message.type === 'settlement') results.push(message);
-      if (message.type === 'table' && message.turn.canDiscard) ownTurns.add(message.turnId);
+      if (message.type === 'table' && message.turn.canDiscard && message.turn.candidateSlots.every(slot => slot.tile !== null)) {
+        const window = oracle.discardWindows.find(({ startFrame, endFrame }) => frame.frameIndex >= startFrame && frame.frameIndex < endFrame);
+        if (window) measuredTurns.set(window.id, message.turnId);
+      }
       if (message.type === 'table' && message.turn.precedingCall?.type === 'pon') observedPon.push(message);
     }
   }
-  assert.equal(ownTurns.size, 6);
+  assert.deepEqual([...measuredTurns.keys()], oracle.discardWindows.map(window => window.id));
+  assert.equal(new Set(measuredTurns.values()).size, oracle.discardWindows.length);
   const opening = oracle.cases.openingDiscard.expectedDiscard;
   const [, openingSource] = oracle.cases.openingDiscard.observations;
   const firstAction = [...discards.values()][0];

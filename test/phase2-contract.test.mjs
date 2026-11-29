@@ -77,6 +77,11 @@ test('first-round oracle agrees with hashed Phase 1 delivery and supporting fram
   const seal = JSON.parse(read('clip-validation.json'));
   assert.equal(seal.technical.original.sha256, oracle.source.originalVideoSha256);
   const bySequence = new Map(snapshots.map(snapshot => [snapshot.sequence, snapshot.source]));
+  const actualDiscards = exported.events.filter(event => event.type === 'discard-animation' && event.position === 'bottom');
+  assert.deepEqual(actualDiscards.map(event => [event.source.frameIndex, event.identified?.tile ?? event.tile]),
+    oracle.discardWindows.map(window => [window.discardFrame, window.discard]));
+  assert.ok(oracle.discardWindows.every(({ startFrame, endFrame, discardFrame }, index, windows) =>
+    startFrame < endFrame && endFrame <= discardFrame && (index === 0 || windows[index - 1].discardFrame < startFrame)));
 
   function checkLocator(locator) {
     const source = bySequence.get(locator.snapshotSequence);

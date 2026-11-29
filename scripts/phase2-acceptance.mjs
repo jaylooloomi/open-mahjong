@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { servePhaseTwo } from '../src/phase2/phase2-server.mjs';
 import { verifyPolicyInBrowser } from '../test/browser/phase2-policy-browser-check.mjs';
+import { recordRoundDiscardTiming, readRoundDiscardTiming } from '../test/browser/phase2-round-timing.mjs';
 import { projectPhaseTwoSlot } from '../src/phase2/phase2-mock.mjs';
 
 const require = createRequire(import.meta.url);
@@ -193,6 +194,7 @@ export async function acceptPhaseTwo(options) {
     assert.ok(Math.abs(beforeDrag.x - afterDrag.x) + Math.abs(beforeDrag.y - afterDrag.y) >= 15,
       '工具浮窗未跟隨拖曳。');
     await recordFirstPresentedAnchor(page, reference.opening.atMs);
+    await recordRoundDiscardTiming(page, oracle.discardWindows, server.config.frameTimesMs, server.config.originalOffsetFrame);
     await page.locator('#phase2-video').evaluate(video => video.play());
     const opening = await waitForSuggestion(page);
     const partial = await verifySuggestion(page, opening, reference.opening);
@@ -214,8 +216,21 @@ export async function acceptPhaseTwo(options) {
     const openingResult = await verifySuggestion(page, openingComplete, reference.opening);
     cases.push({ id: 'opening', covers: ['U1', 'U2', 'U8'], ...openingResult, firstComparisonMs: partial.latencyMs });
 
+    const readyWindow = oracle.discardWindows.find(window => window.advisoryOnly);
+    const beforeReadyMs = server.config.frameTimesMs[readyWindow.startFrame] - 1000;
+    const afterReadyMs = server.config.frameTimesMs[readyWindow.endFrame];
+    await page.waitForFunction(time => document.querySelector('#phase2-video').currentTime * 1000 >= time, beforeReadyMs);
+    await page.locator('#phase2-auto').check();
+    await page.waitForFunction(time => document.querySelector('#phase2-video').currentTime * 1000 >= time, afterReadyMs);
+    await page.locator('#phase2-auto').uncheck();
+
     await page.waitForFunction(() => document.querySelector('#phase2-video').ended, null, { timeout: 100000 });
     const full = await readEvidence(page);
+    const roundWindows = await readRoundDiscardTiming(page);
+    cases.push({ id: 'all-round-discard-windows', covers: ['U2', 'U3'], windows: roundWindows });
+    assert.deepEqual(roundWindows.filter(window => window.latencyMs === null).map(window => window.id), [],
+      'An independently labeled own discard window missed a complete matching recommendation.');
+    assert.ok(full.actions.every(action => action.mode !== 'automatic'), 'Optional ready tray must remain advisory.');
     const recordedDiscard = full.observations.find(message => message.type === 'discard' &&
       message.discard.position === 'bottom' && message.discard.tile === reference.opening.firstDiscard &&
       message.source.timeMs >= reference.opening.endsAtMs - 100 && message.source.timeMs <= reference.opening.corroboratedAtMs + 100);
@@ -290,13 +305,13 @@ export async function acceptPhaseTwo(options) {
     assert.deepEqual(unexpectedRequests, []);
     const covered = [...new Set(cases.flatMap(item => item.covers))].sort();
     assert.deepEqual(covered, ['U1', 'U10', 'U2', 'U3', 'U4', 'U5', 'U6', 'U7', 'U8', 'U9']);
-    const delays = cases.flatMap(report => Number.isFinite(report.latencyMs) ? [report.latencyMs] : []).sort((a, b) => a - b);
+    const delays = roundWindows.map(report => report.latencyMs).sort((a, b) => a - b);
     const percentile = fraction => delays[Math.max(0, Math.ceil(delays.length * fraction) - 1)];
     return { passed: true, source: { sha256: server.config.mediaId, frameCount: server.config.frameCount }, nodeTests, covered, cases,
       replay: { events: full.observations, actions: full.actions }, samples, timings: {
       count: delays.length, p50Ms: percentile(0.50), p95Ms: percentile(0.95), maxMs: delays.at(-1),
-      shortWindows: cases.filter(report => report.visibleWindowMs < 5000).length,
-      missedReferenceWindows: 2 - delays.length, additionalUnmeasuredWindows: 4,
+      shortWindows: roundWindows.filter(report => report.visibleWindowMs < 5000).length,
+      missedReferenceWindows: roundWindows.length - delays.length, additionalUnmeasuredWindows: 0,
     }, pageErrors, unexpectedRequests };
   } catch (error) {
     const diagnostics = await Promise.all((context?.pages() ?? []).map(page => page.evaluate(() => {

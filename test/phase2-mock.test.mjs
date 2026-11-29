@@ -105,6 +105,24 @@ test('unknown deadline or masked coordinates leave automatic selection idle', ()
   }
 });
 
+test('optional ready advice remains visible while both mock selection modes are blocked', () => {
+  const { router, pending, flush, cancellations } = playback();
+  const binding = router.bindingFor('slot-2');
+  router.setAuto(true);
+  assert.equal(router.receiveDecision(chosen, table), true);
+  assert.equal(pending(), 1);
+  const ready = { ...table, turn: { ...table.turn, advisoryOnly: true } };
+  assert.equal(router.receiveObservation(ready), true);
+  assert.equal(cancellations[0].reason, 'advisory-only');
+  assert.equal(router.receiveDecision(chosen, ready), true);
+  flush();
+  assert.equal(router.readState().advice.decision.recommendedSlotId, 'slot-2');
+  router.setAuto(false);
+  assert.equal(router.bindingFor('slot-2'), null);
+  assert.equal(router.selectSlot('slot-2', binding), null);
+  assert.deepEqual(router.readState().actions, []);
+});
+
 test('a candidate explicitly ruled out by the Taiwan decision cannot be selected', () => {
   const { router } = playback();
   const blocked = { ...chosen, candidates: chosen.candidates.map(candidate =>
