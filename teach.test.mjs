@@ -4,7 +4,7 @@ import { buildSnapshotDocument, emptyState } from './snapshot.mjs';
 import { buildPractice, buildStudyPractice, buildTeachingReview } from './teach.mjs';
 
 test('practice answers and video source evidence survive the Phase 2 handoff', () => {
-  assert.deepEqual(buildPractice().exercises.map(exercise => exercise.answer.status),
+  assert.deepEqual(buildPractice().exercises.slice(0, 10).map(exercise => exercise.answer.status),
     ['valid', 'valid', 'invalid', 'unknown', 'valid', 'invalid', 'valid', 'valid', 'valid', 'unknown']);
   const start = { timeMs: 1500, frameIndex: 10 };
   const end = { timeMs: 4000, frameIndex: 25 };
@@ -26,6 +26,24 @@ test('practice answers and video source evidence survive the Phase 2 handoff', (
   assert.deepEqual(round.ending.source, end);
   assert.equal(round.ending.proof, 'draw-overlay');
   assert.equal(round.handShape.status, 'unknown');
+});
+
+test('teaches two-sided and edge completions and preserves uncertainty from a visible prompt', () => {
+  const { lessons, exercises } = buildPractice();
+  assert.equal(exercises.length, 13);
+  assert.deepEqual(exercises.slice(10).map(({ id, answer }) => [id, answer.status, answer.reason]), [
+    ['chi-two-sided', 'valid', 'basic-evidence-consistent'],
+    ['chi-edge', 'invalid', 'invalid-group'],
+    ['chi-prompt-unknown', 'unknown', 'missing-evidence'],
+  ]);
+  assert.match(exercises[11].answer.explanation, /只能補七條/u);
+  const prompt = exercises[12];
+  assert.match(prompt.title, /畫面顯示「吃」/u);
+  assert.deepEqual(prompt.call.handTiles, ['4p', null]);
+  assert.match(prompt.answer.explanation, /未亮出的手牌與玩家意圖仍未知/u);
+  const lesson = lessons.find(item => item.id === 'sequence');
+  assert.match(lesson.text, /雙頭.*二萬或五萬.*站壁.*七條/u);
+  assert.match(lesson.source, /牌支的組合，第 1–2 頁/u);
 });
 
 test('the review associates only verified post-result face observations with a finished round', () => {

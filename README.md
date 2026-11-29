@@ -123,6 +123,8 @@ node catalog-cli.mjs output/library-restored.sqlite restore output/library-backu
 
 試行版採用[華人麻將競技聯盟公布的台灣競技麻將規則](https://cml88.com/%E8%B3%BD%E4%BA%8B%E8%A6%8F%E5%89%87/)作為明示參考版本。附件《牌支的組合》第 1–2 頁用於核對基本牌形。提供合成牌型與吃碰槓練習、一般胡牌牌形檢查和實際快照中的可見牌組範例。規則版本的計台、過水與其他桌規尚待確認，已結束牌局的看不見牌面仍記為未知。終局後若影片確實顯示亮牌，額外輸出牌面、位置與來源影格。這段補充觀測沿用原局關聯，局的起訖維持原紀錄。
 
+合成練習涵蓋雙頭、站壁（邊張）以及畫面只露出部分選用手牌的情況。策略教材的推論依賴當時的可見資訊與玩家選擇。影片練習保留可回查的畫面事實，未露出的手牌與玩家意圖維持未知。
+
 ```powershell
 node teach.mjs practice output/practice.json
 node teach.mjs generate output/generated-practice.json 20261129 30

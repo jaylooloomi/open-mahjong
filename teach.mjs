@@ -11,7 +11,7 @@ import { buildSourceExercises } from './source-practice.mjs';
 import { reviewedRoundResults } from './reviewed-result.mjs';
 
 const lessons = [
-  { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
+  { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。三四萬是雙頭，補二萬或五萬都能成順。八九條是站壁（邊張），補七條才能成順。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
   { id: 'triplet', text: '三張同牌可以組成刻子。碰牌時，以手中的兩張同牌配上別家捨出的同一張牌。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第四節' },
   { id: 'kong', text: '四張同牌可組成槓。暗槓、加槓和用他家捨牌成立的碰槓有各自的成立方式，組牌時一組槓只算一個面子。', source: '華人麻將競技聯盟，第五節' },
   { id: 'normal-win', text: '一般胡牌牌型由五組面子和一對將組成。組牌練習只檢查這項條件。', source: '華人麻將競技聯盟，第六節' },
@@ -40,6 +40,14 @@ const calls = [
     call: { type: 'added-kong', actorSeat: 'bottom', handTiles: ['F'], priorPon: ['F', 'F', 'F'] } },
   { id: 'discard-kong', title: '用右家捨牌明槓，但手中有一張牌看不清楚',
     call: { type: 'discard-kong', actorSeat: 'bottom', discardedBy: 'right', discardedTile: '9s', handTiles: ['9s', '9s', null] } },
+  { id: 'chi-two-sided', title: '雙頭練習：上家捨出五萬，手中的三萬和四萬能組順嗎？',
+    call: { type: 'chi', actorSeat: 'bottom', discardedBy: 'left', discardedTile: '5m', handTiles: ['3m', '4m'] } },
+  { id: 'chi-edge', title: '站壁練習：上家捨出六條，手中的八條和九條能組順嗎？',
+    call: { type: 'chi', actorSeat: 'bottom', discardedBy: 'left', discardedTile: '6s', handTiles: ['8s', '9s'] },
+    note: '八九條只能補七條組成七八九條。' },
+  { id: 'chi-prompt-unknown', title: '畫面顯示「吃」。上家捨出五筒，選用的手牌只看清四筒，能核對吃牌的基本條件嗎？',
+    call: { type: 'chi', actorSeat: 'bottom', discardedBy: 'left', discardedTile: '5p', handTiles: ['4p', null] },
+    note: '單看操作提示或「過」，未亮出的手牌與玩家意圖仍未知。' },
 ];
 
 export function buildPractice() {
@@ -51,7 +59,11 @@ export function buildPractice() {
         id, title, concealed: [...concealed], melds: structuredClone(melds),
         answer: evaluateHandShape({ concealed, melds }),
       })),
-      ...calls.map(({ id, title, call }) => ({ id, title, call: structuredClone(call), answer: evaluateCallEvidence(call) })),
+      ...calls.map(({ id, title, call, note }) => {
+        const answer = evaluateCallEvidence(call);
+        if (note) answer.explanation += ' ' + note;
+        return { id, title, call: structuredClone(call), answer };
+      }),
     ],
   };
 }
