@@ -12,6 +12,9 @@
 .native-comparison { max-height: min(59vh, 650px); }
 @media (min-height: 900px) and (min-width: 1050px) { .native-comparison { max-height: none; } }
 .native-comparison td { white-space: nowrap; }
+.native-comparison details { display: inline; margin-left: .35em; }
+.native-comparison details summary { display: inline; color: var(--muted); font-size: .72rem; cursor: pointer; }
+.native-comparison details p { margin: .2em 0; }
 .native-comparison .first-choice { color: var(--accent); font-weight: 700; }
 .controls { display: flex; align-items: center; justify-content: space-between; gap: .75em; }
 .controls input { accent-color: var(--accent); }

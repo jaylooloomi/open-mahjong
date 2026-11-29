@@ -16,10 +16,12 @@ const refusedReasons = {
   'click-target-not-current': '目標未在前景或位置已改變。',
 };
 const tileText = tile => honors[tile] ?? (tile && suits[tile[1]] ? tile[0] + suits[tile[1]] : tile ?? unknown);
+const estimateText = (value, calibrated) => calibrated === true && Number.isFinite(value) && value >= 0 && value <= 1
+  ? `估計 ${(value * 100).toFixed(1)}%` : null;
 const riskText = risk => {
   const level = riskLevels[risk?.level] ?? unknown;
-  return risk?.calibrated === true && Number.isFinite(risk.probability) && risk.probability >= 0 && risk.probability <= 1
-    ? `${level} · ${(risk.probability * 100).toFixed(1)}%` : level;
+  const estimate = estimateText(risk?.probability, risk?.calibrated);
+  return estimate ? [level === unknown ? null : level, estimate].filter(Boolean).join(' · ') : level;
 };
 const offenseText = offense => offense
   ? [Number.isFinite(offense.ukeire) && `受入 ${offense.ukeire}`,
@@ -76,7 +78,7 @@ function renderMarkers(state) {
 
 function renderRows(decision) {
   const key = JSON.stringify(decision?.candidates.map(candidate => [candidate.slotId, candidate.tile,
-    offenseText(candidate.offense), riskText(candidate.dealInRisk), riskText(candidate.nextSeatImpact)]) ?? null) +
+    offenseText(candidate.offense), candidate.dealInRisk, candidate.nextSeatImpact]) ?? null) +
     (decision?.recommendedSlotId ?? '');
   if (key === previousRows) return;
   previousRows = key;
@@ -93,8 +95,26 @@ function renderRows(decision) {
     row.dataset.slotId = candidate.slotId;
     row.title = candidate.reasons.join('\n');
     if (candidate.slotId === decision.recommendedSlotId) row.className = 'first-choice';
+    const risk = node('td', riskText(candidate.dealInRisk));
+    const perSeat = candidate.dealInRisk?.bySeat?.map(seat => {
+      const readiness = seat.tenpai;
+      const estimate = estimateText(readiness?.probability, readiness?.calibrated);
+      const wait = estimateText(readiness?.waitProbability, readiness?.waitCalibrated);
+      const known = readiness?.state === 'ready' ? '已聽牌' : readiness?.state === 'not-ready' ? '未聽牌' :
+        readiness?.state === 'declared' ? '已宣告聽牌' : null;
+      const danger = riskText(seat);
+      return known || estimate || wait || danger !== unknown ? [
+        seatNames[seat.position], known ?? (estimate && '聽牌 ' + estimate),
+        wait && '等' + tileText(candidate.tile) + ' ' + wait, danger !== unknown && '放槍 ' + danger,
+      ].filter(Boolean).join(' · ') : null;
+    }).filter(Boolean) ?? [];
+    if (perSeat.length > 0) {
+      const details = document.createElement('details');
+      details.append(node('summary', '各家'), ...perSeat.map(line => node('p', line)));
+      risk.append(details);
+    }
     row.append(node('td', `${index + 1} · ${tileText(candidate.tile)}`), node('td', offenseText(candidate.offense)),
-      node('td', riskText(candidate.dealInRisk)), node('td', riskText(candidate.nextSeatImpact)));
+      risk, node('td', riskText(candidate.nextSeatImpact)));
     return row;
   }));
 }

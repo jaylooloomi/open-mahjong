@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildVideoSeekIndex, decodeVideo, probeMedia, videoPresentationTimes } from '../shared/media.mjs';
 import { prepareLocalProfiles } from '../phase1/prepare-profiles.mjs';
+import { compileRiskCalibration } from './phase2-calibration.mjs';
 
 export function parseVideoRange(header, size) {
   if (header === undefined) return { start: 0, end: size - 1, partial: false };
@@ -85,6 +86,7 @@ function respondJson(response, status, value) {
 const contentType = { html: 'text/html', mjs: 'text/javascript', css: 'text/css' };
 const publicAssets = new Map([
   ['/phase2-app.mjs', '/web/phase2/phase2-app.mjs'],
+  ['/phase2-calibration.mjs', '/src/phase2/phase2-calibration.mjs'],
   ['/phase2-contract.mjs', '/src/phase2/phase2-contract.mjs'],
   ['/phase2-hand-efficiency.mjs', '/src/phase2/phase2-hand-efficiency.mjs'],
   ['/phase2-interface.css', '/web/phase2/phase2-interface.css'],
@@ -101,15 +103,17 @@ const publicAssets = new Map([
 ]);
 const canonicalAssets = new Set(publicAssets.values());
 
-export async function servePhaseTwo({ video, manifest, profileSource, profile, port = 0 }) {
+export async function servePhaseTwo({ video, manifest, profileSource, profile, calibration, port = 0 }) {
   const file = resolve(video);
-  const [media, info, mediaId, strategyMarkdown] = await Promise.all([
+  const [media, info, mediaId, strategyMarkdown, calibrationModel] = await Promise.all([
     probeMedia(file), stat(file), mediaHash(file), profile ? readFile(profile, 'utf8') : null,
+    calibration ? readFile(calibration, 'utf8').then(JSON.parse) : null,
   ]);
+  compileRiskCalibration(calibrationModel);
   const offsets = await clipOffsets(manifest, mediaId, profileSource);
   const clipsIndex = await buildVideoSeekIndex(file, { frameCount: media.frameCount });
   const config = {
-    ...media, ...offsets, mediaId, strategyMarkdown, videoUrl: '/phase2-video',
+    ...media, ...offsets, mediaId, strategyMarkdown, calibrationModel, videoUrl: '/phase2-video',
     frameTimesMs: videoPresentationTimes(clipsIndex),
   };
   const profiles = await prepareLocalProfiles(profileSource ?? file);
@@ -213,7 +217,7 @@ export async function runCli() {
   try {
     const { values } = parseArgs({ options: {
       video: { type: 'string' }, manifest: { type: 'string' },
-      'profile-source': { type: 'string' }, profile: { type: 'string' }, port: { type: 'string' },
+      'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, port: { type: 'string' },
     } });
     if (!values.video) throw new Error('請指定 --video <mp4>，裁切片可提供 --manifest 和 --profile-source。');
     const server = await servePhaseTwo({ ...values, profileSource: values['profile-source'], port: Number(values.port ?? 43182) });

@@ -1,4 +1,5 @@
 import { FACE_ORDER, knownMelds, knownVisibleCounts, tileCounts } from './phase2-hand-efficiency.mjs';
+import { calibrationPublicState } from './phase2-calibration.mjs';
 import { nextSeatOf } from './phase2-strategy-rules.mjs';
 import { RISK_LEVELS } from './phase2-strategy-profile.mjs';
 
@@ -79,7 +80,30 @@ function nextSeatImpact(seat, tile, table, visibleCounts) {
   };
 }
 
-export function createRiskEvaluator(table, analyzer, ruleIds) {
+function withEstimate(report, probability, version) {
+  return probability === null ? report : { ...report, probability, calibrated: true, calibrationVersion: version };
+}
+
+function calibratedSeatRisk(risk, tile, publicState, calibration) {
+  const readiness = risk.tenpai;
+  const estimate = target => calibration.estimate(target, publicState, tile, risk.position);
+  const tenpai = readiness.state === null ? estimate('tenpai') : null;
+  let wait = readiness.waits === null && risk.level === null ? estimate('wait') : null;
+  let win = risk.level === null ? estimate('seatDealIn') : null;
+  // Independently measured targets should not display inconsistent nested events.
+  if (tenpai !== null && wait !== null && wait > tenpai) wait = null;
+  if (win !== null && [tenpai, wait].some(upper => upper !== null && win > upper)) win = null;
+  const enriched = withEstimate(readiness, tenpai, calibration.version);
+  const calibratedReadiness = wait === null ? enriched : {
+    ...enriched, waitProbability: wait, waitCalibrated: true, calibrationVersion: calibration.version,
+  };
+  return {
+    ...withEstimate(risk, win, calibration.version),
+    tenpai: calibratedReadiness,
+  };
+}
+
+export function createRiskEvaluator(table, analyzer, ruleIds, calibration = null) {
   // Drop uncertain recognized fields and count overlapping river/meld copies
   // only once when deriving a lower bound on known physical possession.
   const publicSeats = table.state.seats.map((seat, index) => {
@@ -99,12 +123,26 @@ export function createRiskEvaluator(table, analyzer, ruleIds) {
   const nextSeat = opponents.find(seat => seat.position === nextSeatOf(table.turn.selfSeat));
   const tenpai = opponents.map(seat => opponentReadiness(seat, analyzer));
   const useDiscardReading = ruleIds.includes('reading-discard');
+  const publicState = calibration && calibrationPublicState(table);
   return tile => {
     if (!FACE_ORDER.includes(tile)) return { dealInRisk: null, nextSeatImpact: null };
     const bySeat = opponents.map((seat, index) => riskForSeat(seat, tenpai[index], tile, deduplicatedCounts,
       useDiscardReading && seat.discards?.includes(tile)));
     const maxRisk = Math.max(...bySeat.map(seat => RISK_LEVELS.indexOf(seat.level)));
     const level = maxRisk > 0 || bySeat.every(seat => seat.level === 'low') ? RISK_LEVELS[maxRisk] : null;
-    return { dealInRisk: { level, probability: null, bySeat }, nextSeatImpact: nextSeatImpact(nextSeat, tile, table, deduplicatedCounts) };
+    const impact = nextSeatImpact(nextSeat, tile, table, deduplicatedCounts);
+    if (!calibration) return { dealInRisk: { level, probability: null, bySeat }, nextSeatImpact: impact };
+    const seats = bySeat.map(seat => calibratedSeatRisk(seat, tile, publicState, calibration));
+    const probabilities = seats.map(seat => seat.probability).filter(probability => probability !== null);
+    let dealIn = bySeat.every(seat => seat.level === null) ? calibration.estimate('dealIn', publicState, tile) : null;
+    if (dealIn !== null && (probabilities.some(probability => probability > dealIn) ||
+        probabilities.length === bySeat.length && probabilities.reduce((sum, probability) => sum + probability, 0) < dealIn)) {
+      dealIn = null;
+    }
+    return {
+      dealInRisk: withEstimate({ level, probability: null, bySeat: seats }, dealIn, calibration.version),
+      nextSeatImpact: withEstimate(impact, impact.level === null
+        ? calibration.estimate('nextSeat', publicState, tile, nextSeat.position) : null, calibration.version),
+    };
   };
 }

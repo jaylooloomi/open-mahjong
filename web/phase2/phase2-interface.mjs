@@ -17,12 +17,16 @@ function timestamp(number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function percentText(numeric, calibrated) {
+  return typeof numeric === 'number' && numeric >= 0 && numeric <= 1 && calibrated === true
+    ? (numeric * 100).toFixed(1) + '%' : null;
+}
+
 function riskText(risk) {
-  if (!risk) return unknown;
-  const numeric = risk.probability;
-  const qualifier = typeof numeric === 'number' && numeric >= 0 && numeric <= 1 && risk.calibrated === true
-    ? ` · ${(numeric * 100).toFixed(1)}%` : '';
-  return (riskLabels[risk.level] ?? riskLabels[risk.combined?.level] ?? unknown) + qualifier;
+  const level = riskLabels[risk?.level] ?? riskLabels[risk?.combined?.level] ?? null;
+  const estimate = percentText(risk?.probability, risk?.calibrated);
+  if (!estimate) return level ?? unknown;
+  return (level ? level + ' · ' : '估計 ') + estimate;
 }
 
 function offenseText(offense) {
@@ -190,8 +194,12 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
           const tenpai = entry.tenpai;
           const readiness = { ready: '已聽牌', 'not-ready': '未聽牌', declared: '已宣告聽牌' };
           const waitText = tenpai?.waits?.map(tileLabel).join('、');
-          let extra = tenpai ? ` · ${readiness[tenpai.state] ?? '聽牌未知'}` : '';
+          const readinessEstimate = percentText(tenpai?.probability, tenpai?.calibrated);
+          const waitEstimate = percentText(tenpai?.waitProbability, tenpai?.waitCalibrated);
+          let extra = tenpai ? ' · ' + (readiness[tenpai.state] ??
+            (readinessEstimate ? '聽牌估計 ' + readinessEstimate : '聽牌未知')) : '';
           if (waitText) extra += ` · 等 ${waitText}`;
+          if (waitEstimate) extra += ' · 等此牌估計 ' + waitEstimate;
           expand.append(node('p', `${seats[where] ?? where} ${riskText(entry)}${extra}`));
           for (const reason of entry.evidence ?? []) expand.append(node('p', reason));
         }

@@ -17,8 +17,8 @@ const leaseMs = 3500;
 const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
 
 export async function serveWindowsDashboard({ handle, region, processId, profile = DEFAULT_STRATEGY_PROFILE, port = 43183,
-  record } = {}) {
-  const live = createWindowsPhaseTwoLive({ handle, region, processId, profile });
+  record, calibrationModel } = {}) {
+  const live = createWindowsPhaseTwoLive({ handle, region, processId, profile, calibrationModel });
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
   const previews = new Map();

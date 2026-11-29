@@ -2,10 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { setTimeout } from 'node:timers/promises';
 
-const usage = 'node scripts/phase2-window.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--frames <n>] [--auto-click]';
+const usage = 'node scripts/phase2-window.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--frames <n>] [--auto-click]';
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
-  'profile-source': { type: 'string' }, profile: { type: 'string' }, frames: { type: 'string' },
+  'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, frames: { type: 'string' },
   'auto-click': { type: 'boolean' }, help: { type: 'boolean' },
 } });
 
@@ -25,7 +25,8 @@ if (values.help) {
   const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
   const { createWindowsPhaseTwoLive } = await import('../src/phase2/windows-live.mjs');
   const profile = values.profile && await compileStrategyProfile(await readFile(values.profile, 'utf8')) || undefined;
-  const live = createWindowsPhaseTwoLive({ handle, processId, region: { x, y, width, height }, profile });
+  const calibrationModel = values.calibration === undefined ? null : JSON.parse(await readFile(values.calibration, 'utf8'));
+  const live = createWindowsPhaseTwoLive({ handle, processId, region: { x, y, width, height }, profile, calibrationModel });
   live.setAutoEnabled(values['auto-click']);
   let stopped = false;
   const stop = () => { stopped = true; live.setAutoEnabled(false); };
