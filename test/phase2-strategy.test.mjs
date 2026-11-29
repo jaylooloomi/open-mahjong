@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { settlement, table } from '../fixtures/phase-two-contract.mjs';
 import { evaluateHandShape } from '../rules-tw16.mjs';
-import { createHandAnalyzer, knownVisibleCounts, tileCounts } from '../phase2-hand-efficiency.mjs';
+import { createHandAnalyzer, knownVisibleCounts, tileCounts } from '../src/phase2/phase2-hand-efficiency.mjs';
 import {
   compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE,
   loadStrategySelection, saveStrategySelection,
-} from '../phase2-strategy.mjs';
-import { evaluatePhaseTwoCall, evaluatePhaseTwoDiscard, evaluatePhaseTwoWin, needsFlowerReplacement, TEACHING_RULES } from '../phase2-strategy-rules.mjs';
+} from '../src/phase2/phase2-strategy.mjs';
+import { evaluatePhaseTwoCall, evaluatePhaseTwoDiscard, evaluatePhaseTwoWin, needsFlowerReplacement, TEACHING_RULES } from '../src/phase2/phase2-strategy-rules.mjs';
 
 const fullHand = ['1m', '1m', '2m', '3m', '4p', '5p', '6p', '7p', '8p', '9p', '4s', '5s', '6s', '7s', '8s', '9s', 'F'];
 const winningHand = [...fullHand.slice(0, -1), '1m'];

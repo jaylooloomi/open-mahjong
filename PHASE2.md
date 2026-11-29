@@ -120,7 +120,7 @@
 
 ### 共用資料契約
 
-[`phase2-contract.mjs`](phase2-contract.mjs) 檢查同一份即時觀測和策略回覆。[合成範例](fixtures/phase-two-contract.mjs) 供三條工作線共用。[第 1 局查對樣本](fixtures/phase-two-round-one.json) 記錄離線驗收的已知事件和來源。
+[`phase2-contract.mjs`](src/phase2/phase2-contract.mjs) 檢查同一份即時觀測和策略回覆。[合成範例](fixtures/phase-two-contract.mjs) 供三條工作線共用。[第 1 局查對樣本](fixtures/phase-two-round-one.json) 記錄離線驗收的已知事件和來源。
 
 - `runId` 在重播或重新接入時更新。`matchId`、`roundId`、`turnId` 用於追蹤場局和本人出牌機會，未知時明確填 `null`。同一捨牌或結算的多筆證據沿用同一 `discard.id` 或 `settlement.id`。
 - `source` 定位畫面，`observedAtMs` 與 `availableAtMs` 在同一條單調時鐘記錄影格呈現及證據可用時間。出牌時限由第一個可辨的本人出牌機會與實際倒數決定，倒數未知時保留 `null`。依後續影格才能確定的資訊，到確認後才可交給策略。
@@ -204,7 +204,7 @@
 
 每筆由實作者以外的 Agent 檢查。每次留下編號、實作提交、測試命令、樣本版本、結果、證據位置和審查者。條件通過後才勾選。
 
-影片里程碑的證據入口是[共用契約測試](test/phase2-contract.test.mjs)（P2-00）、[影像與事件流測試](test/phase2-vision.test.mjs)（P2-A01 至 P2-A03）、[策略測試](test/phase2-strategy.test.mjs)（P2-B01 至 P2-B06）、[模擬操作測試](test/phase2-mock.test.mjs)及[瀏覽器驗收](phase2-acceptance.mjs)（P2-C01 至 P2-C04、P2-V01 和 P2-V02）。獨立重跑的版本、實片量測範圍及結果見[影片自動驗收結果](#影片自動驗收結果)。
+影片里程碑的證據入口是[共用契約測試](test/phase2-contract.test.mjs)（P2-00）、[影像與事件流測試](test/phase2-vision.test.mjs)（P2-A01 至 P2-A03）、[策略測試](test/phase2-strategy.test.mjs)（P2-B01 至 P2-B06）、[模擬操作測試](test/phase2-mock.test.mjs)及[瀏覽器驗收](scripts/phase2-acceptance.mjs)（P2-C01 至 P2-C04、P2-V01 和 P2-V02）。獨立重跑的版本、實片量測範圍及結果見[影片自動驗收結果](#影片自動驗收結果)。
 
 - [x] **P2-00**。獨立 Agent 以共用範例核對可用時間、輪次、座標版本、未知值及結算識別。針對性測試 5 項通過，第 1 局查對 3 個檔案雜湊、10 筆事件與各自的原片定位。三組例子分別固定捨牌去重、晚到牌面及晚到結算的預期。影像辨識準確度、有效回合標註及產品效能由後續項目驗收。
 - [x] **P2-A01**。用標註影格核對手牌、本人可操作狀態、倒數和牌位。從開局及中途冷啟動都取得相符的當前資料，遮擋或不完整時保留未知及畫面證據。

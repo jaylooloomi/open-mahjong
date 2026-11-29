@@ -1,9 +1,9 @@
 import { mountPhaseTwoInterface } from './phase2-interface.mjs';
-import { createPhaseTwoVision } from './phase2-vision.mjs';
+import { createPhaseTwoVision } from '../../src/phase2/phase2-vision.mjs';
 import {
   compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE, loadStrategySelection, saveStrategySelection,
-} from './phase2-strategy.mjs';
-import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
+} from '../../src/phase2/phase2-strategy.mjs';
+import { phaseTwoAdviceDeadline } from '../../src/phase2/phase2-contract.mjs';
 
 export function frameAtMediaTime(frameTimes, mediaTimeMs) {
   let lower = 0;

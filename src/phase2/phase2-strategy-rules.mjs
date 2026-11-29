@@ -1,5 +1,5 @@
-import { evaluateHandShape } from './rules-tw16.mjs';
-import { evaluateCallEvidence } from './study-calls.mjs';
+import { evaluateHandShape } from '../../rules-tw16.mjs';
+import { evaluateCallEvidence } from '../../study-calls.mjs';
 
 // Page numbers refer to the original PDFs. The summaries describe applicability,
 // not odds or permission to remove a legal discard from the candidate list.

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { confirmedDiscard, decision, earlyDiscard, settlement, table } from '../fixtures/phase-two-contract.mjs';
-import { phaseTwoAdviceDeadline, readPhaseTwoDecision, readPhaseTwoObservation } from '../phase2-contract.mjs';
+import { phaseTwoAdviceDeadline, readPhaseTwoDecision, readPhaseTwoObservation } from '../src/phase2/phase2-contract.mjs';
 
 const oracle = JSON.parse(readFileSync(new URL('../fixtures/phase-two-round-one.json', import.meta.url), 'utf8'));
 

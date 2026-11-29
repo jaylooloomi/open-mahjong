@@ -1,4 +1,4 @@
-import { recognizeFrame } from './src/phase1/vision.mjs';
+import { recognizeFrame } from '../phase1/vision.mjs';
 
 export function recognizePhaseTwoFrame({ width, height, data }) {
   if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1 ||

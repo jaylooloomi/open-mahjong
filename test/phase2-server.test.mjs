@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPresentedFrameReader, parseVideoRange } from '../phase2-server.mjs';
+import { createPresentedFrameReader, parseVideoRange } from '../src/phase2/phase2-server.mjs';
 
 test('the local player requests the correct byte ranges for playback and seeking', () => {
   assert.deepEqual(parseVideoRange(undefined, 100), { start: 0, end: 99, partial: false });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { settlement, table } from './fixtures/phase-two-contract.mjs';
+import { settlement, table } from '../../fixtures/phase-two-contract.mjs';
 
 const hand = ['1m', '1m', '2m', '3m', '4p', '5p', '6p', '7p', '8p', '9p', '4s', '5s', '6s', '7s', '8s', '9s', 'F'];
 const opponents = [
@@ -13,14 +13,14 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
   const harness = new URL('/__phase2-policy-browser-check', videoUrl).href;
   const serveHarness = route => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: [
     '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>策略測試</title>',
-    '<link rel="stylesheet" href="/phase2-interface.css"><main id="fixture"></main></html>',
+    '<link rel="stylesheet" href="/web/phase2/phase2-interface.css"><main id="fixture"></main></html>',
   ].join('') });
   await page.route(harness, serveHarness);
   try {
     await page.goto(harness);
     const evidence = await page.evaluate(async ({ videoUrl, mediaId, table, settlement, hand, opponents }) => {
-      const { mountPhaseTwoInterface } = await import('/phase2-interface.mjs');
-      const { createStrategyRuntime } = await import('/phase2-strategy.mjs');
+      const { mountPhaseTwoInterface } = await import('/web/phase2/phase2-interface.mjs');
+      const { createStrategyRuntime } = await import('/src/phase2/phase2-strategy.mjs');
       const element = id => document.getElementById('phase2-' + id);
       let runtime = createStrategyRuntime();
       let latestFrame;

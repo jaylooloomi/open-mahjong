@@ -1,5 +1,5 @@
-import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
-import { createPhaseTwoMockController, projectPhaseTwoSlot } from './phase2-mock.mjs';
+import { phaseTwoAdviceDeadline } from '../../src/phase2/phase2-contract.mjs';
+import { createPhaseTwoMockController, projectPhaseTwoSlot } from '../../src/phase2/phase2-mock.mjs';
 
 const unknown = '未知';
 const honor = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' };

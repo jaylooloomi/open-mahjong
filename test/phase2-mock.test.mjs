@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPhaseTwoMockController, projectPhaseTwoSlot } from '../phase2-mock.mjs';
+import { createPhaseTwoMockController, projectPhaseTwoSlot } from '../src/phase2/phase2-mock.mjs';
 import { decision, settlement, table } from '../fixtures/phase-two-contract.mjs';
 
 const chosen = { ...decision, recommendedSlotId: 'slot-2' };

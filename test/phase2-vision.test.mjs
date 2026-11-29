@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { decodeVideo } from '../media.mjs';
-import { recognizePhaseTwoFrame } from '../phase2-live-frame.mjs';
-import { createPhaseTwoVision } from '../phase2-vision.mjs';
+import { recognizePhaseTwoFrame } from '../src/phase2/phase2-live-frame.mjs';
+import { createPhaseTwoVision } from '../src/phase2/phase2-vision.mjs';
 import { recognizeFrame } from '../src/phase1/vision.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
