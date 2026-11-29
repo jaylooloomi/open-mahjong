@@ -126,6 +126,8 @@ node scripts/phase2-calibration-review.mjs collect output/same-frame.json output
 node scripts/phase2-calibrate.mjs output/labeled-decisions.json output/risk-model.json
 ```
 
+已審閱後也可直接執行 `node scripts/phase2-calibration-review.mjs fit output/same-frame.json output/review-sheet.json output/risk-model.json`。同一份審閱資料會產出與兩步流程相同的模型，終端列出各預測項目的合格分組與保留集指標。多視角來源定位會保留在審閱表，供核對各視角的原片位置。
+
 審閱表會固定來源雜湊和影格，給出牌型可證的等待牌供查對。審閱者補上合法胡牌、下家叫牌與查對依據。未確認欄位維持未知並記原因。彙整時重新核對同幀手牌、審閱證據及訓練與保留組的隔離，四家暗手與輸出資料可留在忽略追蹤的 `output/` 目錄。
 
 - 標註檔採 `schemaVersion: 1`、`ruleset: gamesofa-tw16`、`dataKind: observed` 和 `decisions` 陣列。每筆保留 split、場局及回合識別、原片 SHA-256 和幀號、決策前的公開局面、合法候選及同幀標註。模型依牌局期程、公開副露與牌類分組，訓練和保留驗收依完整場次與來源影像隔離。資料類型和來源識別須由標註者如實提供。

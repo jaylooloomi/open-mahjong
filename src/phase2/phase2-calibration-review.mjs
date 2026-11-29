@@ -28,8 +28,9 @@ function rowEvidence(record, index) {
   const where = 'decisions[' + index + '] ';
   check(isObject(record) && splitOptions.includes(record.split) &&
     [record.matchId, record.roundId, record.turnId].every(id => text(id, 200)), where + '缺少組別、場、局或回合識別。');
-  const { split, matchId, roundId, turnId, source, publicState, candidates, seats } = record;
+  const { split, matchId, roundId, turnId, source, publicState, candidates, seats, alignment } = record;
   check(isCalibrationDigest(source?.sha256) && count(source.frameIndex), where + '缺少來源 SHA-256 或影格。');
+  check(alignment === undefined || isObject(alignment), where + '多視角來源紀錄格式無效。');
   const selfSeat = publicState?.selfSeat;
   check(CALIBRATION_SEATS.includes(selfSeat) && (publicState.remainingTiles === null ||
     count(publicState.remainingTiles) && publicState.remainingTiles <= 144) &&
@@ -51,7 +52,7 @@ function rowEvidence(record, index) {
   const opponents = CALIBRATION_SEATS.filter(position => position !== selfSeat);
   return { split, matchId, roundId, turnId, source: { sha256: source.sha256, frameIndex: source.frameIndex },
     publicState: { selfSeat, remainingTiles: publicState.remainingTiles, openMelds: publicState.openMelds },
-    seats: completeSeats, candidates, suggestedWaits: Object.fromEntries(opponents.map(position =>
+    seats: completeSeats, candidates, ...(alignment && { alignment }), suggestedWaits: Object.fromEntries(opponents.map(position =>
       [position, shapeWaits(completeSeats[position])])) };
 }
 
@@ -118,14 +119,14 @@ function collectRow(expected, supplied, index) {
     expected.candidates.includes(tile) && hasCallShape(expected, tile)), where + '下家可吃碰標註須符合候選及其同幀手牌。');
   const unknown = nextSeatCalls === null || Object.values(opponents).some(({ waits, legalWins }) => waits === null || legalWins === null);
   check(!unknown || text(review.unknownReason, 2000), where + '未知欄位須附上無法確認的原因。');
-  const { split, matchId, roundId, turnId, source, publicState, candidates } = expected;
-  return { split, matchId, roundId, turnId, source, publicState, candidates,
+  const { split, matchId, roundId, turnId, source, publicState, candidates, alignment } = expected;
+  return { split, matchId, roundId, turnId, source, publicState, candidates, ...(alignment && { alignment }),
     labels: { source: { ...source }, opponents, nextSeatCalls },
     review: { reviewer: review.reviewer, evidence: review.evidence, unknownReason: review.unknownReason },
   };
 }
 
-export function collectCalibrationReview(sourceBytes, sheet) {
+function fitReviewedEvidence(sourceBytes, sheet) {
   const draft = draftCalibrationReview(sourceBytes);
   check(sheet?.schemaVersion === draft.schemaVersion && sheet.kind === draft.kind && sheet.ruleset === draft.ruleset &&
     sheet.dataKind === draft.dataKind && sheet.sourceBundleSha256 === draft.sourceBundleSha256 &&
@@ -135,6 +136,14 @@ export function collectCalibrationReview(sourceBytes, sheet) {
     sourceBundleSha256: draft.sourceBundleSha256,
     decisions: draft.reviews.map((expected, index) => collectRow(expected, sheet.reviews[index], index)),
   };
-  fitRiskCalibration(dataset, digest(JSON.stringify(dataset)));
-  return dataset;
+  const model = fitRiskCalibration(dataset, digest(JSON.stringify(dataset, null, 2) + '\n'));
+  return { dataset, model };
+}
+
+export function collectCalibrationReview(sourceBytes, sheet) {
+  return fitReviewedEvidence(sourceBytes, sheet).dataset;
+}
+
+export function fitCalibrationReview(sourceBytes, sheet) {
+  return fitReviewedEvidence(sourceBytes, sheet).model;
 }

@@ -109,22 +109,35 @@ test('rejects partial hands, invalid inventory or candidates, label contradictio
     fillSyntheticReview(draftCalibrationReview(contaminatedBytes))), /同一來源/u);
 });
 
-test('CLI round-trips reviewed synthetic input into the existing fitter without enabling deployment', async t => {
+test('reviewed calibration preserves aligned locators and fits the same model directly or via the saved dataset', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-review-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const [source, draft, reviewed, dataset, model] = ['source', 'draft', 'reviewed', 'dataset', 'model']
+  const [source, draft, reviewed, dataset, model, direct] = ['source', 'draft', 'reviewed', 'dataset', 'model', 'direct']
     .map(file => join(directory, file + '.json'));
-  await writeFile(source, encode(fixture()));
+  const data = fixture();
+  const alignment = { syncReview: { evidence: 'synthetic exact witness' },
+    views: { right: { sourceSha256: digest('right'), frameIndex: 17, timeMs: 250 } } };
+  data.decisions[0].alignment = alignment;
+  await writeFile(source, encode(data));
   const call = (script, ...args) => run(process.execPath, [script, ...args]);
   await call(reviewScript, 'draft', source, draft);
   const sheet = fillSyntheticReview(JSON.parse(await readFile(draft, 'utf8')));
+  assert.deepEqual(sheet.reviews[0].alignment, alignment);
+  const originalSource = await readFile(source);
+  const tampered = structuredClone(sheet);
+  tampered.reviews[0].alignment.views.right.frameIndex++;
+  assert.throws(() => collectCalibrationReview(originalSource, tampered), /同幀資料有變更/u);
   await writeFile(reviewed, encode(sheet));
   await call(reviewScript, 'collect', source, reviewed, dataset);
+  assert.deepEqual(JSON.parse(await readFile(dataset, 'utf8')).decisions[0].alignment, alignment);
   await call(calibrateScript, dataset, model);
+  await call(reviewScript, 'fit', source, reviewed, direct);
+  assert.deepEqual(await readFile(direct), await readFile(model));
   const artifact = JSON.parse(await readFile(model, 'utf8'));
   assert.equal(artifact.dataKind, 'synthetic');
   assert.equal(artifact.splitSizes.train.decisions, 1);
   assert.equal(artifact.splitSizes.holdout.decisions, 1);
   assert.throws(() => compileRiskCalibration(artifact), /觀測模型/u);
   await assert.rejects(call(reviewScript, 'collect', source, reviewed, dataset), /EEXIST/u);
+  await assert.rejects(call(reviewScript, 'fit', source, reviewed, direct), /EEXIST/u);
 });
