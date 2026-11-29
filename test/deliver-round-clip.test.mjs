@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deliverRoundClip, planRoundClip, roundClipFfmpegArgs, verifyRecognitionEngine } from '../deliver-round-clip.mjs';
+import { deliverRoundClip, planRoundClip, roundClipFfmpegArgs, verifyRecognitionEngine } from '../scripts/deliver-round-clip.mjs';
 
 const anchor = frameIndex => ({ frameIndex, timeMs: frameIndex * 100 });
 

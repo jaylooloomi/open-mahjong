@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRoundEvents } from '../export-round-events.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { buildRoundEvents } from '../scripts/export-round-events.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 const video = { kind: 'video', name: 'clip.mp4', sha256: 'a'.repeat(64) };
 const bounds = [10, 20, 12, 14];

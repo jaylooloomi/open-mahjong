@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { recognizeInOrder } from '../vision-pool.mjs';
+import { recognizeInOrder } from '../src/phase1/vision-pool.mjs';
 
 test('parallel recognition preserves original order, timestamps and unknown state', async () => {
   async function* frames() {

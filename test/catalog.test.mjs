@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { openCatalog, restoreCatalog } from '../catalog.mjs';
-import { readSnapshotDocument } from '../read-snapshots.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { openCatalog, restoreCatalog } from '../src/phase1/catalog.mjs';
+import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 function imageDocument(name = 'fixture.png') {
   return buildSnapshotDocument({

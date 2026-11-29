@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { postRoundWindows } from '../post-round-replay.mjs';
+import { postRoundWindows } from '../scripts/post-round-replay.mjs';
 
 test('post-result replay starts strictly after a known result and stops before the next opening', () => {
   const document = {

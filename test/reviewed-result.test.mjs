@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readSnapshotDocument } from '../read-snapshots.mjs';
-import { applyReviewedRoundResult, reviewedRoundResults, roundResultPath } from '../reviewed-result.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
+import { applyReviewedRoundResult, reviewedRoundResults, roundResultPath } from '../src/phase1/reviewed-result.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 function fixture() {
   const snapshots = [10, 11, 12, 13].map((sequence, index) => ({

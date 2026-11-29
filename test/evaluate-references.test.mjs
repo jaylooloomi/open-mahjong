@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluateReferences } from '../evaluate-references.mjs';
+import { evaluateReferences } from '../scripts/evaluate-references.mjs';
 
 test('reference windows can use a held state without moving its original locator', () => {
   const video = {

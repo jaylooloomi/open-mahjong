@@ -4,9 +4,9 @@ import { mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openCatalog, restoreCatalog } from '../catalog.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
-import { sealDelivery, verifyDelivery } from '../verify-delivery.mjs';
+import { openCatalog, restoreCatalog } from '../src/phase1/catalog.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
+import { sealDelivery, verifyDelivery } from '../scripts/verify-delivery.mjs';
 
 test('seals passing delivery files and detects changed bytes, source mismatches and unsafe manifest entries', async t => {
   const root = await mkdtemp(join(tmpdir(), 'open-mahjong-verifier-test-'));

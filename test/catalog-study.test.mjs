@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { openCatalog } from '../catalog.mjs';
-import { buildCatalogStudy } from '../catalog-study.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { openCatalog } from '../src/phase1/catalog.mjs';
+import { buildCatalogStudy } from '../scripts/catalog-study.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
-const studyCli = fileURLToPath(new URL('../catalog-study.mjs', import.meta.url));
-const libraryCli = fileURLToPath(new URL('../catalog-cli.mjs', import.meta.url));
+const studyCli = fileURLToPath(new URL('../scripts/catalog-study.mjs', import.meta.url));
+const libraryCli = fileURLToPath(new URL('../scripts/catalog-cli.mjs', import.meta.url));
 const run = (module, ...args) => spawnSync(process.execPath, [module, ...args], { encoding: 'utf8', windowsHide: true });
 
 async function fixture(t) {

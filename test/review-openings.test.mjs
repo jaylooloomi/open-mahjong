@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decodeVideo, mediaToolPath } from '../media.mjs';
-import { applyOpeningReview } from '../review-openings.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { applyOpeningReview } from '../src/phase1/review-openings.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 test('source-reviewed openings can insert and amend frames while retaining the original round results', async t => {
   const root = await mkdtemp(join(tmpdir(), 'open-mahjong-review-opening-'));

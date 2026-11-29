@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RULE_PROFILE } from '../rules-tw16.mjs';
-import { buildSourceExercises } from '../source-practice.mjs';
+import { buildSourceExercises } from '../src/phase1/source-practice.mjs';
 
 const source = { kind: 'video', name: 'synthetic.mp4', sha256: 'a'.repeat(64) };
 const locator = timeMs => ({ timeMs, frameIndex: timeMs / 10 });

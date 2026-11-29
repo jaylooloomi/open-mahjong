@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { generateSyntheticExercises } from '../synthetic-study.mjs';
+import { generateSyntheticExercises } from '../src/phase1/synthetic-study.mjs';
 
 test('seeded exercises are reproducible, physically plausible, and cover all outcomes', () => {
   const examples = generateSyntheticExercises({ seed: 20261129, count: 30 });

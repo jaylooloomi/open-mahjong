@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildVideoSeekIndex, decodeVideo, probeMedia, videoPresentationTimes } from './media.mjs';
-import { prepareLocalProfiles } from './prepare-profiles.mjs';
+import { prepareLocalProfiles } from './src/phase1/prepare-profiles.mjs';
 
 export function parseVideoRange(header, size) {
   if (header === undefined) return { start: 0, end: size - 1, partial: false };

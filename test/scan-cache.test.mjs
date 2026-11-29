@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, utimes, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { findCachedScan, requireVerifiedScan, writeScanReceipt } from '../scan-cache.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { findCachedScan, requireVerifiedScan, writeScanReceipt } from '../src/phase1/scan-cache.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 const identity = {
   schemaVersion: 1,

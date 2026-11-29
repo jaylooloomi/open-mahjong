@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareVideoExports } from '../compare-exports.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { compareVideoExports } from '../scripts/compare-exports.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 function video(kind, time, outcome = 'win') {
   const start = { timeMs: 1000, frameIndex: 24 };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flowCategories, formatFlow } from '../round-flow-events.mjs';
+import { flowCategories, formatFlow } from '../src/phase1/round-flow-events.mjs';
 
 function locator(frameIndex) {
   return { timeMs: frameIndex * 100, frameIndex, originalTimeMs: frameIndex * 100 + 2000, originalFrameIndex: frameIndex + 20 };

@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decodeVideo, mediaToolPath, readImage } from '../media.mjs';
-import { postRoundWindows } from '../post-round-replay.mjs';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { postRoundWindows } from '../scripts/post-round-replay.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
-const exporter = fileURLToPath(new URL('../export-round-evidence.mjs', import.meta.url));
+const exporter = fileURLToPath(new URL('../scripts/export-round-evidence.mjs', import.meta.url));
 const realHash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 test('exports the first validated post-result frame and leaves start/end-only output compatible', async t => {

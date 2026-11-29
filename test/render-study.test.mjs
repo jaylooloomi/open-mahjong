@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildPractice, buildStudyPractice } from '../teach.mjs';
+import { buildPractice, buildStudyPractice } from '../scripts/teach.mjs';
 
 test('offline study uses a hash-matched local source, escapes text and preserves existing outputs', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-render-'));
@@ -29,7 +29,7 @@ test('offline study uses a hash-matched local source, escapes text and preserves
     await writeFile(media, bytes);
     await writeFile(video, JSON.stringify(document));
     await writeFile(practice, JSON.stringify(problems));
-    const script = fileURLToPath(new URL('../render-study.mjs', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/render-study.mjs', import.meta.url));
     const run = dest => spawnSync(process.execPath, [
       script, '--review', video, '--practice', practice, '--video', media, '--output', dest,
     ], { encoding: 'utf8' });
@@ -81,7 +81,7 @@ test('renders paged round changes with exact locators and links only the matchin
       writeFile(practice, JSON.stringify(studyPractice)),
       writeFile(snapshots, JSON.stringify({ schemaVersion: 1, source, snapshots: [] })),
     ]);
-    const script = fileURLToPath(new URL('../render-study.mjs', import.meta.url));
+    const script = fileURLToPath(new URL('../scripts/render-study.mjs', import.meta.url));
     const run = (dest, extra = []) => spawnSync(process.execPath, [
       script, '--review', review, '--practice', practice, '--video', media, '--output', dest, ...extra,
     ], { encoding: 'utf8' });

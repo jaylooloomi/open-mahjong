@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { renderRoundFlow } from '../render-round-flow.mjs';
+import { renderRoundFlow } from '../scripts/render-round-flow.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'open-mahjong-round-flow-'));

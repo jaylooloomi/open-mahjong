@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
-import { buildPractice, buildStudyPractice, buildTeachingReview } from '../teach.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
+import { buildPractice, buildStudyPractice, buildTeachingReview } from '../scripts/teach.mjs';
 
 test('practice answers and video source evidence survive the Phase 2 handoff', () => {
   assert.deepEqual(buildPractice().exercises.slice(0, 10).map(exercise => exercise.answer.status),

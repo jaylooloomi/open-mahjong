@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyPacketWindow, verifyRoundEventLocators } from '../verify-round-clip.mjs';
+import { verifyPacketWindow, verifyRoundEventLocators } from '../scripts/verify-round-clip.mjs';
 
 test('a cut preserves each rational presentation timestamp and the exclusive video end', () => {
   const original = { pts: [100n, 105n, 108n, 115n, 117n], numerator: 1n, denominator: 100n, end: 120n };

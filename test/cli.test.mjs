@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildSnapshotDocument, emptyState } from '../snapshot.mjs';
+import { buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
 
 test('analysis and correction refuse aliased destinations while preserving source files', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-cli-'));
@@ -26,7 +26,7 @@ test('analysis and correction refuse aliased destinations while preserving sourc
   await link(document, alias);
   const request = JSON.stringify({ sequence: 0, path: '/seats/0/hand', value: ['E'], reason: 'Check source preservation.' });
   await writeFile(correction, request);
-  const run = args => spawnSync(process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), ...args],
+  const run = args => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/cli.mjs', import.meta.url)), ...args],
     { encoding: 'utf8', windowsHide: true });
   for (const target of [document, alias, correction]) {
     const result = run(['correct', document, '--correction', correction, '--output', target]);

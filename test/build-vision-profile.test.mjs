@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildVisionProfile } from '../build-vision-profile.mjs';
+import { buildVisionProfile } from '../scripts/build-vision-profile.mjs';
 
 const reference = process.env.OPEN_MAHJONG_PHASE2_PROFILE_SOURCE;
 

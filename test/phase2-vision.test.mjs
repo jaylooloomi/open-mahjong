@@ -5,7 +5,7 @@ import test from 'node:test';
 import { decodeVideo } from '../media.mjs';
 import { recognizePhaseTwoFrame } from '../phase2-live-frame.mjs';
 import { createPhaseTwoVision } from '../phase2-vision.mjs';
-import { recognizeFrame } from '../vision.mjs';
+import { recognizeFrame } from '../src/phase1/vision.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const frameGeometry = { width: 1150, height: 720, version: 'size-1' };

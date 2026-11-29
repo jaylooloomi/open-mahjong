@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyCorrection, buildSnapshotDocument, emptyState } from '../snapshot.mjs';
-import { readSnapshotDocument } from '../read-snapshots.mjs';
-import { checkCorrectionRoundTrip } from '../correction-check.mjs';
+import { applyCorrection, buildSnapshotDocument, emptyState } from '../src/phase1/snapshot.mjs';
+import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
+import { checkCorrectionRoundTrip } from '../src/phase1/correction-check.mjs';
 
 function still() {
   return buildSnapshotDocument({

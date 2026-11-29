@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyState, buildSnapshotDocument } from '../snapshot.mjs';
-import { createTimeline, resegmentVideoDocument } from '../timeline.mjs';
-import { readSnapshotDocument } from '../read-snapshots.mjs';
-import { auditRounds } from '../audit-rounds.mjs';
+import { emptyState, buildSnapshotDocument } from '../src/phase1/snapshot.mjs';
+import { createTimeline, resegmentVideoDocument } from '../src/phase1/timeline.mjs';
+import { readSnapshotDocument } from '../src/phase1/read-snapshots.mjs';
+import { auditRounds } from '../scripts/audit-rounds.mjs';
 
 const state = (count, countdownSeconds = null) => {
   const value = emptyState();
