@@ -13,7 +13,8 @@ import { projectPhaseTwoSlot } from '../src/phase2/phase2-mock.mjs';
 const require = createRequire(import.meta.url);
 const reference = {
   opening: { atMs: 5995.545209425399, endsAtMs: 8775.602485304214, firstDiscard: 'C', corroboratedAtMs: 9127.296478355411 },
-  midgame: { atMs: 38116.92987891678, endsAtMs: 38234.161209827325 },
+  // W2 is a witnessed, longer unprompted interval after the first discard.
+  midgame: { seekMs: 12000, atMs: 14670.663696806283, endsAtMs: 15909.966337860697 },
 };
 
 function loadBrowserDriver() {
@@ -230,6 +231,9 @@ export async function acceptPhaseTwo(options) {
     cases.push({ id: 'all-round-discard-windows', covers: ['U2', 'U3'], windows: roundWindows });
     assert.deepEqual(roundWindows.filter(window => window.latencyMs === null).map(window => window.id), [],
       'An independently labeled own discard window missed a complete matching recommendation.');
+    assert.deepEqual(roundWindows.filter(window => (window.advisoryOnly || window.advisoryStartFrame !== undefined) &&
+      window.advisoryAdvice === null).map(window => window.id), [],
+    'An optional ready tray missed a timely recommendation tied to its own frame with disabled tile buttons.');
     assert.ok(full.actions.every(action => action.mode !== 'automatic'), 'Optional ready tray must remain advisory.');
     const recordedDiscard = full.observations.find(message => message.type === 'discard' &&
       message.discard.position === 'bottom' && message.discard.tile === reference.opening.firstDiscard &&
@@ -245,7 +249,7 @@ export async function acceptPhaseTwo(options) {
 
     const midgame = await startPage(context, server.url);
     const video = midgame.locator('#phase2-video');
-    await video.evaluate(video => { video.currentTime = 36; });
+    await video.evaluate((video, timeMs) => { video.currentTime = timeMs / 1000; }, reference.midgame.seekMs);
     await midgame.waitForFunction(() => !document.querySelector('#phase2-video').seeking);
     await midgame.locator('#phase2-strategy-mode').selectOption('defense');
     assert.equal((await readEvidence(midgame)).session.strategy.mode, 'defense');
@@ -257,7 +261,7 @@ export async function acceptPhaseTwo(options) {
     await video.evaluate(video => video.play());
     const later = await waitForSuggestion(midgame, { withSelection: true, timeout: 25000 });
     const laterResult = await verifySuggestion(midgame, later, reference.midgame);
-    assert.ok(laterResult.timeMs >= 36000);
+    assert.ok(laterResult.timeMs >= reference.midgame.atMs);
     await midgame.waitForFunction(() => window.phaseTwo.evidence().actions.some(action => action.mode === 'automatic'));
     const beforePause = await readEvidence(midgame);
     const completed = beforePause.actions.filter(action => action.mode === 'automatic');

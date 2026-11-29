@@ -22,9 +22,9 @@
     { "id": "W1", "startFrame": 358, "endFrame": 524, "discardFrame": 524, "discard": "C", "hand": "6m 6m 1p 6p 7p 8p 1s 4s 6s 6s N N N C P P 3p", "evidence": "原有開局量測窗口" },
     { "id": "W2", "startFrame": 876, "endFrame": 950, "discardFrame": 973, "discard": "1s", "hand": "6m 6m 1p 3p 6p 7p 8p 1s 4s 6s 6s N N N P P 2p", "evidence": "摸二筒亮牌到一索離開牌列" },
     { "id": "W3", "startFrame": 1458, "endFrame": 1497, "discardFrame": 1519, "discard": "4s", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 4s 6s 6s N N N", "advisoryOnly": true, "evidence": "白板碰後手牌穩定到四索離開牌列。聽牌選項仍在畫面上" },
-    { "id": "W4", "startFrame": 2276, "endFrame": 2283, "discardFrame": 2368, "discard": "S", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N S", "evidence": "原有中途加入量測窗口，至額外操作選項出現前" },
-    { "id": "W5", "startFrame": 2852, "endFrame": 2910, "discardFrame": 2942, "discard": "2p", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N 2p", "evidence": "摸二筒亮牌到二筒離開牌列" },
-    { "id": "W6", "startFrame": 3481, "endFrame": 3615, "discardFrame": 3642, "discard": "6s", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N 5s", "evidence": "摸五索亮牌到其中一張六索離開牌列" }
+    { "id": "W4", "startFrame": 2276, "unpromptedEndFrame": 2283, "advisoryStartFrame": 2283, "endFrame": 2338, "discardFrame": 2368, "discard": "S", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N S", "evidence": "摸南風後 7 幀可直接出牌，之後僅有可選的聽牌提示，至南風離開牌列" },
+    { "id": "W5", "startFrame": 2852, "unpromptedEndFrame": 2859, "advisoryStartFrame": 2860, "endFrame": 2910, "discardFrame": 2942, "discard": "2p", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N 2p", "evidence": "摸二筒後 7 幀可直接出牌，補槓停用後僅有可選的補聽提示，至二筒離開牌列" },
+    { "id": "W6", "startFrame": 3481, "unpromptedEndFrame": 3488, "advisoryStartFrame": 3489, "endFrame": 3615, "discardFrame": 3642, "discard": "6s", "hand": "6m 6m 1p 2p 3p 6p 7p 8p 6s 6s N N N 5s", "evidence": "摸五索後 7 幀可直接出牌，補槓停用後僅有可選的補聽提示，至六索離開牌列" }
   ],
   "cases": {
     "openingDiscard": {

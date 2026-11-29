@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { decodeVideo } from '../src/shared/media.mjs';
+import { buildVideoSeekIndex, decodeVideo, videoPresentationTimes } from '../src/shared/media.mjs';
 import { recognizePhaseTwoFrame } from '../src/phase2/phase2-live-frame.mjs';
 import { createPhaseTwoVision } from '../src/phase2/phase2-vision.mjs';
 import { recognizeFrame } from '../src/phase1/vision.mjs';
@@ -258,14 +258,14 @@ function removeColor(frame, [x, y, width, height]) {
   }
 }
 
-async function readFrame(frameIndex, timeMs) {
-  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: timeMs - 1, endMs: timeMs + 1 })) {
+async function readFrame(frameIndex, timeMs, seekIndex) {
+  for await (const frame of decodeVideo(join(delivery, 'round.mp4'), { startMs: timeMs - 1, endMs: timeMs + 1, seekIndex })) {
     if (frame.frameIndex === frameIndex) return frame;
   }
   assert.fail(`Could not decode frozen clip frame ${frameIndex}.`);
 }
 
-async function verifyNativeCapture(frame, mayClick) {
+async function verifyNativeCapture(frame, mayClick, { advisoryOnly = false, seconds = 3, slots = 17 } = {}) {
   const { width, height } = frame;
   const clicks = [];
   const live = createWindowsPhaseTwoLive({
@@ -288,10 +288,12 @@ async function verifyNativeCapture(frame, mayClick) {
     const table = result.messages.at(-1);
     assert.equal(result.blocked, null);
     assert.equal(table.turn.activeSeat, 'bottom');
-    assert.equal(table.turn.countdownSeconds, 3);
-    assert.equal(table.state.seats[0].hand.length, 17);
+    assert.equal(table.turn.countdownSeconds, seconds);
+    assert.equal(table.state.seats[0].hand.length, slots);
     assert.equal(clicks.length, mayClick ? 1 : 0);
-    assert.equal(table.turn.canDiscard, mayClick);
+    assert.equal(table.turn.canDiscard, mayClick || advisoryOnly);
+    assert.equal(Boolean(table.turn.advisoryOnly), advisoryOnly);
+    if (advisoryOnly) assert.equal(table.turn.candidateSlots.length, slots);
     assert.equal(result.action?.performed, mayClick ? true : undefined);
     return table.state.actionPrompts;
   } finally {
@@ -313,7 +315,7 @@ test('partial real-pixel claim and supplement trays suppress native clicks despi
     copyPixels(tray, captured, [84, 426, 1005, 120]);
     // Preserve the independently witnessed own countdown under the test tray.
     copyPixels(tray, clean, [535, 430, 80, 82]);
-    const full = await verifyNativeCapture(tray, false);
+    const full = await verifyNativeCapture(tray, false, { advisoryOnly: label === '補聽' });
     assert.ok(full.labels.includes(label), `${label} full tray`);
     for (const [name, mutate] of [
       ['covered row stripe', frame => copyPixels(frame, clean, [84, 426, 1005, 7])],
@@ -330,6 +332,22 @@ test('partial real-pixel claim and supplement trays suppress native clicks despi
     }
   }
 });
+
+test('real ready-only and supplemental-ready trays allow advice only once all other actions are confirmed disabled',
+  { skip: !actual }, async () => {
+    const index = await buildVideoSeekIndex(join(delivery, 'round.mp4'));
+    const times = videoPresentationTimes(index);
+    for (const [frameIndex, expected] of [[2283, ['聽']], [2860, ['補聽']], [3489, ['補聽']]]) {
+      const frame = await readFrame(frameIndex, times[frameIndex], index);
+      const prompt = await verifyNativeCapture(frame, false, { advisoryOnly: true, seconds: 5, slots: 14 });
+      assert.deepEqual(prompt.labels, expected);
+    }
+    for (const frameIndex of [2859, 3488]) {
+      const frame = await readFrame(frameIndex, times[frameIndex], index);
+      const prompt = await verifyNativeCapture(frame, false, { seconds: 5, slots: 14 });
+      assert.equal(prompt.visible, true);
+    }
+  });
 
 test('the briefly clear opening hand classifies the same after different observation sequences', { skip: !actual }, async () => {
   const media = join(delivery, 'round.mp4');

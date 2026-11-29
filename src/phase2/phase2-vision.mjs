@@ -28,23 +28,30 @@ function meldCount(seat) {
 }
 
 function hasOptionalReadyPrompt(prompt, call) {
-  if (prompt.layout !== 'ready' || call?.result?.type !== 'pon' || !Array.isArray(prompt.buttons)) return false;
+  if (!Array.isArray(prompt.buttons) || !prompt.buttons.some(button =>
+    button.kind === 'control' && button.label === '取消' && button.enabled === true)) return false;
   const actionButtons = prompt.buttons.filter(button => button.kind === 'action');
-  if (actionButtons.length !== 5) return false;
+  if (prompt.layout === 'supplement') {
+    const [ready, kong] = actionButtons;
+    return actionButtons.length === 2 && ready.label === '補聽' && ready.enabled === true &&
+      kong.label === '補槓' && kong.enabled === false;
+  }
+  if (prompt.layout !== 'ready' || actionButtons.length !== 5) return false;
   const [chi, pon, kong, ready, win] = actionButtons;
   // In this tray the fourth button is the ready option. A completed pon can
   // obscure its label while the known claim and win buttons remain disabled.
   return chi.label === '吃' && chi.enabled === false && pon.label === '碰' && pon.enabled === false &&
     kong.label === '槓' && kong.enabled === false && win.label === '胡' && win.enabled === false &&
-    (ready.label === '聽' || ready.label === null && ready.enabled === null) &&
-    prompt.buttons.some(button => button.kind === 'control' && button.label === '取消' && button.enabled === true);
+    (ready.label === '聽' && ready.enabled === true || call?.result?.type === 'pon' &&
+      (ready.label === '聽' || ready.label === null && ready.enabled === null));
 }
 
 function ownTurnSignal(state, observation, geometry, call) {
   if (state.observation !== 'table' || observation.signals?.gap) return { canDiscard: null, candidateSlots: null };
   if (positions.includes(state.activeSeat) && state.activeSeat !== 'bottom') return { canDiscard: false, candidateSlots: null };
   const advisoryOnly = state.actionPrompts?.visible === true;
-  if (state.discardAnimation?.position === 'bottom' || advisoryOnly && !hasOptionalReadyPrompt(state.actionPrompts, call)) {
+  if (state.discardAnimation?.position === 'bottom' || advisoryOnly &&
+      (!Number.isSafeInteger(state.countdownSeconds) || state.countdownSeconds <= 0 || !hasOptionalReadyPrompt(state.actionPrompts, call))) {
     return { canDiscard: false, candidateSlots: null };
   }
   const self = state.seats[0];
