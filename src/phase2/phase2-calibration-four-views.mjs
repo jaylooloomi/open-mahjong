@@ -74,10 +74,10 @@ function indexPlans(manifest) {
       check(text(view?.video, 4096) && text(view.snapshotFile, 4096) && isCalibrationDigest(view.snapshotSha256),
         '每個錄影視角須指定影片、快照及預先核對的快照 SHA-256。');
     }
-    matches.set(match.matchId, { ...match, decisions: [] });
+    matches.set(match.matchId, { ...match, decisions: [], sources: new Set() });
   }
   const turns = new Set();
-  for (const row of manifest.decisions) {
+  for (const [index, row] of manifest.decisions.entries()) {
     const match = matches.get(row?.matchId);
     const { roundId, turnId, selfSeat, candidates, anchors, syncReview, candidateReview } = row ?? {};
     const key = JSON.stringify([row?.matchId, roundId, turnId]);
@@ -89,10 +89,38 @@ function indexPlans(manifest) {
     check(text(syncReview?.reviewer) && text(syncReview.eventId) && text(syncReview.evidence, 2000) && seatKeys(anchors) &&
       Object.values(anchors).every(anchor => count(anchor?.frameIndex) && Number.isFinite(anchor.timeMs) && anchor.timeMs >= 0 &&
         text(anchor.roundId) && text(anchor.syncEvidence, 2000)), '須附上四個精確同局畫格、同步事件及逐視角審閱依據。');
-    match.decisions.push(row);
+    match.decisions.push({ row, index, views: {} });
     turns.add(key);
   }
-  return matches.values();
+  return [...matches.values()];
+}
+
+function groupRecordings(matches) {
+  const jobs = new Map();
+  for (const match of matches) {
+    check(match.decisions.length > 0, '每場錄影須指定至少一筆審閱決策。');
+    for (const owner of CALIBRATION_SEATS) {
+      const descriptor = match.views[owner];
+      const { video, snapshotFile, snapshotSha256 } = descriptor;
+      const key = JSON.stringify([video, snapshotFile, snapshotSha256]);
+      if (!jobs.has(key)) jobs.set(key, { descriptor, assignments: [] });
+      jobs.get(key).assignments.push({ match, owner });
+    }
+  }
+  return jobs.values();
+}
+
+function indexRequestedFrames(snapshots, assignments) {
+  const wanted = new Set(assignments.flatMap(({ match, owner }) =>
+    match.decisions.map(({ row }) => row.anchors[owner].frameIndex)));
+  const byFrame = new Map();
+  for (const snapshot of snapshots) {
+    const { frameIndex } = snapshot.source;
+    if (!wanted.has(frameIndex)) continue;
+    check(!byFrame.has(frameIndex), '同一快照檔含有重複的指定影格。');
+    byFrame.set(frameIndex, snapshot);
+  }
+  return byFrame;
 }
 
 function matchingPublicEvidence(views, selfSeat) {
@@ -127,51 +155,52 @@ export async function prepareFourViewCalibrationInput(manifestBytes, loadView) {
   const seenSources = new Map();
   const identifiedRounds = new Map();
   const seenFrames = new Set();
-  const decisions = [];
-  for (const { matchId, split, views, decisions: plans } of matches) {
-    check(plans.length > 0, '每場錄影須指定至少一筆審閱決策。');
-    const complete = plans.map(() => ({}));
-    const matchSources = new Set();
-    for (const owner of CALIBRATION_SEATS) {
-      const { snapshotBytes, videoSha256 } = await loadView(views[owner]);
-      const snapshotSha256 = digest(snapshotBytes);
-      check(snapshotSha256 === views[owner].snapshotSha256, `${owner} 快照檔 SHA-256 與審閱清單不符。`);
-      const doc = readSnapshotDocument(snapshotBytes.toString('utf8'));
-      check(doc.source.kind === 'video' && doc.source.sha256 === videoSha256,
-        `${owner} 錄影位元組 SHA-256 與第一階段快照來源不符。`);
+  for (const { descriptor, assignments } of groupRecordings(matches)) {
+    const { snapshotBytes, videoSha256 } = await loadView(descriptor);
+    const snapshotSha256 = digest(snapshotBytes);
+    const firstOwner = assignments[0].owner;
+    check(snapshotSha256 === descriptor.snapshotSha256, `${firstOwner} 快照檔 SHA-256 與審閱清單不符。`);
+    const doc = readSnapshotDocument(snapshotBytes.toString('utf8'));
+    check(doc.source.kind === 'video' && doc.source.sha256 === videoSha256,
+      `${firstOwner} 錄影位元組 SHA-256 與第一階段快照來源不符。`);
+    for (const { match: { split, sources } } of assignments) {
       check(!seenSources.has(videoSha256) || seenSources.get(videoSha256) === split, '同一錄影來源不可用於訓練與保留驗收組。');
-      check(!matchSources.has(videoSha256), '各視角須使用獨立的錄影來源。');
+      check(!sources.has(videoSha256), '各視角須使用獨立的錄影來源。');
       seenSources.set(videoSha256, split);
-      matchSources.add(videoSha256);
-      const wanted = new Set(plans.map(row => row.anchors[owner].frameIndex));
-      const byFrame = new Map(doc.snapshots.filter(({ source }) => wanted.has(source.frameIndex)).map(row => [row.source.frameIndex, row]));
-      for (const [index, { selfSeat, anchors }] of plans.entries()) {
-        const anchor = anchors[owner];
+      sources.add(videoSha256);
+    }
+    const byFrame = indexRequestedFrames(doc.snapshots, assignments);
+    for (const { match: { matchId, decisions: plans }, owner } of assignments) {
+      for (const { row, views } of plans) {
+        const anchor = row.anchors[owner];
         const frame = videoSha256 + ':' + anchor.frameIndex;
         check(!seenFrames.has(frame), '同一視角畫格不可重複用於多筆決策。');
         const round = JSON.stringify([videoSha256, anchor.roundId]);
         check(!identifiedRounds.has(round) || identifiedRounds.get(round) === matchId, '同一來源牌局不可歸入多個場次。');
         seenFrames.add(frame);
         identifiedRounds.set(round, matchId);
-        complete[index][owner] = projectView(byFrame.get(anchor.frameIndex), anchor, owner, selfSeat,
+        views[owner] = projectView(byFrame.get(anchor.frameIndex), anchor, owner, row.selfSeat,
           { videoSha256, snapshotSha256, frameIndex: anchor.frameIndex, timeMs: anchor.timeMs, roundId: anchor.roundId,
             syncEvidence: anchor.syncEvidence });
       }
     }
-    for (const [index, { roundId, turnId, selfSeat, candidates, syncReview, candidateReview }] of plans.entries()) {
-      const views = complete[index];
+  }
+  const decisions = Array(manifest.decisions.length);
+  for (const { matchId, split, decisions: plans } of matches) {
+    for (const { row: { roundId, turnId, selfSeat, candidates, syncReview, candidateReview }, index, views } of plans) {
       const { wall, shared, openMelds } = matchingPublicEvidence(views, selfSeat);
       const own = views[selfSeat];
       check(candidates.every(tile => own.hand.includes(tile)), '審閱的合法候選須存在於出牌者同幀手牌。');
-      const seats = Object.fromEntries(Object.entries(views).map(([position, { hand, melds }]) => [position, { hand, melds }]));
+      const ordered = CALIBRATION_SEATS.map(position => [position, views[position]]);
+      const seats = Object.fromEntries(ordered.map(([position, { hand, melds }]) => [position, { hand, melds }]));
       check(tileCounts(Object.values(seats).flatMap(({ hand, melds }) => [...hand, ...melds.flat()])), '同幀四家合計有超過四張同牌。');
-      decisions.push({ split, matchId, roundId, turnId,
+      decisions[index] = { split, matchId, roundId, turnId,
         source: { sha256: own.trace.videoSha256, frameIndex: own.trace.frameIndex },
         publicState: { selfSeat, remainingTiles: wall, openMelds }, candidates, seats,
         alignment: { syncReview, candidateReview,
-          views: Object.fromEntries(Object.entries(views).map(([position, { trace }]) =>
+          views: Object.fromEntries(ordered.map(([position, { trace }]) =>
             [position, { ...trace, matchingPublicEvidence: shared[position] }])) },
-      });
+      };
     }
   }
   return { schemaVersion: 1, ruleset: CALIBRATION_RULESET, dataKind: manifest.dataKind,

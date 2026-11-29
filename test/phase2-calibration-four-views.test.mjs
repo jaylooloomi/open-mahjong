@@ -121,6 +121,11 @@ test('refuses missing, adjusted, incomplete, or contradictory decision evidence'
   await rejects(({ manifest }) => { delete manifest.decisions[0].anchors.right.syncEvidence; }, /逐視角審閱依據/u);
   await rejects(({ manifest }) => { manifest.decisions[0].anchors.right.timeMs += .001; }, /精確同局畫格及時間/u);
   await rejects(({ manifest }) => { manifest.decisions[0].anchors.right.frameIndex++; }, /精確同局畫格及時間/u);
+  await rejects(({ changeView }) => changeView('bottom', (_, doc) => {
+    const first = doc.snapshots[0];
+    doc.snapshots.push({ ...first, sequence: 1, source: { ...first.source, frameIndex: null } }, { ...first, sequence: 2 });
+    doc.rounds[0].lastSnapshot = 2;
+  }), /快照檔含有重複的指定影格/u);
   await rejects(({ changeView }) => changeView('right', state => { state.seats[0].hand[0] = null; }), /本人手牌或牌組未完整/u);
   await rejects(({ changeView }) => changeView('right', state => { state.remainingTiles++; }), /餘牌數不一致/u);
   await rejects(({ changeView }) => changeView('right', state => { state.activeSeat = 'left'; }), /輪次或餘牌欠缺/u);
@@ -163,11 +168,18 @@ test('allows a recording spanning separate same-split matches while preventing r
     });
   }
   input.manifest.matches.push(sameEveningMatch);
-  input.manifest.decisions.push(extraDecision);
-  const prepared = await input.prepare();
+  input.manifest.decisions.splice(1, 0, extraDecision);
+  const loads = [];
+  const prepared = await prepareFourViewCalibrationInput(encode(input.manifest), view => {
+    loads.push(view.video);
+    return input.load(view);
+  });
+  assert.equal(loads.length, 8);
+  assert.equal(new Set(loads).size, 8);
   assert.equal(prepared.decisions.length, 3);
-  assert.equal(prepared.decisions[0].source.sha256, prepared.decisions[2].source.sha256);
-  assert.notEqual(prepared.decisions[0].source.frameIndex, prepared.decisions[2].source.frameIndex);
+  assert.equal(prepared.decisions[1].matchId, sameEveningMatch.matchId);
+  assert.equal(prepared.decisions[0].source.sha256, prepared.decisions[1].source.sha256);
+  assert.notEqual(prepared.decisions[0].source.frameIndex, prepared.decisions[1].source.frameIndex);
   extraDecision.anchors.bottom = structuredClone(input.manifest.decisions[0].anchors.bottom);
   await assert.rejects(input.prepare(), /視角畫格不可重複/u);
   extraDecision.anchors.bottom.frameIndex += 500;
