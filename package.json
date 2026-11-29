@@ -10,6 +10,7 @@
     "accept:phase2:release": "node scripts/verify-phase2-release.mjs",
     "phase2:window": "node scripts/phase2-window.mjs",
     "accept:phase2:window": "node scripts/verify-windows-source.mjs",
+    "accept:phase2:picker": "node scripts/verify-windows-picker.mjs",
     "accept:phase2:canvas": "node scripts/verify-windows-canvas.mjs",
     "phase2:dashboard": "node scripts/phase2-windows-dashboard.mjs"
   }

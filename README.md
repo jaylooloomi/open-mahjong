@@ -16,7 +16,7 @@
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](PHASE2.md#本機播放與驗收) |
 | 依序重跑影片、視窗、疊層與縮放驗收 | `npm run accept:phase2:release -- --help`，詳見[完整驗收命令](PHASE2.md#完整驗收命令) |
 | 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](PHASE2.md#windows-視窗來源) |
-| 開啟 Windows 即時牌桌面板 | `npm run phase2:dashboard -- --help`，詳見 [Windows 即時面板](PHASE2.md#windows-即時面板) |
+| 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](PHASE2.md#windows-即時面板) |
 | 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
 
 ### 目錄整理計畫

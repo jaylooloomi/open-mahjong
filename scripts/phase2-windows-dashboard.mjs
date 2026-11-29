@@ -1,22 +1,49 @@
 import { open, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { pickWindowsTarget } from './windows-target-picker.mjs';
 
-const usage = 'node scripts/phase2-windows-dashboard.mjs --handle <HWND> --region <x,y,width,height> [--process-id <PID>] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]';
+const usage = `npm run phase2:dashboard -- [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
+  不指定視窗即開啟框選工具。
+  --list-windows 可列出可選視窗。
+  --title <完整視窗標題> 或 --handle <HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
+  --handle <HWND> 可加 --process-id <PID> 核對視窗程序。`;
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
+  title: { type: 'string' }, 'whole-client': { type: 'boolean' }, 'list-windows': { type: 'boolean' },
   'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, events: { type: 'string' },
   port: { type: 'string' }, help: { type: 'boolean' },
 } });
 
-if (values.help) {
-  console.log(usage);
-} else {
-  const handle = Number(values.handle);
-  const processId = values['process-id'] === undefined ? 0 : Number(values['process-id']);
+async function main() {
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
+  const { listWindowsTargets, resolveWindowsTarget } = await import('../src/phase2/windows-target-selection.mjs');
+  if (values['list-windows']) {
+    if (Object.keys(values).length !== 1) throw new Error(usage);
+    console.log(JSON.stringify(await listWindowsTargets(), null, 2));
+    return;
+  }
+  const explicitTarget = values.handle !== undefined || values.title !== undefined;
+  const shapeSpecified = values.region !== undefined || values['whole-client'] !== undefined;
   const port = values.port === undefined ? undefined : Number(values.port);
-  if (!Number.isSafeInteger(handle) || handle < 1 || !/^\d+,\d+,\d+,\d+$/u.test(values.region ?? '') ||
+  if (!explicitTarget && (shapeSpecified || values['process-id'] !== undefined) ||
+      values.region !== undefined && !/^\d+,\d+,\d+,\d+$/u.test(values.region) ||
       port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) throw new Error(usage);
-  const [x, y, width, height] = values.region.split(',').map(Number);
+  let target;
+  if (explicitTarget) {
+    const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];
+    target = {
+      title: values.title, handle: values.handle === undefined ? undefined : Number(values.handle),
+      processId: values['process-id'] === undefined ? undefined : Number(values['process-id']),
+      region: values.region === undefined ? undefined : { x, y, width, height }, wholeClient: values['whole-client'],
+    };
+  } else {
+    target = await pickWindowsTarget();
+    if (!target) return;
+  }
+  const { handle, processId, region } = await resolveWindowsTarget(target);
   if (values['profile-source']) {
     const { prepareLocalProfiles } = await import('../src/phase1/prepare-profiles.mjs');
     await prepareLocalProfiles(values['profile-source']);
@@ -29,7 +56,7 @@ if (values.help) {
   const record = log ? entries => log.appendFile(entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', 'utf8') : undefined;
   let dashboard;
   try {
-    dashboard = await serveWindowsDashboard({ handle, processId, region: { x, y, width, height },
+    dashboard = await serveWindowsDashboard({ handle, processId, region,
       profile, port, record, calibrationModel });
   } catch (error) {
     await log?.close();
@@ -43,3 +70,5 @@ if (values.help) {
   };
   process.on('SIGINT', stop);
 }
+
+await main();

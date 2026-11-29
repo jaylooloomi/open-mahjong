@@ -16,6 +16,11 @@ const refusedBeforeInput = new Set([
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
 ]);
 
+export function isWindowsCaptureRegion(region) {
+  return Boolean(region && ['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) &&
+    region.width > 0 && region.height > 0 && region.width * region.height <= 4200000);
+}
+
 export function openWindowsWindowWorker() {
   if (process.platform !== 'win32') throw new Error('Windows capture needs an interactive Windows desktop.');
   const powershell = process.env.SystemRoot + '/System32/WindowsPowerShell/v1.0/powershell.exe';
@@ -78,8 +83,7 @@ export function openWindowsWindowWorker() {
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
 export function createWindowsWindowSource({ handle, region, processId = 0, now = () => performance.now(), worker } = {}) {
   if (!validInteger(handle) || handle === 0 || !validInteger(processId) || processId > 0xffffffff ||
-      !region || !['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) ||
-      region.width === 0 || region.height === 0 || region.width * region.height > 4200000) {
+      !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
   }
   const rectangle = { x: region.x, y: region.y, width: region.width, height: region.height };

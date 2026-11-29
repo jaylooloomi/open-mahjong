@@ -48,6 +48,7 @@ async function verifyRelease(values) {
         '-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-i', video,
         '-vf', 'select=eq(n\\,501)', '-frames:v', '1', '-pix_fmt', 'rgb24', '-threads', '1', image,
       ], { windowsHide: true });
+      await check('windows-picker', () => nodeReport('verify-windows-picker.mjs'));
       await check('windows-guards', () => nodeReport('verify-windows-source.mjs'));
       await check('windows-canvas', () => nodeReport('verify-windows-canvas.mjs', [image]));
       await check('windows-dashboard', () => nodeReport('verify-windows-canvas.mjs',
