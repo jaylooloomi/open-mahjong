@@ -39,15 +39,9 @@ async function launch(root) {
 
   async function recognize(frame) {
     const run = active;
-    if (!run || frame.runId !== run.id || frame.mediaTimeMs - run.lastTimeMs < (run.partialHand ? 10 : 45)) return;
+    if (!run || frame.runId !== run.id || frame.mediaTimeMs - run.lastTimeMs < 45) return;
     if (run.pending) {
       sampling.busy++;
-      // A briefly obscured hand benefits from a few more already presented
-      // frames. Bound the queue so normal playback does not lag behind.
-      if (run.partialHand) {
-        run.queued.push(frame);
-        if (run.queued.length > 3) run.queued.shift();
-      }
       return;
     }
     const frameIndex = frameAtMediaTime(config.frameTimesMs, frame.mediaTimeMs);
@@ -74,11 +68,6 @@ async function launch(root) {
       });
       sampling.recognized++;
       for (const message of messages) {
-        if (message.type === 'table') {
-          run.partialHand = message.turn.canDiscard === true &&
-            (message.turn.candidateSlots?.some(slot => slot.tile === null) ?? true);
-          if (!run.partialHand) run.queued.length = 0;
-        }
         if (message.type === 'table' && message.turn.canDiscard && message.turnId !== run.latestTurn) {
           run.latestTurn = message.turnId;
           if (pendingStyle !== null) {
@@ -114,7 +103,6 @@ async function launch(root) {
       throw error;
     } finally {
       run.pending = false;
-      if (active === run && !signal.aborted && run.queued.length) await recognize(run.queued.shift());
     }
   }
 
@@ -123,7 +111,6 @@ async function launch(root) {
       active?.cancel.abort();
       active = {
         id: runId, cancel: new AbortController(), lastTimeMs: -Infinity, pending: false, latestTurn: null,
-        partialHand: false, queued: [],
         strategy: createStrategyRuntime(profile, selectedStyle),
         vision: createPhaseTwoVision({
           runId, mediaId, matchId: mediaId, originalOffsetMs: config.originalOffsetMs,
@@ -154,7 +141,6 @@ async function launch(root) {
     if (!active) return;
     active.cancel.abort();
     active.cancel = new AbortController();
-    active.queued.length = 0;
   });
   window.phaseTwo = Object.freeze({
     now: view.now,

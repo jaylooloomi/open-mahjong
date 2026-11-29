@@ -35,6 +35,9 @@ function readTemplates() {
 const TEMPLATES = readTemplates();
 const unpack = entries => entries.map(([label, bytes]) => [label, Buffer.from(bytes, 'base64')]);
 const tiles = unpack(TEMPLATES.tiles);
+// Older locally generated tables included a green 6索 sample labeled 紅中.
+// Omit the mislabeled color signature when using exact live hand recognition.
+const liveHandTiles = tiles.filter(([label, shape]) => label !== 'C' || !shape.includes(3) || shape.includes(2));
 const digits = unpack(TEMPLATES.digits);
 const winds = unpack(TEMPLATES.winds);
 const terminalGlyphs = unpack(TEMPLATES.terminal);
@@ -216,7 +219,7 @@ function tileGlyph(frame, x, y, width, height, exact = false) {
     if (!shape) return null;
     const key = 'exact:' + Buffer.from(shape).toString('base64');
     if (tileCache.has(key)) return tileCache.get(key);
-    const result = match(shape, tiles, 0.22, 0.025);
+    const result = match(shape, liveHandTiles, 0.22, 0.025);
     if (tileCache.size === 16000) tileCache.clear();
     tileCache.set(key, result);
     return result;

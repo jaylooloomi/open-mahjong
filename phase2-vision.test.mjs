@@ -188,24 +188,32 @@ test('the briefly clear opening hand classifies the same after different observa
   const baseline = read();
   assert.equal(baseline.length, 17);
   assert.ok(baseline.every(Boolean));
+  assert.deepEqual(baseline.slice(8, 14), ['6s', '6s', 'N', 'N', 'N', 'C']);
   const lastFrames = [];
+  const holdouts = [];
   for await (const frame of decodeVideo(media, { startMs: 5950, endMs: 8400 })) {
-    recognizePhaseTwoFrame(frame);
+    const observation = recognizePhaseTwoFrame(frame);
+    if ([365, 498, 501].includes(frame.frameIndex)) holdouts.push(observation.handSlots.slice(8, 14).map(slot => slot.tile));
     if (frame.frameIndex >= 490) lastFrames.push(frame);
   }
+  assert.deepEqual(holdouts, Array(3).fill(['6s', '6s', 'N', 'N', 'N', 'C']));
   assert.deepEqual(read(), baseline);
   for (const frame of lastFrames.toReversed()) recognizePhaseTwoFrame(frame);
   assert.deepEqual(read(), baseline);
 });
 
-test('real clip pixels expose hand slots at opening and a cold mid-round attach while preserving Phase 1', { skip: !actual }, async () => {
+test('real clip pixels expose hand slots at opening and cold mid-round attach with Phase 1 state fields', { skip: !actual }, async () => {
   const media = join(delivery, 'round.mp4');
+  const withoutOwnFaces = state => ({ ...state, seats: state.seats.map((seat, index) => index === 0 ? { ...seat, hand: null } : seat),
+    issues: state.issues.filter(issue => !issue.path.startsWith('/seats/0/hand')) });
   for (const [startMs, expectedSlots] of [[6020, 17], [38180, 14]]) {
     const engine = createPhaseTwoVision(context);
     let eligible = null;
     for await (const frame of decodeVideo(media, { startMs, endMs: startMs + 140, sampleIntervalMs: 0 })) {
       const observation = recognizePhaseTwoFrame(frame);
-      assert.deepEqual(observation.state, recognizeFrame(frame).state);
+      const previousInterface = recognizeFrame(frame);
+      assert.equal(previousInterface.handSlots, undefined);
+      assert.deepEqual(withoutOwnFaces(observation.state), withoutOwnFaces(previousInterface.state));
       assert.equal(observation.handSlots?.length, observation.state.seats[0].hand?.length ?? null);
       const table = engine.push({
         source: frame, observedAtMs: frame.timeMs, availableAtMs: frame.timeMs + 15,

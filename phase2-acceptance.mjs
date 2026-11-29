@@ -42,6 +42,7 @@ function verifyNodeTests({ manifest, profileSource, pdfDirectory }) {
   if (!env.OPEN_MAHJONG_PHASE2_PDF_DIR && (pdfDirectory || profileSource)) {
     env.OPEN_MAHJONG_PHASE2_PDF_DIR = pdfDirectory || dirname(resolve(profileSource));
   }
+  if (!env.OPEN_MAHJONG_PHASE2_PROFILE_SOURCE && profileSource) env.OPEN_MAHJONG_PHASE2_PROFILE_SOURCE = resolve(profileSource);
   const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
     cwd: new URL('.', import.meta.url), env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true,
   });
@@ -124,7 +125,7 @@ export async function proveExpiredFrame(context, url) {
   try {
     await page.route('**/phase2-frame', async route => {
       const { index } = route.request().postDataJSON();
-      if (heldFrame === null && index >= 360 && index <= 450) {
+      if (heldFrame === null && index >= 358 && index <= 450) {
         heldFrame = index;
         await new Promise(resolve => setTimeout(resolve, 5300));
       }
@@ -133,7 +134,7 @@ export async function proveExpiredFrame(context, url) {
       });
     });
     const video = page.locator('#phase2-video');
-    await video.evaluate(video => { video.currentTime = 5.8; });
+    await video.evaluate(video => { video.currentTime = 6.03; });
     await page.waitForFunction(() => !document.querySelector('#phase2-video').seeking);
     await page.locator('#phase2-auto').check();
     await video.evaluate(video => video.play());
