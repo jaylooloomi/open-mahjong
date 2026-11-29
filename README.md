@@ -1,6 +1,45 @@
 # Open Mahjong｜牌局辨識與出牌決策
 
-第一階段已完成附件版面的影像辨識、JSON 快照和回放驗收。第二階段正在確認使用情境與交付規格。[第二階段規格與自動驗收](PHASE2.md)
+第一階段已完成附件版面的影像辨識、JSON 快照和回放驗收。第二階段以本機影片模擬即時出牌建議及代點，依使用情境逐項自動驗收。 [第二階段規格與自動驗收](PHASE2.md)
+
+## 專案導覽
+
+目前主要執行檔在根目錄。從工作目的找入口，詳細參數與資料格式見後面的說明。
+
+| 要做的事 | 入口 |
+| --- | --- |
+| 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
+| 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](deliver-round-clip.mjs)、[`export-round-events.mjs`](export-round-events.mjs)、[`render-round-flow.mjs`](render-round-flow.mjs) |
+| 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](catalog-cli.mjs)、[`teach.mjs`](teach.mjs)、[`deliver-study.mjs`](deliver-study.mjs) |
+| 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](build-vision-profile.mjs)、[`acceptance.mjs`](acceptance.mjs)、[`fixtures/`](fixtures/) |
+| 開發即時建議、浮窗與模擬點牌 | [第二階段規格、資料契約和自動驗收](PHASE2.md) |
+
+### 目錄整理計畫
+
+根目錄保留 README、`PHASE2.md`、`package.json`、Git 設定與現有公開命令入口。依下列職責逐步移動內部模組，既有公開命令可透過原入口或 npm 腳本啟動。
+
+```text
+open-mahjong/
+├── src/
+│   ├── shared/           # 媒體解碼、來源定位和台麻共用資料
+│   ├── phase1/           # 離線辨識、快照、局次、事件與教材庫
+│   └── phase2/           # 即時局面、規則與策略、影片服務及模擬操作
+├── web/
+│   ├── replay/           # 單局事件回放與教材復盤
+│   └── phase2/           # 影片模擬頁、浮窗及牌旁標註
+├── scripts/             # CLI、模板建置與自動驗收命令
+├── test/                # 單元、整合及瀏覽器測試
+├── fixtures/            # 可提交的小型基準 JSON 與合成範例
+├── doc/                 # 本機來源影片、圖片、教材 PDF
+├── output/              # 本機驗收報告、匯出 JSON 和回放產物
+└── .tmp/                # 本機外部原始碼、辨識設定及暫存檔
+```
+
+1. 固定目前命令和測試的基線，先盤點各工具相對匯入、`new URL(..., import.meta.url)`、網頁資源與本機資料路徑。用乾淨 checkout 驗證一遍。
+2. 先整理測試與小型範例，再按離線、即時、共用模組分批遷移。將設定檔的讀寫位置統一到專案的本機設定路徑。每次同步更新相對匯入、瀏覽器資源路由以及 CLI 入口。舊入口以轉呼叫明確執行命令，逐批跑回歸，通過後 commit、push。
+3. 最後整理驗收與回放路徑。`scan-cache.mjs` 以相對路徑與雜湊辨識引擎版本。搬移後產生新版本的快取識別，封存結果仍對應原本的 Git 提交。剪片命令需同時驗證新舊引擎目錄。最後開啟封存與新產生的回放頁，核對跳轉、媒體相對路徑和原片幀號。
+
+`doc/`、`output/`、`.tmp/` 及辨識器的本機設定繼續由 `.gitignore` 管理。提交只包含來源程式、規格、測試及可公開的小型範例。 [忽略規則](.gitignore)
 
 ## 目標與邊界
 第一階段用本機截圖與錄影驗證可回查的事件流。第二階段的產品目標是依可見牌桌與使用者選定的策略提供即時出牌決策。第一個整合里程碑以本機影片模擬《神來也麻將》的 Canvas，包含建議模式與由使用者控制的模擬代點。
