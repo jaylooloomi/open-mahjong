@@ -106,7 +106,7 @@ async function sealedReference(directory, originalSha, id) {
       'Reference belongs to a different original video: ' + name);
     const selected = document.rounds?.filter(round => round.id === id);
     check(selected?.length === 1, 'Reference does not contain exactly one round with ID ' + id + '.');
-    return { sha256, round: selected[0] };
+    return { sha256, round: selected[0], rounds: document.rounds };
   };
   const [review, audit] = await Promise.all([load('review.json'), load('round-audit.json')]);
   const { round } = review;
@@ -114,7 +114,16 @@ async function sealedReference(directory, originalSha, id) {
     && isDeepStrictEqual(audit.round.start, round.opening?.source)
     && isDeepStrictEqual(audit.round.end, round.ending?.source)
     && audit.round.outcomeEvidence === round.ending?.proof, 'Sealed source review and round audit do not agree.');
-  return { round, seals: { reviewSha256: review.sha256, roundAuditSha256: audit.sha256 } };
+  const index = audit.rounds.indexOf(audit.round);
+  const previous = audit.rounds[index - 1] ?? null;
+  const next = audit.rounds[index + 1] ?? null;
+  const previousReview = review.rounds.find(item => item.id === previous?.id) ?? null;
+  return { round, previous, previousReview, next, seals: { reviewSha256: review.sha256, roundAuditSha256: audit.sha256 } };
+}
+
+export async function readRoundClipReference(original, referenceDir, roundId) {
+  const [timeline, sha256] = await Promise.all([probeTimeline(original), digestFile(original)]);
+  return { timeline, ...await sealedReference(referenceDir, sha256, roundId) };
 }
 
 function locatorFits(source, timeline) {
@@ -270,7 +279,7 @@ export function verifyRoundEventLocators(stream, { document, original, clip, map
     }
     if (event.type === 'round-end') {
       check(source.sequence === round.lastSnapshot && event.outcome === round.outcome
-        && event.settlementKind === source.state.settlement?.kind, 'Round-end event references the wrong result.');
+        && event.settlementKind === (source.state.settlement?.kind ?? null), 'Round-end event references the wrong result.');
     }
     if (event.type === 'discard-animation') {
       const through = checkLocator(event.through);

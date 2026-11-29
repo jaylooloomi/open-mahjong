@@ -86,6 +86,12 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 
 #### 單局事件匯出
 
+從已封存的整片資料選一局，可用單一命令剪片、逐幀辨識、匯出事件並核對結果。程式會用封存的原片時間切出首捨前與結算後的畫面，並在相鄰局次前截斷。可以指定 `--first-frame` 與 `--end-frame` 重現固定剪輯範圍，也可以用 `--engine <工作目錄>` 沿用另一版已配置好的辨識器。
+
+```powershell
+node deliver-round-clip.mjs --original "<原影片>" --reference-dir "<已封存的原影片交付目錄>" --round round-1 --output output/round-1
+```
+
 `export-round-events.mjs` 從影片快照中匯出指定局的畫面觀察。事件包含首捨和結束、可辨的出牌動畫、牌河與副露變化、剩餘牌數、倒數、座位提示、畫面缺口及局後結算。快照保留每一筆事件的來源及完整狀態。剪輯有原片起點時，可提供原片起點的時間和幀序號，讓每筆事件同時定位短片與原片。
 
 ```powershell
