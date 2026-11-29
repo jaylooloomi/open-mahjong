@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createWindowsWindowSource } from './windows-source.mjs';
+import { createWindowsWindowSource, windowsRegionReselectionRequired } from './windows-source.mjs';
 import { createWindowsPhaseTwoOverlay } from './windows-overlay.mjs';
 import { recognizePhaseTwoFrame } from './phase2-live-frame.mjs';
 import { createPhaseTwoVision } from './phase2-vision.mjs';
@@ -18,12 +18,12 @@ export function pickWindowsNativeSlot(table, decision) {
 }
 
 export function createWindowsPhaseTwoLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE, style,
-  calibrationModel, worker, now = () => performance.now() }) {
+  calibrationModel, recordActionIntent, worker, now = () => performance.now() }) {
   const runId = randomUUID();
   const mediaId = `windows:${handle}:${runId}`;
   const start = now();
   const strategy = createStrategyRuntime(profile, style, { calibrationModel });
-  const source = createWindowsWindowSource({ handle, region, processId, layout, worker, now });
+  const source = createWindowsWindowSource({ handle, region, processId, layout, recordActionIntent, worker, now });
   const overlay = createWindowsPhaseTwoOverlay(source, { now });
   const vision = createPhaseTwoVision({ runId, mediaId, matchId: mediaId });
   let armed = false;
@@ -64,23 +64,27 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
     source.setAutoEnabled(armed);
   }
 
+  async function captureBlocked(reason, messages = [], action = null) {
+    setAutoEnabled(false);
+    await setOverlayEnabled(false);
+    // A missing interval breaks the evidence chain for any prior turn.
+    const observedAtMs = now();
+    lastTimeMs = Math.max(observedAtMs - start, lastTimeMs + 0.001);
+    const blocked = frameMessages({ observedAtMs, frameIndex: null, geometry: { version: 'unavailable', ...region } }, {
+      state: { observation: 'unknown', issues: [], seats: ['bottom', 'left', 'top', 'right'].map(position =>
+        ({ position, hand: null, discards: null, melds: null, flowers: null })) },
+      signals: { gap: true },
+    });
+    return { frame: null, messages: [...messages, ...blocked], decision: null, action, blocked: reason, armed };
+  }
+
   async function tick() {
     const captureOverlayEpoch = overlayEpoch;
     let frame;
     try {
       frame = await source.capture();
     } catch (error) {
-      setAutoEnabled(false);
-      await setOverlayEnabled(false);
-      // A missing interval breaks the evidence chain for any prior turn.
-      const observedAtMs = now();
-      lastTimeMs = Math.max(observedAtMs - start, lastTimeMs + 0.001);
-      const blocked = frameMessages({ observedAtMs, frameIndex: null, geometry: { version: 'unavailable', ...region } }, {
-        state: { observation: 'unknown', issues: [], seats: ['bottom', 'left', 'top', 'right'].map(position =>
-          ({ position, hand: null, discards: null, melds: null, flowers: null })) },
-        signals: { gap: true },
-      });
-      return { frame: null, messages: blocked, decision: null, action: null, blocked: error.message, armed };
+      return captureBlocked(error.message);
     }
 
     lastTimeMs = Math.max(frame.observedAtMs - start, lastTimeMs + 0.001);
@@ -99,12 +103,14 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
           runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId,
           bounds: slot.bounds, tile: slot.tile, deadlineAtMs: cutoff,
         });
+        if (action?.reason === windowsRegionReselectionRequired) return captureBlocked(action.reason, messages, action);
       }
     }
     if (overlayState.enabled && captureOverlayEpoch === overlayEpoch) {
       if (action?.performed) await clearOverlay();
       else {
         const result = await overlay.update({ frame, table, decision });
+        if (result.reason === windowsRegionReselectionRequired) return captureBlocked(result.reason, messages, action);
         if (captureOverlayEpoch === overlayEpoch) overlayState = { ...result, enabled: true };
       }
     }

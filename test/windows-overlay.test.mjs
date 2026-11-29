@@ -113,3 +113,41 @@ test('clearing the live overlay while a capture is pending keeps that frame from
     live.close();
   }
 });
+
+test('a native click or overlay layout refusal clears stale advice in the same tick', { skip: !actual }, async () => {
+  let clear;
+  for await (const sample of decodeVideo(join(delivery, 'round.mp4'), { startMs: 8389, endMs: 8400 })) clear = sample;
+  assert.equal(clear?.frameIndex, 501);
+  const { width, height } = clear;
+  const captured = {
+    tickMs: 1000, rgb: Buffer.from(clear.data).toString('base64'),
+    geometry: { width, height, version: 'known', processId: 77, foreground: true },
+  };
+  for (const rejected of ['click', 'overlay-show']) {
+    const live = createWindowsPhaseTwoLive({ handle: 10, region: { x: 0, y: 0, width, height }, processId: 77, now: () => 1000,
+      worker: {
+        async request(command) {
+          if (command.op === rejected) throw new Error('capture-region-reselection-required');
+          if (command.op === 'capture') return captured;
+          if (command.op === 'overlay-prepare') return { ready: true };
+          if (command.op === 'overlay-clear') return { visible: false };
+          throw new Error(`Unexpected worker operation: ${command.op}`);
+        },
+        close() {},
+      },
+    });
+    try {
+      if (rejected === 'click') live.setAutoEnabled(true);
+      else await live.setOverlayEnabled(true);
+      const outcome = await live.tick();
+      assert.equal(outcome.blocked, 'capture-region-reselection-required');
+      assert.equal(outcome.frame, null);
+      assert.equal(outcome.decision, null);
+      assert.equal(outcome.armed, false);
+      assert.equal(live.overlayStatus().enabled, false);
+      assert.ok(outcome.messages.some(message => message.type === 'gap' && message.gap.status === 'open'));
+    } finally {
+      live.close();
+    }
+  }
+});

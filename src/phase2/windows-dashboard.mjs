@@ -18,7 +18,8 @@ const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   port = 43183, record, calibrationModel, selectTarget, createLive = createWindowsPhaseTwoLive } = {}) {
-  const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel });
+  const recordActionIntent = record ? intent => record([{ type: 'action-intent', intent }], { durable: true }) : undefined;
+  const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel, recordActionIntent });
   let live = openTarget({ handle, region, processId, layout });
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
@@ -28,6 +29,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   let lastHeartbeat = 0;
   let paused = false;
   let armed = false;
+  let journalFailed = false;
   let generation = 0;
   let revision = 0;
   let previewIndex = 0;
@@ -43,6 +45,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   function setArmed(value) {
     armed = value === true;
     live.setAutoEnabled(armed);
+  }
+
+  function failJournal() {
+    journalFailed = true;
+    setArmed(false);
   }
 
   function invalidate(reason) {
@@ -61,7 +68,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     const cutoff = current?.table ? phaseTwoAdviceDeadline(current.table) : null;
     const active = cutoff !== null && now < cutoff;
     const { preview = null, table = null } = current ?? {};
-    return { controller: id === controller, revision, status, paused, armed, preview, lastAction, lastResult, selectionNotice,
+    return { controller: id === controller, revision, status, paused, armed, journalFailed, preview, lastAction, lastResult,
+      selectionNotice,
       foreground: current?.foreground ?? false,
       overlay: live.overlayStatus(),
       turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
@@ -84,6 +92,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     viewers.delete(id);
     if (controller === id) {
       controller = null;
+      if (selection?.id === id) {
+        const obsolete = selection;
+        selection = null;
+        obsolete.cancel.abort();
+      }
       paused = false;
       invalidate(reason);
       publish();
@@ -92,7 +105,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   }
 
   async function recordOutcome({ messages, decision, action }) {
-    if (!record) return;
+    if (!record || journalFailed) return;
     const records = messages.filter(message => message.type !== 'table')
       .map(observation => ({ type: 'observation', observation }));
     if (decision) {
@@ -104,19 +117,24 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       }
     }
     if (action?.performed) records.push({ type: 'action', action });
+    else if (action?.intentId) records.push({ type: 'action-outcome', action });
     if (records.length) await record(records);
   }
 
-  async function reselect() {
+  async function reselect(id) {
+    const request = { id, cancel: new AbortController() };
+    const signal = AbortSignal.any([request.cancel.signal, abort.signal]);
+    const stillOwnsSelection = () => selection === request && controller === id && !signal.aborted;
+    selection = request;
     const cleared = invalidate('selecting');
     selectionNotice = null;
-    const task = (async () => {
+    request.task = (async () => {
       // Finish any request already handed to Windows before opening a selection overlay.
       await activeTick?.catch(() => {});
       await cleared;
-      if (abort.signal.aborted) return;
-      const target = await selectTarget({ signal: abort.signal });
-      if (abort.signal.aborted) return;
+      if (!stillOwnsSelection()) return;
+      const target = await selectTarget({ signal });
+      if (!stillOwnsSelection()) return;
       if (!target) {
         selectionNotice = 'cancelled';
         return;
@@ -129,17 +147,18 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       paused = false;
       selectionNotice = 'selected';
     })();
-    selection = task;
     publish();
     try {
-      await task;
+      await request.task;
     } catch {
-      if (!abort.signal.aborted) selectionNotice = 'failed';
+      if (stillOwnsSelection()) selectionNotice = 'failed';
     } finally {
-      selection = null;
-      if (!abort.signal.aborted) {
-        invalidate(controller ? paused ? 'paused' : 'starting' : 'waiting');
-        publish();
+      if (selection === request) {
+        selection = null;
+        if (!abort.signal.aborted) {
+          invalidate(controller ? paused ? 'paused' : 'starting' : 'waiting');
+          publish();
+        }
       }
     }
   }
@@ -153,6 +172,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         try {
           activeTick = live.tick();
           const outcome = await activeTick;
+          if (outcome.action?.reason === 'action-journal-unavailable') failJournal();
           if (generation === version && !abort.signal.aborted) {
             if (outcome.blocked) {
               invalidate('blocked');
@@ -171,7 +191,12 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
             }
             publish();
           }
-          await recordOutcome(outcome);
+          try {
+            await recordOutcome(outcome);
+          } catch {
+            failJournal();
+            if (!abort.signal.aborted) publish();
+          }
         } catch (error) {
           if (!abort.signal.aborted && generation === version) {
             invalidate('blocked');
@@ -254,11 +279,12 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         return json(response, 409, { error: 'target-selection-in-progress' });
       }
       if (command === 'release') release(id, viewers.get(id).response, 'waiting');
-      else if (command === 'select-target' && typeof selectTarget === 'function') await reselect();
+      else if (command === 'select-target' && typeof selectTarget === 'function') await reselect(id);
       else if (command === 'pause' && typeof enabled === 'boolean') {
         paused = enabled;
         invalidate(paused ? 'paused' : 'starting');
       } else if (command === 'auto' && typeof enabled === 'boolean') {
+        if (enabled && journalFailed) return json(response, 409, { error: 'action-journal-unavailable' });
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         setArmed(enabled);
       } else if (command === 'overlay' && typeof enabled === 'boolean') {
@@ -293,6 +319,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   return Object.freeze({
     url: origin + '/',
     async close() {
+      const selecting = selection?.task;
       abort.abort();
       invalidate('closed');
       live.close();
@@ -301,7 +328,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       server.closeAllConnections();
       await closed;
       await running;
-      await selection?.catch(() => {});
+      await selecting?.catch(() => {});
     },
   });
 }

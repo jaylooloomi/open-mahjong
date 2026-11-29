@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const ageLimitMs = 300;
 const overlayAgeLimitMs = 850;
+export const windowsRegionReselectionRequired = 'capture-region-reselection-required';
 const validInteger = value => Number.isSafeInteger(value) && value >= 0;
 const validLayoutValue = (value, limit) => validInteger(value) && value > 0 && value <= limit;
 const unavailable = reason => ({ performed: false, reason });
+const journalResult = (result, intentId, inputStatus) => intentId === undefined ? result : { ...result, intentId, inputStatus };
 function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
 }
@@ -15,9 +17,8 @@ const refusedBeforeInput = new Set([
   'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
-  'capture-monitor-scale-unavailable', 'window-client-unavailable',
+  'capture-monitor-scale-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
 ]);
-export const windowsRegionReselectionRequired = 'capture-region-reselection-required';
 
 export function isWindowsCaptureRegion(region) {
   return Boolean(region && ['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) &&
@@ -84,10 +85,14 @@ export function openWindowsWindowWorker() {
 }
 
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
-export function createWindowsWindowSource({ handle, region, processId = 0, layout, now = () => performance.now(), worker } = {}) {
+export function createWindowsWindowSource({ handle, region, processId = 0, layout,
+  now = () => performance.now(), worker, recordActionIntent } = {}) {
   if (!validInteger(handle) || handle === 0 || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
+  }
+  if (recordActionIntent !== undefined && typeof recordActionIntent !== 'function') {
+    throw new TypeError('Action intent recorder must be a function.');
   }
   const rectangle = { x: region.x, y: region.y, width: region.width, height: region.height };
   if (layout !== undefined) {
@@ -225,19 +230,47 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
       usedTurns.add(key);
       lastAttemptedFrame = frame;
+      let intentId;
       try {
-        const result = await request({
+        const command = {
           op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
           x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
           digest: frameDigest(selection),
           until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
-        });
-        return { performed: true, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
-          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs };
+        };
+        if (recordActionIntent) {
+          const correlation = randomUUID();
+          const { left, top } = frame.geometry;
+          try {
+            await recordActionIntent({
+              intentId: correlation, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
+              window: { handle, processId, region: { ...rectangle }, geometryVersion: command.version },
+              bounds: [x, y, w, h], clientPoint: { x: command.x, y: command.y },
+              screenPoint: Number.isSafeInteger(left) && Number.isSafeInteger(top)
+                ? { x: left + command.x, y: top + command.y } : null,
+              rgbSha256Base64: command.digest, untilTickMs: command.until,
+            });
+          } catch {
+            usedTurns.delete(key);
+            return unavailable('action-journal-unavailable');
+          }
+          intentId = correlation;
+          const refusal = !auto || epoch !== generation || selection !== live ? 'cancelled'
+            : now() >= cutoff ? 'click-deadline-passed' : null;
+          if (refusal !== null) {
+            usedTurns.delete(key);
+            return journalResult(unavailable(refusal), intentId, 'refused');
+          }
+        }
+        const result = await request(command);
+        return journalResult({ performed: true, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
+          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs },
+        intentId, 'sent');
       } catch (error) {
         // Another frame is required. Keep the turn consumed for every uncertain transport result.
-        if (refusedBeforeInput.has(error.message)) usedTurns.delete(key);
-        return unavailable(error.message);
+        const refused = refusedBeforeInput.has(error.message);
+        if (refused) usedTurns.delete(key);
+        return journalResult(unavailable(error.message), intentId, refused ? 'refused' : 'unconfirmed');
       }
     },
     close() {

@@ -139,3 +139,58 @@ test('cancelling reselection keeps the original source in advisory mode', async 
     await dashboard.close();
   }
 });
+
+test('releasing the proposing controller aborts a picker and ignores its late result', async () => {
+  const sources = [];
+  const started = Promise.withResolvers();
+  const obsolete = Promise.withResolvers();
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
+    selectTarget: ({ signal }) => { started.resolve(signal); return obsolete.promise; },
+    createLive: options => { const source = liveFixture(options); sources.push(source); return source; },
+  });
+  const old = await controller(dashboard);
+  let next;
+  try {
+    await old.state(state => state.status === 'live');
+    const pending = old.post({ command: 'select-target' });
+    const signal = await started.promise;
+    assert.equal((await old.post({ command: 'release' })).status, 200);
+    assert.equal(signal.aborted, true);
+    next = await controller(dashboard);
+    await next.state(state => state.status === 'live' && state.controller);
+    obsolete.resolve({ handle: 2, region });
+    await pending;
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0].closed, false);
+  } finally {
+    obsolete.resolve(null);
+    await old.close();
+    await next?.close();
+    await dashboard.close();
+  }
+});
+
+test('a failing journal disarms the dashboard and leaves advisory capture available', async () => {
+  const source = liveFixture({ handle: 1 });
+  const read = source.tick;
+  source.tick = async () => {
+    const outcome = await read();
+    return source.auto ? { ...outcome, action: { performed: false, reason: 'action-journal-unavailable' } } : outcome;
+  };
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
+    createLive: () => source,
+  });
+  const view = await controller(dashboard);
+  try {
+    await view.state(state => state.status === 'live');
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    const blocked = await view.state(state => state.journalFailed);
+    assert.equal(blocked.status, 'live');
+    assert.equal(blocked.armed, false);
+    assert.equal(source.auto, false);
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 409);
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});

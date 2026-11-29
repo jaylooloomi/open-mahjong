@@ -71,14 +71,21 @@ function findCanvasOrigin(frame) {
 async function verifyDashboard(page, { handle, processId, crop }) {
   const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
   const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
+  const { openWindowsEventJournal } = await import('../src/phase2/windows-event-journal.mjs');
   const profile = compileStrategyProfile([
     '\x60\x60\x60mahjong-strategy',
     '{"name":"受控牌桌驗收","defaultStyle":"均衡","styles":{"均衡":{},"保守":{"weights":{"risk":6}}}}',
     '\x60\x60\x60',
   ].join('\n'));
   const records = [];
+  const journalPath = join(browserProfile, 'events.ndjson');
+  const journal = await openWindowsEventJournal(journalPath);
   const startDashboard = port => serveWindowsDashboard({
-    handle, processId, region: crop, profile, port, record: entries => records.push(...entries),
+    handle, processId, region: crop, profile, port,
+    async record(entries, options) {
+      await journal.record(entries, options);
+      records.push(...entries);
+    },
     selectTarget: async () => ({ handle, processId, region: crop }),
   });
   let dashboard, observer;
@@ -202,9 +209,18 @@ async function verifyDashboard(page, { handle, processId, crop }) {
     await page.evaluate(() => window.paintBoard());
     await viewer.waitForFunction(() => document.getElementById('action').textContent.includes('6萬'));
     assert.deepEqual(await page.evaluate(() => window.inputAt), [{ x: 39, y: 618, trusted: true }]);
+    await until(() => records.find(record => record.type === 'action'), 'The native action journal did not record the click.');
     const recordedActions = records.filter(record => record.type === 'action');
     assert.equal(recordedActions.length, 1);
     assert.equal(recordedActions[0].action.tile, '6m');
+    const receipt = recordedActions[0].action;
+    assert.equal(receipt.inputStatus, 'sent');
+    const onDisk = (await readFile(journalPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const intentAt = onDisk.findIndex(entry => entry.type === 'action-intent' && entry.intent.intentId === receipt.intentId);
+    const actionAt = onDisk.findIndex(entry => entry.type === 'action' && entry.action.intentId === receipt.intentId);
+    assert.ok(intentAt >= 0 && actionAt > intentAt);
+    assert.deepEqual(onDisk[intentAt].intent.screenPoint, receipt.screenPoint);
+    assert.equal(onDisk[intentAt].intent.window.geometryVersion, receipt.geometryVersion);
     assert.ok(records.some(record => record.type === 'decision' && record.decision.strategyVersion.endsWith(':保守')));
     assert.ok(records.some(record => record.type === 'observation' && record.observation.type === 'gap'));
 
@@ -232,10 +248,12 @@ async function verifyDashboard(page, { handle, processId, crop }) {
       modeChangeDisarmed: true, styleRestored: true, recorded: records.map(record => record.type),
       targetOverlayDefaultOff: true, targetOverlayDisplayed: true, targetOverlayPaused: true,
       dashboardReselectionReturnedToAdvisory: true,
+      intentJournaledBeforeAction: true,
       displayLatencyMs, screenshot: dashboardScreenshot }, null, 2));
   } finally {
     await observer?.close();
     await dashboard?.close();
+    await journal.close();
   }
 }
 

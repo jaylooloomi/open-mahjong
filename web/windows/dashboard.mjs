@@ -249,10 +249,11 @@ function render(state) {
   }[state?.selectionNotice] ?? '');
   const control = $('auto');
   if (!pendingControl) control.checked = state?.armed === true;
-  control.disabled = pendingControl || !(state?.controller && state.status === 'live' && !state.paused);
+  const observing = state?.controller && state.status === 'live' && !state.paused;
+  control.disabled = pendingControl || !observing || state.journalFailed === true;
   const targetOverlay = $('target-overlay');
   if (!pendingControl) targetOverlay.checked = state?.overlay?.enabled === true;
-  targetOverlay.disabled = control.disabled;
+  targetOverlay.disabled = pendingControl || !observing;
   setText('overlay-status', state?.overlay?.visible ? `原視窗顯示 ${state.overlay.markers} 個標註。`
     : state?.overlay?.enabled ? state.paused ? '原視窗標註已暫停。' : '等待目標視窗的有效牌位。'
       : state?.overlay?.reason ? '原視窗標註暫時無法使用。' : '');
@@ -260,7 +261,8 @@ function render(state) {
   $('pause').disabled = $('select-target').disabled = controlsBlocked;
   $('mode').disabled = $('style').disabled = controlsBlocked || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
-  setText('control-status', state?.controller === false ? '另一個分頁正在控制。' : state?.armed
+  setText('control-status', state?.controller === false ? '另一個分頁正在控制。' : state?.journalFailed
+    ? '事件紀錄無法寫入。建議可繼續查看，代點需重新啟動並使用可寫入的紀錄檔。' : state?.armed
     ? state.foreground ? '已開啟。' + (refusedReasons[state.refusal] ?? '只有目前可驗證的出牌機會才會點擊。')
       : '已開啟。請切回目標視窗。'
     : '由你出牌。自動點擊已關閉。');

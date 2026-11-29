@@ -1,5 +1,6 @@
-import { open, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const usage = `npm run phase2:dashboard -- [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
@@ -56,11 +57,10 @@ async function main() {
   const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
   const profile = values.profile === undefined ? undefined : await compileStrategyProfile(await readFile(values.profile, 'utf8'));
   const calibrationModel = values.calibration === undefined ? null : JSON.parse(await readFile(values.calibration, 'utf8'));
-  const log = values.events === undefined ? null : await open(values.events, 'wx');
-  const record = log ? entries => log.appendFile(entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', 'utf8') : undefined;
+  const log = values.events === undefined ? null : await openWindowsEventJournal(values.events);
   let dashboard;
   try {
-    dashboard = await serveWindowsDashboard({ ...target, profile, port, record, calibrationModel,
+    dashboard = await serveWindowsDashboard({ ...target, profile, port, record: log?.record, calibrationModel,
       selectTarget: chooseWindowsTarget });
   } catch (error) {
     await log?.close();

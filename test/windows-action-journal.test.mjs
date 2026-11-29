@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
+
+const region = { x: 6, y: 7, width: 10, height: 12 };
+const rgb = Buffer.alloc(region.width * region.height * 3, 23);
+const digest = createHash('sha256').update(rgb).digest('base64');
+const clickEvidence = { runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn',
+  tile: '6m', bounds: [2, 4, 3, 5], deadlineAtMs: 2500 };
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
+function setup(t, { recordActionIntent, errors = [] } = {}) {
+  let time = 2000;
+  const sent = [];
+  const worker = {
+    async request(command) {
+      if (command.op === 'capture') return { tickMs: 9000, rgb: rgb.toString('base64'), geometry: {
+        processId: 11, version: 'geometry-1', foreground: true, width: region.width, height: region.height,
+        left: -80, top: 100,
+      } };
+      assert.equal(command.op, 'click');
+      sent.push(command);
+      const error = errors.shift();
+      if (error) throw new Error(error);
+      return { x: -77, y: 106, tickMs: 9050 };
+    },
+    close() {},
+  };
+  const source = createWindowsWindowSource({ handle: 44, processId: 11, region, worker, now: () => time, recordActionIntent });
+  source.setAutoEnabled(true);
+  t.after(() => source.close());
+  return { source, sent, advance: ms => { time += ms; } };
+}
+
+test('waits for the writer before calling the worker and uses matching intent and native evidence', async t => {
+  const durable = deferred();
+  const writing = deferred();
+  const { source, sent } = setup(t, { recordActionIntent: async intent => {
+    writing.resolve(intent);
+    await durable.promise;
+  } });
+  const frame = await source.capture();
+  frame.data.fill(0);
+  const pending = source.click(frame, clickEvidence);
+  const intent = await writing.promise;
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await source.click(frame, clickEvidence), { performed: false, reason: 'already-clicked' });
+  assert.match(intent.intentId, /^[a-f0-9-]{36}$/u);
+  assert.deepEqual(intent, {
+    intentId: intent.intentId, runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn',
+    tile: '6m', frameIndex: 0, window: { handle: 44, processId: 11, region, geometryVersion: 'geometry-1' },
+    bounds: [2, 4, 3, 5], clientPoint: { x: 3, y: 6 }, screenPoint: { x: -77, y: 106 },
+    rgbSha256Base64: digest, untilTickMs: 9300,
+  });
+  intent.window.region.x = 999;
+  intent.clientPoint.x = 999;
+  durable.resolve();
+  assert.deepEqual(await pending, { performed: true, runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn',
+    tile: '6m', frameIndex: 0, geometryVersion: 'geometry-1', screenPoint: { x: -77, y: 106 }, tickMs: 9050,
+    intentId: intent.intentId, inputStatus: 'sent' });
+  assert.deepEqual(sent, [{ op: 'click', handle: 44, region, processId: 11, version: 'geometry-1',
+    x: 3, y: 6, digest, until: 9300 }]);
+});
+
+test('a failed write cannot send input or reuse the same evidence, but a later frame can retry', async t => {
+  let writes = 0;
+  const { source, sent } = setup(t, { recordActionIntent: async () => {
+    if (++writes === 1) throw new Error('disk sync failed');
+  } });
+  const frame = await source.capture();
+  assert.deepEqual(await source.click(frame, clickEvidence), { performed: false, reason: 'action-journal-unavailable' });
+  assert.deepEqual(await source.click(frame, clickEvidence), { performed: false, reason: 'new-frame-required' });
+  assert.equal(writes, 1);
+  assert.deepEqual(sent, []);
+  assert.equal((await source.click(await source.capture(), clickEvidence)).inputStatus, 'sent');
+  assert.equal(sent.length, 1);
+});
+
+test('writer latency never extends a deadline or sends a revoked or superseded action', async t => {
+  const scenarios = [
+    ['frame age', ({ advance }) => advance(300), 2500, 'click-deadline-passed'],
+    ['turn deadline', ({ advance }) => advance(200), 2200, 'click-deadline-passed'],
+    ['auto toggled', ({ source }) => { source.setAutoEnabled(false); source.setAutoEnabled(true); }, 2500, 'cancelled'],
+    ['frame superseded', ({ source }) => source.capture(), 2500, 'cancelled'],
+    ['source closed', ({ source }) => source.close(), 2500, 'cancelled'],
+  ];
+  for (const [name, interrupt, deadlineAtMs, reason] of scenarios) await t.test(name, async t => {
+    const writing = deferred();
+    const durable = deferred();
+    const fixture = setup(t, { recordActionIntent: async intent => { writing.resolve(intent); await durable.promise; } });
+    const frame = await fixture.source.capture();
+    const pending = fixture.source.click(frame, { ...clickEvidence, deadlineAtMs });
+    const { intentId } = await writing.promise;
+    await interrupt(fixture);
+    durable.resolve();
+    assert.deepEqual(await pending, { performed: false, reason, intentId, inputStatus: 'refused' });
+    assert.deepEqual(fixture.sent, []);
+  });
+});
+
+test('native refusals are distinct from unconfirmed attempts and no-log actions keep their prior shape', async t => {
+  const intents = [];
+  const { source, sent } = setup(t, { recordActionIntent: intent => intents.push(intent),
+    errors: ['click-frame-pixels-changed', 'worker disconnected'] });
+  const changed = await source.click(await source.capture(), clickEvidence);
+  assert.deepEqual(changed, { performed: false, reason: 'click-frame-pixels-changed',
+    intentId: intents[0].intentId, inputStatus: 'refused' });
+  const disconnected = await source.click(await source.capture(), clickEvidence);
+  assert.deepEqual(disconnected, { performed: false, reason: 'worker disconnected',
+    intentId: intents[1].intentId, inputStatus: 'unconfirmed' });
+  assert.notEqual(intents[1].intentId, intents[0].intentId);
+  assert.deepEqual(await source.click(await source.capture(), clickEvidence), { performed: false, reason: 'already-clicked' });
+  assert.equal(sent.length, 2);
+  assert.equal(intents.length, 2);
+
+  const plain = setup(t).source;
+  assert.deepEqual(await plain.click(await plain.capture(), clickEvidence), { performed: true, runId: 'run',
+    matchId: 'match', roundId: 'round', turnId: 'turn', tile: '6m', frameIndex: 0, geometryVersion: 'geometry-1',
+    screenPoint: { x: -77, y: 106 }, tickMs: 9050 });
+});
