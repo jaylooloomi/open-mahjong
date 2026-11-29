@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSnapshotDocument, emptyState } from './snapshot.mjs';
-import { buildPractice, buildTeachingReview } from './teach.mjs';
+import { buildPractice, buildStudyPractice, buildTeachingReview } from './teach.mjs';
 
 test('practice answers and video source evidence survive the Phase 2 handoff', () => {
   assert.deepEqual(buildPractice().exercises.map(exercise => exercise.answer.status),
@@ -99,4 +99,63 @@ test('the review shows a stable source settlement without changing the round end
   assert.deepEqual(reviewed.displayedSettlement.roles, [{ position: 'bottom', label: '胡牌' }]);
   assert.deepEqual(reviewed.displayedSettlement.deltas, [{ position: 'bottom', text: '+765', value: 765 }]);
   assert.deepEqual(reviewed.displayedSettlement.lineItems, [{ slot: 0, label: null, tai: 2 }]);
+});
+
+test('the review indexes actual round changes without losing source sequence or counting surrounding states', () => {
+  const bounds = [10, 12, 30, 40];
+  const observed = { ...emptyState(), observation: 'table', activeSeat: 'bottom', countdownSeconds: 5,
+    remainingTiles: 61, discardAnimation: { position: 'bottom', tile: 'E', bounds } };
+  observed.seats[0].hand = ['N', '2s'];
+  const middlegame = structuredClone(observed);
+  middlegame.discardAnimation = null;
+  middlegame.activeSeat = 'right';
+  middlegame.countdownSeconds = 4;
+  middlegame.remainingTiles = 60;
+  middlegame.actionPrompts = { visible: true, labels: ['碰'], buttons: [{ kind: 'action', label: '碰', enabled: true, bounds }] };
+  middlegame.seats[0].discards = ['E'];
+  const state = [emptyState(), observed, {
+    ...observed, discardAnimation: { ...observed.discardAnimation, bounds: [14, 16, 30, 40] },
+  }, middlegame, { ...emptyState(), observation: 'unknown' },
+  { ...emptyState(), observation: 'settlement', settlement: { outcome: 'draw', kind: 'draw-overlay' } }, emptyState()];
+  const snapshots = state.map((item, sequence) => ({ sequence, state: item,
+    source: { timeMs: sequence * 1000.1234, frameIndex: sequence * 59 },
+    roundId: sequence > 0 && sequence < 6 ? 'round-1' : null }));
+  const source = { kind: 'video', name: 'source.mp4', sha256: '3'.repeat(64) };
+  const rounds = [{ id: 'round-1', status: 'complete', outcome: 'draw', firstSnapshot: 1, lastSnapshot: 5,
+    start: snapshots[1].source, end: snapshots[5].source }];
+  const original = buildSnapshotDocument({ source, snapshots, rounds });
+  const timeline = buildTeachingReview(original).rounds[0].snapshotTimeline;
+
+  assert.deepEqual(timeline.entries.map(({ sequence }) => sequence), [1, 3, 4, 5]);
+  assert.deepEqual(timeline.entries.map(({ source }) => source), [1, 3, 4, 5].map(index => snapshots[index].source));
+  assert.equal(timeline.snapshotCount, 5);
+  assert.deepEqual([timeline.firstSequence, timeline.lastSequence], [1, 5]);
+  assert(timeline.entries[0].changes.includes('捨牌動畫：下方 東'));
+  assert(timeline.entries[1].changes.includes('倒數：4 秒'));
+  assert(timeline.entries[1].changes.includes('下方捨牌：東（可能缺漏）'));
+  assert(timeline.entries[1].changes.includes('操作提示：碰（可選）'));
+  assert(timeline.entries[2].changes.includes('倒數：未知'));
+  assert(timeline.entries[2].changes.includes('畫面：牌桌暫時無法確認'));
+  assert(timeline.entries[3].changes.includes('終局：流局'));
+  assert.equal(original.snapshots.length, 7);
+});
+
+test('study practice retains synthetic exercises and adds stable examples tied to the reviewed source', () => {
+  const seen = { ...emptyState(), observation: 'table' };
+  seen.seats[0].melds = [['1m', '2m', '3m']];
+  seen.issues = seen.issues.filter(issue => issue.path !== '/seats/0/melds');
+  const snapshots = [seen, seen, { ...emptyState(), settlement: { outcome: 'win' } }].map((state, sequence) => ({
+    sequence, state, roundId: 'round-1', source: { timeMs: 100.1234 + sequence * 610, frameIndex: 1 + sequence * 35 },
+  }));
+  const source = { kind: 'video', name: 'source.mp4', sha256: '4'.repeat(64) };
+  const rounds = [{ id: 'round-1', status: 'complete', outcome: 'win', firstSnapshot: 0, lastSnapshot: 2,
+    start: snapshots[0].source, end: snapshots[2].source }];
+  const review = buildTeachingReview(buildSnapshotDocument({ source, snapshots, rounds }));
+  const { sourceExercises, ...originalPractice } = buildStudyPractice(review);
+  assert.deepEqual(originalPractice, buildPractice());
+  assert.equal(sourceExercises.length, 1);
+  assert.equal(sourceExercises[0].answer.kind, 'chi');
+  assert.equal(sourceExercises[0].sourceSha256, source.sha256);
+  assert.deepEqual(sourceExercises[0].source, snapshots[0].source);
+  assert.deepEqual(sourceExercises[0].evidence.lastObserved, snapshots[1].source);
 });

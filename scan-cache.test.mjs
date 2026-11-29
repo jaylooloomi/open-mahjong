@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, utimes, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { findCachedScan, writeScanReceipt } from './scan-cache.mjs';
+import { findCachedScan, requireVerifiedScan, writeScanReceipt } from './scan-cache.mjs';
 import { buildSnapshotDocument, emptyState } from './snapshot.mjs';
 
 const identity = {
@@ -62,12 +62,15 @@ test('raw scans reuse the newest matching, complete, unmodified scan and reject 
   const recent = await writeScan(root, 'study-recent');
   const unrelated = await writeScan(root, 'misc');
   assert.equal(await findCachedScan(root, identity), null);
+  await assert.rejects(requireVerifiedScan(old, identity), /no usable verification receipt/);
   const oldReceipt = await writeScanReceipt(old, identity);
   const recentReceipt = await writeScanReceipt(recent, identity);
   await writeScanReceipt(unrelated, identity);
   const latest = new Date(Date.now() + 1500);
   await utimes(recentReceipt, latest, latest);
   assert.equal(await findCachedScan(root, identity), recent);
+  assert.equal(await requireVerifiedScan(recent, identity), recent);
+  await assert.rejects(requireVerifiedScan(recent, { ...identity, engine: 'd'.repeat(64) }), /does not match/);
   await assert.rejects(writeScanReceipt(old, identity), /receipt already exists/);
   assert.equal(JSON.parse(await readFile(oldReceipt)).frames, 5);
   assert.equal(await findCachedScan(root, { ...identity, engine: 'd'.repeat(64) }), null);
@@ -75,9 +78,11 @@ test('raw scans reuse the newest matching, complete, unmodified scan and reject 
 
   const videoFile = join(recent, 'video-snapshots.json');
   await writeFile(videoFile, (await readFile(videoFile, 'utf8')).replace('video.fixture', 'video.changed'));
+  await assert.rejects(requireVerifiedScan(recent, identity), /does not match/);
   assert.equal(await findCachedScan(root, identity), old);
   await mkdir(join(root, 'study-link'));
   await symlink(unrelated, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(requireVerifiedScan(symlinkPath, identity), /does not match/);
   await rm(oldReceipt);
   assert.equal(await findCachedScan(root, identity), null);
 

@@ -116,9 +116,9 @@ class SnapshotCatalog {
   #db;
   #file;
 
-  constructor(file) {
+  constructor(file, { readOnly = false } = {}) {
     this.#file = resolve(file);
-    this.#db = connect(this.#file, false);
+    this.#db = connect(this.#file, readOnly);
   }
 
   #document(id) {
@@ -189,8 +189,8 @@ class SnapshotCatalog {
   }
 }
 
-export function openCatalog(path) {
-  return new SnapshotCatalog(path);
+export function openCatalog(path, options) {
+  return new SnapshotCatalog(path, options);
 }
 
 export function restoreCatalog(backupPath, destination) {

@@ -61,8 +61,17 @@ test('seals passing delivery files and detects changed bytes, source mismatches 
   await assert.rejects(sealDelivery(root, media), /points to a different source video/);
   await writeFile(file('study.html'), studyHtml);
 
+  const browserProof = file('browser-validation.json');
+  await writeFile(browserProof, '{"passed":true,"checkedFiles":{}}\n');
+  await assert.rejects(sealDelivery(root, media), /different study files/);
+  const checkedFiles = {};
+  for (const name of ['study.html', 'review.json', 'practice.json']) {
+    checkedFiles[name] = createHash('sha256').update(await readFile(file(name))).digest('hex');
+  }
+  await writeFile(browserProof, JSON.stringify({ passed: true, checkedFiles }));
+
   const summary = await sealDelivery(root, media);
-  assert.equal(summary.files, 14);
+  assert.equal(summary.files, 15);
   assert.deepEqual(summary.snapshots, { image: 1, video: 1 });
   assert.deepEqual(summary.sourceMediaChecked, ['image', 'video']);
   const manifestText = await readFile(summary.manifest, 'utf8');

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -56,8 +56,10 @@ function timeLabel(source) {
 function seekButton(label, source) {
   if (!Number.isFinite(source?.timeMs) || source.timeMs < 0) return '<span class="muted">時間未知</span>';
   const timestamp = timeLabel(source);
-  const frame = Number.isSafeInteger(source.frameIndex) ? ' · 影格 ' + source.frameIndex : '';
+  const knownFrame = Number.isSafeInteger(source.frameIndex) && source.frameIndex >= 0;
+  const frame = knownFrame ? ' · 影格 ' + source.frameIndex : '';
   return '<button type="button" class="seek" data-ms="' + source.timeMs + '" data-time="' + timestamp +
+    (knownFrame ? '" data-frame="' + source.frameIndex : '') +
     '" data-label="' + escape(label) + '">' + escape(label) + ' <span>' + timestamp + '</span></button>' +
     '<span class="sr-only">' + frame + '</span>';
 }
@@ -68,7 +70,37 @@ function topicList(lessons) {
     '</p><small>' + escape(lesson.source) + '</small></article>').join('');
 }
 
-function roundPanel(round, index, lessons) {
+function timelinePanel(timeline, rawSnapshotsUrl) {
+  if (!Array.isArray(timeline?.entries) || !timeline.entries.length) return '';
+  let priorSequence = -1;
+  let priorTime = -1;
+  for (const entry of timeline.entries) {
+    const timeMs = entry?.source?.timeMs;
+    if (!Number.isSafeInteger(entry?.sequence) || entry.sequence <= priorSequence || !Number.isFinite(timeMs) ||
+        timeMs < 0 || timeMs < priorTime || !Array.isArray(entry.changes) ||
+        !entry.changes.length || !entry.changes.every(change => typeof change === 'string')) {
+      throw new Error('Timeline entries must have increasing source locators and text changes.');
+    }
+    priorSequence = entry.sequence;
+    priorTime = timeMs;
+  }
+  const data = JSON.stringify(timeline).replaceAll('<', '\\u003c');
+  const rawLink = rawSnapshotsUrl ? '<a data-raw-snapshots href="' + escape(rawSnapshotsUrl) + '">完整快照 JSON</a>' : '';
+  return '<details class="snapshot-timeline" data-snapshot-timeline>' +
+    '<summary>快照時間軸<span class="count">' + timeline.entries.length + ' 筆變化</span></summary>' +
+    '<p class="muted small">依原影片時間列出辨識到的變化。此局保存 ' +
+    escape(timeline.snapshotCount) + ' 份快照。' + rawLink + '</p>' +
+    '<div class="timeline-controls" role="group" aria-label="快照時間軸導覽">' +
+    '<button type="button" class="seek" data-timeline-previous>上一頁</button>' +
+    '<select data-timeline-page aria-label="快照時間軸頁碼"></select>' +
+    '<button type="button" class="seek" data-timeline-next>下一頁</button>' +
+    '<button type="button" class="seek" data-timeline-current>依目前影片時間定位</button></div>' +
+    '<p class="muted small" data-timeline-status role="status"></p>' +
+    '<ol class="timeline-entries" data-timeline-list aria-label="快照變化"></ol>' +
+    '<script type="application/json" data-timeline-data>' + data + '</script></details>';
+}
+
+function roundPanel(round, index, lessons, rawSnapshotsUrl) {
   const { opening, ending, handShape, visibleGroupExamples: examples } = round;
   const lesson = lessons.find(item => item.id === round.topic);
   const openingDescription = opening ? [proofs[opening.proof] ?? '開局證據', positions[opening.position],
@@ -119,13 +151,14 @@ function roundPanel(round, index, lessons) {
       '</ul>' + seekButton('跳至結算畫面', settlement.source)
     : '';
   return '<section class="round" data-round="' + index + '"' + (index ? ' hidden' : '') +
-    ' aria-labelledby="round-' + index + '-title">' +
+    ' data-round-id="' + escape(round.id) + '" aria-labelledby="round-' + index + '-title">' +
     '<div class="panel-heading"><h3 id="round-' + index + '-title">第 ' + (index + 1) + ' 局</h3>' +
     '<span class="pill ' + (round.outcome === 'draw' ? 'draw' : '') + '">' + escape(outcomes[round.outcome] ?? '未知') +
     '</span>' + (round.status === 'partial' ? '<span class="pill draw">起訖不完整</span>' : '') + '</div>' +
     '<div class="anchors"><div><strong>開局</strong><p>' + escape(openingDescription) +
     '</p>' + seekButton('跳至開局', opening?.source) + '</div><div><strong>終局</strong><p>' +
     escape(endingDescription) + '</p>' + seekButton('跳至終局', ending?.source) + '</div></div>' +
+    timelinePanel(round.snapshotTimeline, rawSnapshotsUrl) +
     '<h4>可見牌組<span class="count">' + examples.length + '</span></h4>' +
     (exampleList ? '<ul class="examples">' + exampleList + '</ul>' : '<p class="muted">本局沒有可確認的牌組範例。</p>') +
     partialSection + promptSection + uncertainty + settlementSection + revealSection +
@@ -140,6 +173,18 @@ function practiceChoices(answer, labels) {
       escape(label) + '</button>').join('');
   return '<div class="practice-choices" role="group" aria-label="選擇判斷" data-answer="' +
     escape(answer.status) + '">' + buttons + '</div><p class="practice-feedback small" role="status"></p>';
+}
+
+function sourcePracticeCard(exercise) {
+  const { id, roundId, title, position, source } = exercise;
+  const labels = Object.fromEntries(exercise.choices.map(item => [item.kind, item.label]));
+  const answer = exercise.answer;
+  return '<article class="exercise" data-source-exercise="' + escape(id) + '" data-source-round="' + escape(roundId) + '">' +
+    '<h3>' + escape(title) + '</h3><p class="muted small">' + escape(positions[position]) + '可見牌組</p>' +
+    tiles(exercise.tiles) + '<p class="source-practice-seek">' + seekButton('看原影片', source) + '</p>' +
+    practiceChoices({ status: answer.kind }, labels) +
+    '<details><summary>查看解答</summary><div class="answer"><strong>' + escape(labels[answer.kind]) +
+    '</strong><p>' + escape(answer.explanation) + '</p><small>華人麻將競技聯盟 · 基本牌組</small></div></details></article>';
 }
 function practiceCard(exercise, index) {
   if (exercise.call) {
@@ -226,6 +271,15 @@ const styles = `
   .rule-note{margin:.9rem 0 .6rem;padding:.6rem .75rem;border-left:3px solid #609674;background:#eff5eb}
   .rule-note p{margin-top:.15rem}
   .review-note{margin:.65rem 0 0}
+  .snapshot-timeline{margin:.25rem 0 1rem;border-bottom:1px solid var(--line)}
+  .snapshot-timeline a{margin-left:.5rem;color:var(--accent)}
+  .timeline-controls{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;margin:.6rem 0 .3rem}
+  .timeline-controls select{width:auto;min-height:36px;padding:.16rem .35rem;font-size:.86rem}
+  .timeline-controls button:disabled{opacity:.52;cursor:default}
+  .timeline-entries{list-style:none;padding:0;margin:.45rem 0 0}
+  .timeline-entries>li{border-top:1px solid var(--line);padding:.48rem 0;overflow-wrap:anywhere}
+  .timeline-entry-header{display:flex;align-items:baseline;gap:.4rem;flex-wrap:wrap}
+  .timeline-changes{margin:.25rem 0 0;padding-left:1.2rem;font-size:.88rem}
   #practice{margin-top:2.4rem}
   .lesson-grid,.practice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:.8rem;margin:.75rem 0 1.15rem}
   .lesson,.exercise{padding:.9rem}
@@ -233,6 +287,8 @@ const styles = `
   .exercise-index{color:var(--accent);font-size:.84rem;font-weight:700}
   .exercise h3{margin:.13rem 0 .5rem}
   .exercise>.small{margin:.45rem 0 .25rem}
+  .source-practice{margin:1.2rem 0}
+  .source-practice-seek{margin-top:.55rem}
   .practice-choices{display:flex;flex-wrap:wrap;gap:.32rem;margin-top:.75rem}
   .practice-choices button{background:#fffefa;color:#105a44;border:1px solid #759989;border-radius:6px;
     font:inherit;font-size:.82rem;cursor:pointer;min-height:38px;padding:.25rem .46rem}
@@ -258,9 +314,98 @@ const behavior = `
   const problem = document.querySelector('#player-problem');
   let pending = null;
 
-  select.addEventListener('change', () => {
+  function showSelectedRound() {
     for (const panel of panels) panel.hidden = panel.dataset.round !== select.value;
-  });
+  }
+  select.addEventListener('change', showSelectedRound);
+
+  const pageSize = 12;
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+  function formatTimelineTime(timeMs) {
+    const ms = Math.floor(timeMs);
+    const seconds = Math.floor(ms / 1000);
+    const pad = (number, length = 2) => String(number).padStart(length, '0');
+    return pad(Math.floor(seconds / 3600)) + ':' + pad(Math.floor(seconds / 60) % 60) + ':' +
+      pad(seconds % 60) + '.' + pad(ms % 1000, 3);
+  }
+  function timelineRow(entry) {
+    const row = element('li');
+    row.setAttribute('data-timeline-entry', '');
+    const info = element('div', null, 'timeline-entry-header');
+    const stamp = formatTimelineTime(entry.source.timeMs);
+    const button = element('button', '跳至 ' + stamp, 'seek');
+    button.type = 'button';
+    button.dataset.ms = String(entry.source.timeMs);
+    button.dataset.time = stamp;
+    button.dataset.label = '快照 ' + entry.sequence;
+    button.dataset.sequence = String(entry.sequence);
+    const frameIndex = entry.source.frameIndex;
+    if (Number.isSafeInteger(frameIndex)) button.dataset.frame = String(frameIndex);
+    info.append(button, element('span', (Number.isSafeInteger(frameIndex) ? '影格 ' + frameIndex + ' · ' : '') +
+      '快照 ' + entry.sequence, 'muted small'));
+    const changes = element('ul', null, 'timeline-changes');
+    for (const change of entry.changes) changes.append(element('li', change));
+    row.append(info, changes);
+    return row;
+  }
+
+  function activateTimeline(details) {
+    const data = JSON.parse(details.querySelector('[data-timeline-data]').textContent);
+    const entries = data.entries;
+    const pages = Math.ceil(entries.length / pageSize);
+    const pageSelect = details.querySelector('[data-timeline-page]');
+    const previous = details.querySelector('[data-timeline-previous]');
+    const next = details.querySelector('[data-timeline-next]');
+    const list = details.querySelector('[data-timeline-list]');
+    const pageStatus = details.querySelector('[data-timeline-status]');
+    let page = 0;
+    for (let i = 0; i < pages; i++) {
+      const option = element('option', '第 ' + (i + 1) + ' 頁');
+      option.value = String(i);
+      pageSelect.append(option);
+    }
+    function renderPage(index) {
+      page = Math.max(0, Math.min(index, pages - 1));
+      const from = page * pageSize;
+      const to = Math.min(from + pageSize, entries.length);
+      list.replaceChildren(...entries.slice(from, to).map(timelineRow));
+      pageSelect.value = String(page);
+      previous.disabled = page === 0;
+      next.disabled = page === pages - 1;
+      pageStatus.textContent = (from + 1) + '–' + to + ' / ' + entries.length + ' 筆變化';
+    }
+    previous.addEventListener('click', () => renderPage(page - 1));
+    next.addEventListener('click', () => renderPage(page + 1));
+    pageSelect.addEventListener('change', () => renderPage(Number(pageSelect.value)));
+    details.querySelector('[data-timeline-current]').addEventListener('click', () => {
+      // The media element can round the exact supplied PTS to microseconds.
+      const timeMs = player.currentTime * 1000 + 0.002;
+      let low = 0;
+      let high = entries.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (entries[middle].source.timeMs <= timeMs) low = middle + 1;
+        else high = middle;
+      }
+      renderPage(Math.floor(Math.max(0, low - 1) / pageSize));
+    });
+    renderPage(0);
+  }
+
+  for (const details of document.querySelectorAll('[data-snapshot-timeline]')) {
+    let loaded = false;
+    details.addEventListener('toggle', () => {
+      if (details.open && !loaded) {
+        loaded = true;
+        activateTimeline(details);
+      }
+    });
+  }
 
   function jump() {
     if (!pending || player.readyState === 0) return;
@@ -269,21 +414,32 @@ const behavior = `
     try {
       player.currentTime = Number(item.ms) / 1000;
       status.textContent = item.label + ' · ' + item.time;
-      if (matchMedia('(max-width: 850px)').matches && player.getBoundingClientRect().bottom < 0) {
+      if (item.fromPractice) {
+        player.scrollIntoView({block:'start'});
+        player.focus({preventScroll:true});
+      } else if (matchMedia('(max-width: 850px)').matches && player.getBoundingClientRect().bottom < 0) {
         player.scrollIntoView({block:'nearest'});
       }
     } catch {
       status.textContent = '無法跳到 ' + item.time + '，請確認原影片可播放。';
     }
   }
-  document.querySelector('.workspace').addEventListener('click', event => {
+  document.querySelector('main').addEventListener('click', event => {
     const button = event.target.closest('button[data-ms]');
     if (!button) return;
-    pending = button.dataset;
+    const practiceCard = button.closest('[data-source-exercise]');
+    if (practiceCard) {
+      const round = panels.find(panel => panel.dataset.roundId === practiceCard.dataset.sourceRound);
+      if (round) {
+        select.value = round.dataset.round;
+        showSelectedRound();
+      }
+    }
+    pending = { ...button.dataset, fromPractice: Boolean(practiceCard) };
     status.textContent = player.readyState === 0 ? '正在載入原影片…' : '';
     jump();
   });
-  document.querySelector('.practice-grid').addEventListener('click', event => {
+  document.querySelector('#practice').addEventListener('click', event => {
     const choice = event.target.closest('button[data-choice]');
     if (!choice) return;
     const group = choice.closest('.practice-choices');
@@ -306,11 +462,14 @@ const behavior = `
   });
 `;
 
-function render(review, practice, mediaUrl) {
+function render(review, practice, mediaUrl, rawSnapshotsUrl) {
   const { rounds, lessons } = review;
   const options = rounds.map((round, index) => '<option value="' + index + '">第 ' + (index + 1) + ' 局 · ' +
     escape(outcomes[round.outcome] ?? '結果未知') + (round.opening ? ' · ' + timeLabel(round.opening.source) : '') +
     '</option>').join('');
+  const sourcePractice = practice.sourceExercises?.length ? '<section class="source-practice" aria-labelledby="source-practice-title">' +
+    '<h2 id="source-practice-title">影片牌組練習</h2><div class="practice-grid">' +
+    practice.sourceExercises.map(sourcePracticeCard).join('') + '</div></section>' : '';
   return `<!doctype html>
 <html lang="zh-Hant-TW">
 <head>
@@ -339,7 +498,7 @@ function render(review, practice, mediaUrl) {
       </div>
       <div class="workspace">
         <label for="round-select">選擇牌局</label><select id="round-select">${options}</select>
-        ${rounds.map((round, index) => roundPanel(round, index, lessons)).join('')}
+        ${rounds.map((round, index) => roundPanel(round, index, lessons, rawSnapshotsUrl)).join('')}
       </div>
     </div>
     <p class="review-note muted small">${escape(review.groupEvidence)}</p>
@@ -347,6 +506,7 @@ function render(review, practice, mediaUrl) {
   <section id="practice" aria-labelledby="practice-title">
     <div class="section-title"><h2 id="practice-title">牌型練習</h2></div>
     <div class="practice-grid">${practice.exercises.map(practiceCard).join('')}</div>
+    ${sourcePractice}
     <h2>規則速查</h2>
     <div class="lesson-grid">${practice.lessons.map((lesson) => topicList([lesson])).join('')}</div>
   </section>
@@ -363,12 +523,79 @@ async function digest(path) {
   return hash.digest('hex');
 }
 
+async function snapshotSource(path) {
+  const file = await open(path, 'r');
+  try {
+    // The project emits source metadata before `snapshots`. Read only the
+    // header, leaving large full-resolution exports out of the page renderer.
+    const bytes = Buffer.alloc(64 * 1024);
+    const { bytesRead } = await file.read(bytes);
+    const header = bytes.subarray(0, bytesRead).toString('utf8');
+    const boundary = /,\s*"snapshots"\s*:/u.exec(header);
+    if (!boundary) return null;
+    try {
+      return JSON.parse(header.slice(0, boundary.index) + '}').source ?? null;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+async function rawSnapshotLink(requested, reviewPath, realBase, expectedSource) {
+  try {
+    const path = await realpath(requested ?? resolve(dirname(resolve(reviewPath)), 'video-snapshots.json'));
+    const local = relative(realBase, path);
+    if (isAbsolute(local) || !local) throw new Error('Place the snapshot export and study page on the same drive.');
+    let source = await snapshotSource(path);
+    if (!source && requested) source = JSON.parse(await readFile(path, 'utf8')).source;
+    if (source?.kind !== 'video' || source.sha256 !== expectedSource.sha256) {
+      throw new Error('The snapshot export does not match the review source.');
+    }
+    return local.split(sep).map(encodeURIComponent).join('/');
+  } catch (error) {
+    if (requested) throw error;
+    return null;
+  }
+}
+
+function verifySourceExercises(practice, review) {
+  if (practice.sourceExercises == null) return;
+  if (!Array.isArray(practice.sourceExercises)) throw new Error('Invalid source-backed exercises.');
+  const rounds = new Map(review.rounds.map(round => [round.id, round]));
+  const ids = new Set();
+  const allowed = ['chi', 'pon', 'kong'];
+  for (const exercise of practice.sourceExercises) {
+    const round = rounds.get(exercise?.roundId);
+    const time = exercise?.source?.timeMs;
+    const frame = exercise?.source?.frameIndex;
+    const opening = round?.opening?.source;
+    const ending = round?.ending?.source;
+    if (!round || typeof exercise.id !== 'string' || !exercise.id || ids.has(exercise.id) ||
+        typeof exercise.title !== 'string' || !Object.hasOwn(positions, exercise.position) ||
+        exercise.sourceSha256 !== review.source.sha256 || !Number.isFinite(time) || time < 0 || !Number.isSafeInteger(frame) || frame < 0 ||
+        (opening && (time < opening.timeMs || (Number.isSafeInteger(opening.frameIndex) && frame < opening.frameIndex))) ||
+        (ending && (time > ending.timeMs || (Number.isSafeInteger(ending.frameIndex) && frame > ending.frameIndex))) ||
+        !Array.isArray(exercise.tiles) || exercise.tiles.length < 3 || exercise.tiles.length > 4 ||
+        !Array.isArray(exercise.choices) || exercise.choices.length !== allowed.length ||
+        !allowed.every(kind => exercise.choices.some(choice => choice?.kind === kind && typeof choice.label === 'string')) ||
+        !allowed.includes(exercise.answer?.kind) || typeof exercise.answer.explanation !== 'string' ||
+        exercise.answer.ruleSource !== practice.profile.source) {
+      throw new Error('Invalid practice exercise or source locator.');
+    }
+    ids.add(exercise.id);
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     review: { type: 'string' }, practice: { type: 'string' }, video: { type: 'string' }, output: { type: 'string' },
+    snapshots: { type: 'string' },
   } });
   if (!values.review || !values.practice || !values.video || !values.output) {
-    throw new Error('Usage: node render-study.mjs --review <review.json> --practice <practice.json> --video <local.mp4> --output <study.html>');
+    throw new Error('Usage: node render-study.mjs --review <review.json> --practice <practice.json> --video <local.mp4> --output <study.html> [--snapshots <video.json>]');
   }
   const [review, practice, videoPath] = await Promise.all([
     readFile(values.review, 'utf8').then(JSON.parse), readFile(values.practice, 'utf8').then(JSON.parse), realpath(values.video),
@@ -382,6 +609,7 @@ async function main() {
   if (await digest(videoPath) !== review.source.sha256) {
     throw new Error('The video SHA-256 does not match the review source.');
   }
+  verifySourceExercises(practice, review);
   const output = resolve(values.output);
   const base = dirname(output);
   await mkdir(base, { recursive: true });
@@ -396,7 +624,8 @@ async function main() {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  await writeFile(output, render(review, practice, mediaUrl), { encoding: 'utf8', flag: 'wx' });
+  const rawSnapshotsUrl = await rawSnapshotLink(values.snapshots, values.review, realBase, review.source);
+  await writeFile(output, render(review, practice, mediaUrl, rawSnapshotsUrl), { encoding: 'utf8', flag: 'wx' });
   console.log(JSON.stringify({ output: pathToFileURL(output).href, rounds: review.rounds.length, exercises: practice.exercises.length }));
 }
 

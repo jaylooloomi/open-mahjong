@@ -168,6 +168,19 @@ async function checkCandidate(scanDir, identity) {
   return validatedFrameCount(report) === receipt.frames;
 }
 
+export async function requireVerifiedScan(scanDir, identity) {
+  const directory = resolve(scanDir);
+  if (!validIdentity(identity)) throw new Error('Invalid raw scan identity.');
+  let valid = false;
+  try {
+    valid = Boolean((await inspect(directory))?.isDirectory()) && await checkCandidate(directory, identity);
+  } catch (error) {
+    throw new Error('The requested scan has no usable verification receipt: ' + directory, { cause: error });
+  }
+  if (!valid) throw new Error('The requested scan does not match the source, recognition environment or recorded file hashes: ' + directory);
+  return directory;
+}
+
 export async function findCachedScan(outputParent, identity) {
   const parent = resolve(outputParent);
   if (!validIdentity(identity)) throw new Error('Invalid raw scan identity.');

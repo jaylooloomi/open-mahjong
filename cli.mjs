@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { analyze } from './analyze.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
@@ -24,6 +24,38 @@ async function writeJson(path, value) {
   await writeFile(path, JSON.stringify(value, null, value.source?.kind === 'video' ? 0 : 2) + '\n');
 }
 
+async function resolvedLocation(path) {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    const parent = dirname(path);
+    if (error.code !== 'ENOENT' || parent === path) throw error;
+    return join(await resolvedLocation(parent), basename(path));
+  }
+}
+
+async function destinationIdentity(path) {
+  const absolute = resolve(path);
+  const location = await resolvedLocation(absolute);
+  const properties = await stat(absolute, { bigint: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  return { name: process.platform === 'win32' ? location.toLowerCase() : location, properties };
+}
+
+async function distinctDestinations(inputs, outputs) {
+  const used = await Promise.all(inputs.filter(Boolean).map(destinationIdentity));
+  for (const output of outputs.filter(Boolean)) {
+    const candidate = await destinationIdentity(output);
+    if (used.some(item => item.name === candidate.name || (item.properties?.ino && candidate.properties &&
+      item.properties.ino === candidate.properties.ino && item.properties.dev === candidate.properties.dev))) {
+      throw new Error('Output paths must differ from the inputs and from each other: ' + output);
+    }
+    used.push(candidate);
+  }
+}
+
 function millis(key, fallback) {
   if (values[key] === undefined) return fallback;
   const number = Number(values[key]);
@@ -38,6 +70,7 @@ async function main() {
     throw new Error('Usage: node cli.mjs <image|video|validate|correct|resegment> <input> [--output <json>] [--report <json>]');
   }
   if (['validate', 'correct', 'resegment'].includes(command)) {
+    if (command !== 'validate') await distinctDestinations([input, values.correction], [values.output]);
     let document = readSnapshotDocument(await readFile(input, 'utf8'));
     if (command === 'correct') {
       if (!values.correction || !values.output) throw new Error('correct needs --correction and --output.');
@@ -54,6 +87,7 @@ async function main() {
     return;
   }
   if (!values.output) throw new Error('Analysis needs --output.');
+  await distinctDestinations([input], [values.output, values.report]);
   const { document, coverage } = await analyze(input, {
     kind: command, sampleIntervalMs: millis('sample-ms', 0),
     startMs: millis('start-ms', 0), endMs: millis('end-ms'), jobs: millis('jobs'),

@@ -16,13 +16,14 @@ import { selectLocalMedia } from './local-media.mjs';
 import { prepareLocalProfiles } from './prepare-profiles.mjs';
 import { SIDE_MELD_SOURCE_SHA256 } from './side-meld-faces.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
-import { buildScanIdentity, findCachedScan, writeScanReceipt } from './scan-cache.mjs';
-import { buildPractice, buildTeachingReview } from './teach.mjs';
+import { buildScanIdentity, findCachedScan, requireVerifiedScan, writeScanReceipt } from './scan-cache.mjs';
+import { buildStudyPractice, buildTeachingReview } from './teach.mjs';
 
 const { values } = parseArgs({ options: {
   image: { type: 'string' }, video: { type: 'string' }, 'scan-dir': { type: 'string' },
   references: { type: 'string', default: fileURLToPath(new URL('./fixtures/phase-one-references.json', import.meta.url)) },
   output: { type: 'string', default: 'output/deliveries' }, fresh: { type: 'boolean' }, help: { type: 'boolean' },
+  'browser-check': { type: 'boolean' }, browser: { type: 'string' },
 } });
 
 function runNode(args, label, cwd = process.cwd()) {
@@ -46,7 +47,7 @@ async function hash(path) {
 
 async function main() {
   if (values.help) {
-    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <complete scan> | --fresh] [--output <directory>]');
+    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <verified scan> | --fresh] [--output <directory>] [--browser-check] [--browser <executable>]');
     console.log('With one image and one video in doc, the source paths are optional.');
     return;
   }
@@ -77,22 +78,23 @@ async function main() {
   }
 
   try {
-    let scanDir = values['scan-dir'] ? resolve(values['scan-dir']) : name('scan');
-    let reuse = values['scan-dir'] ? 'requested' : null;
+    let scanDir = name('scan');
+    let reuse = null;
     let identity;
-    if (!reuse) {
-      await step('Prepare source and recognition identity', async () => {
-        report.profiles = await prepareLocalProfiles(values.video);
-        identity = await buildScanIdentity(values);
-        if (!values.fresh) {
-          const cached = await findCachedScan(parent, identity);
-          if (cached) {
-            scanDir = cached;
-            reuse = 'cache';
-          }
+    await step('Prepare source and recognition identity', async () => {
+      report.profiles = await prepareLocalProfiles(values.video);
+      identity = await buildScanIdentity(values);
+      if (values['scan-dir']) {
+        scanDir = await requireVerifiedScan(values['scan-dir'], identity);
+        reuse = 'requested';
+      } else if (!values.fresh) {
+        const cached = await findCachedScan(parent, identity);
+        if (cached) {
+          scanDir = cached;
+          reuse = 'cache';
         }
-      });
-    }
+      }
+    });
     if (reuse) {
       await step('Automated unit and contract tests', async () => {
         assert.equal(await runNode(['--test'], 'Tests', fileURLToPath(new URL('.', import.meta.url))), 0,
@@ -132,7 +134,6 @@ async function main() {
 
     if (reuse) {
       await step('Refresh source screenshot with local recognition settings', async () => {
-        report.profiles = await prepareLocalProfiles(values.video);
         const { analyze } = await import('./analyze.mjs');
         const { document } = await analyze(values.image, { kind: 'image' });
         docs.image = document;
@@ -345,16 +346,25 @@ async function main() {
     const { study, review } = await step('Independent Phase 2 read and offline study page', async () => {
       const reveals = revealPath ? JSON.parse(await readFile(revealPath, 'utf8')) : null;
       const review = buildTeachingReview(await readFile(savedVideo, 'utf8'), { reveals });
-      const practice = buildPractice();
+      const practice = buildStudyPractice(review);
       const reviewPath = await save('review.json', review);
       const practicePath = await save('practice.json', practice);
       const study = name('study.html');
       const status = await launch('render-study.mjs', [
-        '--review', reviewPath, '--practice', practicePath, '--video', values.video, '--output', study,
+        '--review', reviewPath, '--practice', practicePath, '--video', values.video,
+        '--snapshots', savedVideo, '--output', study,
       ]);
       assert.equal(status, 0, 'Offline study page could not be built.');
       return { study, review };
     });
+    if (values['browser-check'] || values.browser) {
+      await step('Play offline source and check study navigation and practice in the browser', async () => {
+        const { verifyStudyBrowser } = await import('./verify-study-browser.mjs');
+        const proof = await verifyStudyBrowser(directory, { browser: values.browser, output: name('browser-validation.json') });
+        report.browserValidation = { passed: proof.passed, rounds: proof.rounds,
+          locators: proof.locators.length, exercises: proof.exercises, sourceExercises: proof.sourceExercises };
+      });
+    }
     report.rounds = review.rounds.length;
     report.referenceMatches = semantic.observations.filter(row => row.status === 'correct').length;
     report.referenceBoundaryMatches = semantic.boundaries.filter(row => row.matchedRound).length;

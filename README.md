@@ -84,6 +84,17 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 
 局次稽核會列出符合同一條時間軸的各局、未對上局次的終局畫面和可能漏切的開局。候選需要對照原畫面才能確認。第二階段可使用獨立讀取器接收同一份資料。
 
+#### 單局事件匯出
+
+`export-round-events.mjs` 從影片快照中匯出指定局的畫面觀察。事件包含首捨和結束、可辨的出牌動畫、牌河與副露變化、剩餘牌數、倒數、座位提示、畫面缺口及局後結算。快照保留每一筆事件的來源及完整狀態。剪輯有原片起點時，可提供原片起點的時間和幀序號，讓每筆事件同時定位短片與原片。
+
+```powershell
+node export-round-events.mjs output/clip-snapshots.json output/events.json --round round-1 --source-offset-ms <毫秒> --source-offset-frame <起始幀>
+node verify-round-clip.mjs --original "<原影片>" --clip "<剪輯>" --snapshots output/clip-snapshots.json --analysis output/clip-analysis.json --reference-dir "<已封存的原影片交付目錄>" --round round-1 --first-frame <起始幀> --end-frame <第一張未收入的幀> --events output/events.json --output output/clip-validation.json
+```
+
+剪輯驗證會逐幀核對兩份影片的播放時間，並比對封存資料中的首捨、終局及可用的結算欄位。影格序號從 0 開始。
+
 #### 本機教材庫
 
 教材庫以來源與匯入內容識別紀錄。更正可在交易中更新目前版本，原始 JSON 保留原樣。若更正副露張數連帶改變疊牌證據，可在同一筆更正替換該快照的座位資料。備份與還原需使用新路徑。刪除只作用於指定教材紀錄。
@@ -107,11 +118,22 @@ node teach.mjs review output/video.json output/review.json
 
 本機復盤頁可以按局定位首張捨牌、終局、可見牌組與原片結算。程式會核對影片雜湊，輸出 HTML 使用本機影片、可用鍵盤操作。HTML 與來源影片需保留相對路徑。
 
+每局的時間軸可翻頁，也可以用播放器目前時間定位快照。讀取完整狀態時，可從頁面下載該版本的 `video-snapshots.json`。練習頁有合成案例與從實際影片取得的可見牌組，影片練習可跳到原畫面核對。
+
+還原或更正教材庫後，可用同一支來源影片和指定紀錄重建復盤頁。預設使用目前資料，可加 `--original` 對照匯入時的版本。若有同一來源的終局亮牌資料，可用 `--reveals <檔案>` 一起載入。
+
+```powershell
+node catalog-study.mjs output/library-restored.sqlite <紀錄 ID> "<原影片>" --output output/catalog-study
+node verify-study-browser.mjs output/catalog-study
+```
+
 ```powershell
 node deliver-study.mjs
 ```
 
-當 `doc` 裡各有一份圖片和影片時，程式會自動選用。其他情況可用 `--image` 和 `--video` 指定來源。這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 續用同一組來源的已完成逐幀掃描。每次輸出到新的交付目錄。若來源、解碼環境、辨識程式與設定一致，並且已完成掃描的檔案雜湊可重驗，程式會自動沿用該掃描。加上 `--fresh` 可強制重掃。欄位覆蓋率按可見牌桌時間統計，另有標註樣本的辨識比對。
+當 `doc` 裡各有一份圖片和影片時，程式會自動選用。其他情況可用 `--image` 和 `--video` 指定來源。這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 指定有 `scan-receipt.json` 的逐幀掃描。自動沿用與手動指定都會核對來源、解碼環境、辨識設定和掃描檔案的雜湊。每次輸出到新的交付目錄，加上 `--fresh` 可強制重掃。欄位覆蓋率按可見牌桌時間統計，另有標註樣本的辨識比對。
+
+`node deliver-study.mjs --browser-check` 會用已安裝的 Chrome 或 Edge 核對本機影片、各局跳轉、鍵盤答題和小螢幕版面，再把檢查結果封存。可用 `--browser <執行檔>` 指定瀏覽器，或對已有的交付執行 `node verify-study-browser.mjs <交付目錄>`。
 
 
 `delivery-report.json` 記錄內容驗收。程式建立雜湊清單後，會以獨立驗證程式重新核對內容、來源檔和還原庫，最後將結果寫入 `execution-status.json`。請以結束碼及這份收據的 `passed` 判讀整次交付。可用 `node verify-delivery.mjs verify <交付目錄> --image <原截圖> --video <原影片>` 再驗一次。

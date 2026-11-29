@@ -23,7 +23,7 @@ async function main() {
     return;
   }
   if (command === 'import') await mkdir(dirname(database), { recursive: true });
-  const catalog = openCatalog(database);
+  const catalog = openCatalog(database, { readOnly: ['list', 'export', 'backup'].includes(command) });
   try {
     if (command === 'list') console.log(JSON.stringify(catalog.list()));
     else if (command === 'import') console.log(catalog.importJson(await readFile(required(first, 'snapshot file'), 'utf8')));
@@ -31,7 +31,7 @@ async function main() {
       const output = required(second, 'output path');
       const json = catalog.exportJson(required(first, 'document ID'), { original: values.original });
       await mkdir(dirname(output), { recursive: true });
-      await writeFile(output, json);
+      await writeFile(output, json, { flag: 'wx' });
     } else if (command === 'correct') {
       const correction = JSON.parse(await readFile(required(second, 'correction JSON'), 'utf8'));
       const document = catalog.correct(required(first, 'document ID'), correction);

@@ -7,6 +7,7 @@ import { evaluateCallEvidence } from './study-calls.mjs';
 import { generateSyntheticExercises } from './synthetic-study.mjs';
 import { postRoundWindows } from './post-round-replay.mjs';
 import { reviewRevealExamples } from './review-reveals.mjs';
+import { buildSourceExercises } from './source-practice.mjs';
 
 const lessons = [
   { id: 'sequence', text: '同一門數牌的三張連號可組成順子，三張字牌不能組成順子。', source: '牌支的組合，第 1–2 頁；華人麻將競技聯盟，第三節' },
@@ -52,6 +53,10 @@ export function buildPractice() {
       ...calls.map(({ id, title, call }) => ({ id, title, call: structuredClone(call), answer: evaluateCallEvidence(call) })),
     ],
   };
+}
+
+export function buildStudyPractice(review) {
+  return { ...buildPractice(), sourceExercises: buildSourceExercises(review) };
 }
 
 function openingEvidence(snapshot) {
@@ -177,6 +182,96 @@ function displayedSettlement(bySequence, round, window) {
   return best;
 }
 
+const timelineSeats = { bottom: '下方', left: '左方', top: '上方', right: '右方' };
+const timelinePhases = { table: '牌桌畫面', settlement: '結果畫面', unknown: '牌桌暫時無法確認' };
+const timelineHonors = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
+
+function timelineTile(tile) {
+  const suitedTile = /^([1-9])([mps])$/u.exec(tile);
+  if (suitedTile) return '一二三四五六七八九'[Number(suitedTile[1]) - 1] + { m: '萬', p: '筒', s: '索' }[suitedTile[2]];
+  if (typeof tile === 'string' && /^[春夏秋冬梅蘭菊竹]$/u.test(tile)) return tile;
+  return Object.hasOwn(timelineHonors, tile) ? timelineHonors[tile] : '未知';
+}
+
+function timelineTiles(tiles) {
+  return tiles.length ? tiles.map(timelineTile).join('、') : '無';
+}
+
+function promptsText(prompts) {
+  if (!prompts?.visible) return null;
+  const buttons = prompts.buttons?.filter(button => button.label);
+  if (buttons?.length) return buttons.map(({ label, enabled }) => enabled == null ? label
+    : label + (enabled ? '（可選）' : '（不可選）')).join('、');
+  return prompts.labels?.length ? prompts.labels.join('、') : '文字未知';
+}
+
+function meldsText(seat) {
+  if (Array.isArray(seat.melds)) return seat.melds.length
+    ? seat.melds.map(group => Array.isArray(group) ? timelineTiles(group) : '未知').join(' ／ ') : '無';
+  const partial = seat.visibleMeldFaces?.some(group => group.faces.some(Boolean))
+    ? seat.visibleMeldFaces.map(group => '第 ' + (group.groupIndex + 1) + ' 組 ' + timelineTiles(group.faces)).join(' ／ ') : null;
+  if (seat.visibleMeldGroups != null) return '可見 ' + seat.visibleMeldGroups + ' 組' + (partial ? '（' + partial + '）' : '');
+  return partial;
+}
+
+function timelineFields(state) {
+  const animation = state.discardAnimation;
+  const marker = state.discardMarker;
+  const outcome = state.settlement?.outcome;
+  const issues = new Set(state.issues.map(issue => issue.path));
+  const markerPosition = timelineSeats[marker?.position];
+  const fields = [
+    ['phase', '畫面', timelinePhases[state.observation] ?? null],
+    ['animation', '捨牌動畫', animation?.position ? timelineSeats[animation.position] + ' ' + timelineTile(animation.tile) : null],
+    ['marker', '捨牌標記', markerPosition && Number.isSafeInteger(marker.row) && Number.isSafeInteger(marker.column)
+      ? markerPosition + '第 ' + (marker.row + 1) + ' 排、第 ' + (marker.column + 1) + ' 張' : null],
+    ['turn', '出牌方', timelineSeats[state.activeSeat] ?? null],
+    ['timer', '倒數', Number.isSafeInteger(state.countdownSeconds) ? state.countdownSeconds + ' 秒' : null],
+    ['wall', '剩餘牌數', Number.isSafeInteger(state.remainingTiles) ? state.remainingTiles + ' 張' : null],
+    ['prompts', '操作提示', promptsText(state.actionPrompts), '未辨識到操作提示'],
+    ['outcome', '終局', outcome === 'win' ? '胡牌' : outcome === 'draw' ? '流局' : null],
+  ];
+  for (const [index, seat] of state.seats.entries()) {
+    const position = timelineSeats[seat.position];
+    const uncertain = issues.has('/seats/' + index + '/discards');
+    const discards = Array.isArray(seat.discards) ? timelineTiles(seat.discards) + (uncertain ? '（可能缺漏）' : '') : null;
+    const flowers = Array.isArray(seat.flowers) ? timelineTiles(seat.flowers) : seat.flowerDisplay === true ? '可見，牌面未知' : null;
+    fields.push(
+      [seat.position + '-discards', position + '捨牌', discards],
+      [seat.position + '-hand', position + '可見手牌', Array.isArray(seat.hand) ? timelineTiles(seat.hand) : null],
+      [seat.position + '-backs', position + '未副露張數', Number.isSafeInteger(seat.concealedCount) ? seat.concealedCount + ' 張' : null],
+      [seat.position + '-melds', position + '副露', meldsText(seat)],
+      [seat.position + '-flowers', position + '花牌', flowers],
+    );
+  }
+  return fields;
+}
+
+function snapshotTimeline(bySequence, round) {
+  const entries = [];
+  let snapshotCount = 0;
+  let previous = new Map();
+  for (let sequence = round.firstSnapshot; sequence <= round.lastSnapshot; sequence++) {
+    const snapshot = bySequence.get(sequence);
+    if (snapshot.roundId !== round.id) continue;
+    const changes = snapshotCount === 0 ? [round.start ? '開局快照' : '本局首筆快照'] : [];
+    const current = new Map();
+    for (const [key, label, value, removed] of timelineFields(snapshot.state)) {
+      const prior = previous.get(key) ?? null;
+      if (prior !== value) changes.push(value === null ? removed ?? label + '：未知' : label + '：' + value);
+      current.set(key, value);
+    }
+    if (sequence === round.lastSnapshot) {
+      if (round.end) changes.push('終局快照');
+      else if (!changes.length) changes.push('本局最後一筆快照');
+    }
+    if (changes.length) entries.push({ sequence, source: snapshot.source, changes });
+    snapshotCount++;
+    previous = current;
+  }
+  return { snapshotCount, firstSequence: round.firstSnapshot, lastSequence: round.lastSnapshot, entries };
+}
+
 export function buildTeachingReview(document, { reveals } = {}) {
   const input = readSnapshotDocument(document);
   if (input.source.kind !== 'video') throw new Error('The teaching review expects a finished video export.');
@@ -200,6 +295,7 @@ export function buildTeachingReview(document, { reveals } = {}) {
         visibleGroupExamples: stableVisibleGroups(bySequence, round),
         visiblePromptExamples: visiblePromptExamples(bySequence, round),
         partialFaceExamples: partialFaceExamples(bySequence, round),
+        snapshotTimeline: snapshotTimeline(bySequence, round),
         topic: round.outcome === 'win' ? 'normal-win' : round.outcome === 'draw' ? 'draw' : null,
       };
     }),

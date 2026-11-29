@@ -34,6 +34,7 @@ const qualityReports = {
   settlementDeltaValidation: 'settlement-delta-validation.json',
   settlementLineItemValidation: 'settlement-line-item-validation.json',
   openingReview: 'opening-review-report.json',
+  browserValidation: 'browser-validation.json',
 };
 const optional = ['replay-report.json', 'coverage-report.json', 'side-face-validation.json', 'post-round-reveals.json',
   ...Object.values(qualityReports)];
@@ -175,8 +176,12 @@ async function checkBundle(directory, files, media) {
   const report = await checkReport(directory);
   for (const [key, name] of Object.entries(qualityReports)) {
     if (report[key] != null && !files[name]) throw new Error('A reported quality check is missing: ' + name);
-    if (files[name] && JSON.parse(await readFile(join(directory, name), 'utf8')).passed !== true) {
-      throw new Error('A sealed quality report failed: ' + name);
+    if (!files[name]) continue;
+    const proof = JSON.parse(await readFile(join(directory, name), 'utf8'));
+    if (proof.passed !== true) throw new Error('A sealed quality report failed: ' + name);
+    if (key === 'browserValidation' && !['study.html', 'review.json', 'practice.json']
+      .every(file => proof.checkedFiles?.[file] === files[file].sha256)) {
+      throw new Error('The browser validation belongs to different study files.');
     }
   }
   const revealName = 'post-round-reveals.json';
