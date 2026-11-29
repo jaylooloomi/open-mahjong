@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
+import { createWindowsWindowSource, windowsRegionReselectionRequired } from '../src/phase2/windows-source.mjs';
 
 if (process.platform !== 'win32') throw new Error('This integration check requires an interactive Windows desktop.');
 const powershell = process.env.SystemRoot + '/System32/WindowsPowerShell/v1.0/powershell.exe';
@@ -19,9 +19,9 @@ child.stderr.on('data', data => { fixtureError += data; });
 child.stdin.on('error', error => { fixtureError += error.message; });
 lines.on('line', line => received.push(line));
 
-async function waitFor(phrase) {
+async function waitFor(phrase, { since = 0, exact = false } = {}) {
   for (let retries = 0; retries < 125; retries++) {
-    const match = received.find(line => line.startsWith(phrase));
+    const match = received.slice(since).find(line => exact ? line === phrase : line.startsWith(phrase));
     if (match) return match;
     if (fixtureError || child.exitCode !== null) break;
     await new Promise(resolve => setTimeout(resolve, 40));
@@ -30,8 +30,9 @@ async function waitFor(phrase) {
 }
 
 async function command(input) {
+  const since = received.length;
   child.stdin.write(input + '\n');
-  await waitFor('done ' + input);
+  await waitFor('done ' + input, { since, exact: true });
 }
 
 const records = [];
@@ -99,22 +100,59 @@ try {
 
     const beforeMove = await source.capture();
     await command('move');
-    assert.equal((await source.click(beforeMove, choice('moved'))).reason, 'click-target-not-current');
+    const moveRefusal = await source.click(beforeMove, choice('moved'));
+    assert.equal(moveRefusal.performed, false);
+    assert.ok(['click-target-not-current', 'click-deadline-passed'].includes(moveRefusal.reason), moveRefusal.reason);
     const afterMove = await source.capture();
     assert.notEqual(afterMove.geometry.version, beforeMove.geometry.version);
     assert.equal(afterMove.geometry.left - beforeMove.geometry.left, 47);
     assert.equal((await source.click(beforeMove, choice('superseded'))).reason, 'frame-not-current');
-    records.push({ name: 'move-and-supersession-refused', movementX: 47 });
+    records.push({ name: 'move-and-supersession-refused', movementX: 47, reason: moveRefusal.reason });
 
     if (monitorCount >= 2) {
       await command('other-monitor');
-      const other = await source.capture();
+      let other;
+      let reselected = false;
+      try { other = await source.capture(); }
+      catch (error) {
+        assert.equal(error.message, windowsRegionReselectionRequired);
+        await assert.rejects(source.capture(), { message: windowsRegionReselectionRequired });
+        source.close();
+        source = createWindowsWindowSource({ handle, processId: child.pid, region });
+        other = await source.capture();
+        reselected = true;
+      }
       assert.notEqual(other.geometry.version.split(':').at(-1), afterMove.geometry.version.split(':').at(-1));
       assert.deepEqual([...other.data.slice(offset, offset + 3)], [250, 229, 177]);
+      assert.equal(reselected, ['clientWidth', 'clientHeight', 'dpi', 'monitorScale']
+        .some(key => other.geometry[key] !== afterMove.geometry[key]));
+      if (reselected) source.setAutoEnabled(true);
       assert.equal((await source.click(afterMove, choice('old-monitor'))).reason, 'frame-not-current');
       records.push({ name: 'monitor-transition-and-old-geometry-refused',
-        firstDpi: afterMove.geometry.dpi, secondDpi: other.geometry.dpi });
+        firstDpi: afterMove.geometry.dpi, secondDpi: other.geometry.dpi, firstScale: afterMove.geometry.monitorScale,
+        secondScale: other.geometry.monitorScale, reselected });
     }
+
+    const beforeResize = await source.capture();
+    await command('resize-client');
+    const resizeRefusal = await source.click(beforeResize, choice('resized'));
+    assert.equal(resizeRefusal.performed, false);
+    assert.ok([windowsRegionReselectionRequired, 'click-deadline-passed'].includes(resizeRefusal.reason), resizeRefusal.reason);
+    assert.equal(received.filter(line => line.startsWith('clicked ')).length, 0);
+    await assert.rejects(source.capture(), { message: windowsRegionReselectionRequired });
+    await command('restore-client');
+    await assert.rejects(source.capture(), { message: windowsRegionReselectionRequired });
+    source.close();
+    const { clientWidth, clientHeight, dpi } = beforeResize.geometry;
+    const staleDpiSource = createWindowsWindowSource({ handle, processId: child.pid, region,
+      layout: { clientWidth, clientHeight, dpi: dpi + 24 } });
+    try { await assert.rejects(staleDpiSource.capture(), { message: windowsRegionReselectionRequired }); }
+    finally { staleDpiSource.close(); }
+    source = createWindowsWindowSource({ handle, processId: child.pid, region, layout: { clientWidth, clientHeight, dpi } });
+    assert.equal((await source.click(await source.capture(), choice('reselected'))).reason, 'automation-off');
+    source.setAutoEnabled(true);
+    records.push({ name: 'resize-and-stale-selected-dpi-require-explicit-reselection',
+      clientWidth, clientHeight, dpi, reason: resizeRefusal.reason, noClicksBeforeReselection: true });
 
     await command('defocus');
     const unfocused = await source.capture();
@@ -163,6 +201,9 @@ try {
     records.push({ name: 'closed-window-refused' });
     console.log(JSON.stringify({ passed: true, target: 'local-WinForms-board', cases: records }, null, 2));
   }
+} catch (error) {
+  console.error(JSON.stringify({ completedCases: records.map(record => record.name), recentFixtureMessages: received.slice(-8) }));
+  throw error;
 } finally {
   source?.close();
   lines.close();

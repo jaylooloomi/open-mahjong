@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
+import { createWindowsWindowSource, windowsRegionReselectionRequired } from '../src/phase2/windows-source.mjs';
 import { pickWindowsNativeSlot } from '../src/phase2/windows-live.mjs';
 import { decision, table } from '../fixtures/phase-two-contract.mjs';
 
 const crop = { x: 20, y: 40, width: 5, height: 4 };
 const action = { runId: 'r', matchId: 'm', roundId: 'g', turnId: 't', tile: 'F', bounds: [2, 1, 2, 2], deadlineAtMs: 2500 };
 
-function createFixture(failure = []) {
+function createFixture(failure = [], layout) {
   let now = 1000;
   const sent = [];
   const pixels = Buffer.alloc(crop.width * crop.height * 3, 123);
@@ -24,7 +24,7 @@ function createFixture(failure = []) {
     close() {},
   };
   return { sent, pixels, advance: delay => { now += delay; },
-    source: createWindowsWindowSource({ handle: 123, region: crop, worker, now: () => now }) };
+    source: createWindowsWindowSource({ handle: 123, region: crop, layout, worker, now: () => now }) };
 }
 
 test('Windows input requires opt-in, the same freshly captured frame, and one action per turn', async () => {
@@ -64,6 +64,31 @@ test('an expired frame is inert and only a fresh frame can recover from a confir
   assert.equal((await source.click(await source.capture(), action)).reason, 'already-clicked');
   assert.equal(sent.filter(command => command.op === 'click').length, 2);
   source.close();
+});
+
+test('uses the selected layout and permanently disables capture and rendering after a crop layout refusal', async () => {
+  const layout = { clientWidth: 80, clientHeight: 60, dpi: 120 };
+  const { source, sent } = createFixture([windowsRegionReselectionRequired], layout);
+  try {
+    layout.dpi = 96;
+    const frame = await source.capture();
+    assert.deepEqual(sent[0].layout, { clientWidth: 80, clientHeight: 60, dpi: 120 });
+    source.setAutoEnabled(true);
+    assert.equal((await source.click(frame, action)).reason, windowsRegionReselectionRequired);
+    assert.deepEqual(await source.showOverlay(frame, [], 2500), {
+      visible: false, reason: windowsRegionReselectionRequired, markers: 0,
+    });
+    source.setAutoEnabled(true);
+    assert.equal((await source.click(frame, action)).reason, windowsRegionReselectionRequired);
+    await assert.rejects(source.capture(), { message: windowsRegionReselectionRequired });
+    assert.deepEqual(sent.map(command => command.op), ['capture', 'click']);
+  } finally { source.close(); }
+});
+
+test('requires valid paired layout values covering the entire selected crop', () => {
+  for (const layout of [null, { clientWidth: 24, clientHeight: 50, dpi: 96 }, { clientWidth: 30, clientHeight: 50, dpi: 0 }]) {
+    assert.throws(() => createFixture([], layout), /layout must contain the region/);
+  }
 });
 
 test('native selection withholds a known recommendation when advice is observational or a prompt is still visible', () => {

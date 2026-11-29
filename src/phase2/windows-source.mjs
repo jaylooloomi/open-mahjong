@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const ageLimitMs = 300;
 const overlayAgeLimitMs = 850;
 const validInteger = value => Number.isSafeInteger(value) && value >= 0;
+const validLayoutValue = (value, limit) => validInteger(value) && value > 0 && value <= limit;
 const unavailable = reason => ({ performed: false, reason });
 function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
@@ -14,7 +15,9 @@ const refusedBeforeInput = new Set([
   'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
+  'capture-monitor-scale-unavailable', 'window-client-unavailable',
 ]);
+export const windowsRegionReselectionRequired = 'capture-region-reselection-required';
 
 export function isWindowsCaptureRegion(region) {
   return Boolean(region && ['x', 'y', 'width', 'height'].every(key => validInteger(region[key])) &&
@@ -81,18 +84,27 @@ export function openWindowsWindowWorker() {
 }
 
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
-export function createWindowsWindowSource({ handle, region, processId = 0, now = () => performance.now(), worker } = {}) {
+export function createWindowsWindowSource({ handle, region, processId = 0, layout, now = () => performance.now(), worker } = {}) {
   if (!validInteger(handle) || handle === 0 || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
   }
   const rectangle = { x: region.x, y: region.y, width: region.width, height: region.height };
+  if (layout !== undefined) {
+    if (!validLayoutValue(layout?.clientWidth, 0x7fffffff) || !validLayoutValue(layout.clientHeight, 0x7fffffff) ||
+        !validLayoutValue(layout.dpi, 0xffffffff) || rectangle.x + rectangle.width > layout.clientWidth ||
+        rectangle.y + rectangle.height > layout.clientHeight) {
+      throw new TypeError('Windows capture layout must contain the region and identify the client DPI.');
+    }
+    layout = { clientWidth: layout.clientWidth, clientHeight: layout.clientHeight, dpi: layout.dpi };
+  }
   const transport = worker ?? openWindowsWindowWorker();
   const usedTurns = new Set();
   let sequence = 0;
   let live;
   let auto = false;
   let closed = false;
+  let requiresReselection = false;
   let lastAttemptedFrame;
   let generation = 0;
   let pending;
@@ -104,6 +116,15 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
     const active = transport.request(command);
     pending = active;
     try { return await active; }
+    catch (error) {
+      if (error.message === windowsRegionReselectionRequired) {
+        requiresReselection = true;
+        auto = false;
+        generation++;
+        live = null;
+      }
+      throw error;
+    }
     finally { if (pending === active) pending = null; }
   }
 
@@ -114,10 +135,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
   return Object.freeze({
     async capture() {
       if (closed) throw new Error('Windows capture source closed.');
+      if (requiresReselection) throw new Error(windowsRegionReselectionRequired);
       live = null;
       const observedAtMs = now();
       await waitForOverlayRequest();
-      const result = await request({ op: 'capture', handle, region: rectangle, processId });
+      const result = await request({ op: 'capture', handle, region: rectangle, processId, ...(layout && { layout }) });
       if (closed) throw new Error('Windows capture source closed.');
       const { tickMs, geometry } = result;
       const pixels = Buffer.from(result.rgb, 'base64');
@@ -144,6 +166,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
       return overlayPreparation;
     },
     async showOverlay(frame, marks, deadlineAtMs) {
+      if (requiresReselection) return { visible: false, reason: windowsRegionReselectionRequired, markers: 0 };
       if (live?.frame !== frame || !frame?.geometry.foreground || closed)
         return { visible: false, reason: 'frame-not-current', markers: 0 };
       const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + overlayAgeLimitMs);
@@ -177,10 +200,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
       return { visible: false, reason: 'overlay-off', markers: 0 };
     },
     setAutoEnabled(enabled) {
-      auto = !closed && enabled === true;
+      auto = !closed && !requiresReselection && enabled === true;
       generation++;
     },
     async click(frame, { runId, matchId, roundId, turnId, bounds, tile, deadlineAtMs } = {}) {
+      if (requiresReselection) return unavailable(windowsRegionReselectionRequired);
       if (!auto) return unavailable('automation-off');
       if (live?.frame !== frame || !frame?.geometry.foreground) return unavailable('frame-not-current');
       if (![runId, matchId, roundId, turnId, tile].every(value => typeof value === 'string' && value.length > 0) ||
