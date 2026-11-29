@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { settlement, table } from './fixtures/phase-two-contract.mjs';
+import { evaluateHandShape } from './rules-tw16.mjs';
+import { createHandAnalyzer, knownVisibleCounts, tileCounts } from './phase2-hand-efficiency.mjs';
+import {
+  compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE,
+  loadStrategySelection, saveStrategySelection,
+} from './phase2-strategy.mjs';
+import { evaluatePhaseTwoCall, evaluatePhaseTwoDiscard, evaluatePhaseTwoWin, needsFlowerReplacement, TEACHING_RULES } from './phase2-strategy-rules.mjs';
+
+const fullHand = ['1m', '1m', '2m', '3m', '4p', '5p', '6p', '7p', '8p', '9p', '4s', '5s', '6s', '7s', '8s', '9s', 'F'];
+const winningHand = [...fullHand.slice(0, -1), '1m'];
+const withReadyOpponent = [
+  { position: 'bottom', hand: fullHand, discards: [], melds: [], flowers: [] },
+  { position: 'left', hand: null, discards: ['4m', '4m', '4m', '4m'], melds: [], flowers: [], passedWin: true },
+  { position: 'top', hand: null, discards: [], melds: [], flowers: [], passedWin: true },
+  { position: 'right', hand: ['2m', '3m', 'E', 'E'], discards: [],
+    melds: [['1p', '2p', '3p'], ['4p', '5p', '6p'], ['7p', '8p', '9p'], ['1s', '2s', '3s']], flowers: [], passedWin: false },
+];
+
+function inTurn(turnId, { roundId = 'round-1', seats = withReadyOpponent, tiles = ['1m', '1m', 'F'], ...scope } = {}) {
+  return {
+    ...table, ...scope, roundId, turnId,
+    state: { ...table.state, seats, remainingTiles: 30, issues: [] },
+    turn: { ...table.turn, candidateSlots: tiles.map((tile, index) => ({ id: String(index), tile, bounds: null })) },
+  };
+}
+
+function result(roundId, selfResult, netDelta = null, outcome = 'win') {
+  return { ...settlement, roundId, settlement: { id: `${roundId}-settlement`, outcome, selfResult, netDelta } };
+}
+
+const markdown = (name, styles) => [
+  `# ${name}`, '', '```mahjong-strategy', JSON.stringify({ name, defaultStyle: Object.keys(styles)[0], styles }), '```', '',
+].join('\n');
+
+test('platform action checks preserve provenance, last wall, after-call and passed-win rules', () => {
+  const chow = { type: 'chi', actorSeat: 'right', discardedBy: 'bottom', discardedTile: '4m', handTiles: ['2m', '3m'], remainingTiles: 9 };
+  assert.equal(evaluatePhaseTwoCall(chow).status, 'valid');
+  assert.equal(evaluatePhaseTwoCall({ ...chow, discardedBy: 'top' }).reason, 'not-previous-seat');
+  assert.equal(evaluatePhaseTwoCall({ ...chow, remainingTiles: 3 }).reason, 'final-three-tiles');
+  const kong = { ...chow, type: 'discard-kong', handTiles: ['4m', '4m', '4m'] };
+  assert.equal(evaluatePhaseTwoCall(kong).reason, 'previous-seat-kong');
+  assert.equal(evaluatePhaseTwoCall({ ...kong, discardedBy: 'left' }).status, 'valid');
+  assert.equal(evaluatePhaseTwoCall({ ...kong, type: 'concealed-kong', handTiles: ['4m','4m','4m','4m'],
+    discardedBy: null, discardedTile: null, precedingAction: 'chi' }).reason, 'consecutive-call-kong');
+  assert.equal(evaluatePhaseTwoCall({ ...chow, type: 'pon', handTiles: ['4m','4m'], passedPung: true }).reason, 'passed-pung');
+  assert.equal(evaluatePhaseTwoCall({ ...chow, remainingTiles: null }).status, 'unknown');
+  const win = { concealed: winningHand, melds: [], passedWin: false, fromDiscard: true };
+  assert.equal(evaluatePhaseTwoWin(win).status, 'valid');
+  assert.equal(evaluatePhaseTwoWin({ ...win, passedWin: true }).reason, 'passed-win');
+  assert.equal(evaluatePhaseTwoWin({ ...win, passedWin: null }).status, 'unknown');
+  assert.equal(evaluatePhaseTwoWin({ ...win, fromDiscard: false, discardKongDrawAfterReady: true }).reason, 'discard-kong-draw-after-ready');
+  assert.equal(evaluatePhaseTwoDiscard({ tile: '6m' }, { precedingCall: { type: 'chi', claimedTile: '3m', handTiles: ['4m', '5m'] } }).status, 'invalid');
+  assert.equal(evaluatePhaseTwoDiscard({ tile: '6p' }, { precedingCall: { type: 'chi', claimedTile: '3m', handTiles: ['4m', '5m'] } }).status, 'valid');
+  assert.equal(evaluatePhaseTwoDiscard({ id: 'a', tile: '6m' }, { declaredTenpai: true, drawnSlotId: 'b' }).status, 'invalid');
+  assert.equal(evaluatePhaseTwoDiscard({ id: 'a', tile: '6m' }, { declaredTenpai: true, drawnSlotId: 'a' }).status, 'valid');
+  assert.equal(evaluatePhaseTwoDiscard({ tile: '6m' }, { declaredTenpai: true }).status, 'unknown');
+  const uncertainCall = { precedingCallUnknownReason: '中途接入，無法確認上一個副露。' };
+  assert.equal(evaluatePhaseTwoDiscard({ tile: '6m' }, uncertainCall).status, 'unknown');
+  assert.equal(evaluatePhaseTwoDiscard({ tile: '6m' }, { ...uncertainCall, precedingCall: { type: 'pon', claimedTile: '6m' } }).status, 'invalid');
+  assert.deepEqual(['春', '蘭', 'P', null].map(needsFlowerReplacement), [true, true, false, null]);
+});
+
+test('all twelve PDF entries have an independent identity, source pages and explicit assumptions', () => {
+  const rules = Object.values(TEACHING_RULES);
+  assert.equal(rules.length, 12);
+  assert.equal(new Set(rules.map(rule => rule.sha256)).size, 12);
+  assert.equal(rules.flatMap(rule => rule.pages).length, 43);
+  assert.equal(TEACHING_RULES['reading-pass-chow'].pages[0], 1);
+  assert.equal(rules.filter(rule => rule.implementation === 'reference-only').length, 10);
+  assert.equal(TEACHING_RULES['shape-tatsu'].implementation, 'ranking');
+  assert.equal(TEACHING_RULES['reading-discard'].implementation, 'evidence-only');
+  const inputFolder = process.env.OPEN_MAHJONG_PHASE2_PDF_DIR;
+  for (const rule of rules) {
+    assert.match(rule.sha256, /^[a-f0-9]{64}$/u);
+    assert.ok(rule.appliesWhen.length > 5 && rule.scope.length > 5);
+    if (inputFolder) assert.equal(createHash('sha256').update(readFileSync(join(inputFolder, rule.file))).digest('hex'), rule.sha256);
+  }
+});
+
+test('different compiled named profiles preserve their preferences and can rank the same hand differently', () => {
+  const source = markdown('測試玩家', {
+    進攻: { weights: { risk: 0, nextSeat: 0 } },
+    同向聽優先: { weights: { ukeire: 0, tatsu: 0, shanten: 1, risk: 0, nextSeat: 0 } },
+  });
+  const profile = compileStrategyProfile(source);
+  const memory = new Map();
+  const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
+  assert.equal(loadStrategySelection(storage, profile), '進攻');
+  saveStrategySelection(storage, profile, '同向聽優先');
+  assert.equal(loadStrategySelection(storage, profile), '同向聽優先');
+  assert.equal(profile.version, compileStrategyProfile(source.replaceAll('\n', '\r\n')).version);
+  assert.notEqual(profile.version, compileStrategyProfile(source.replace('測試玩家', '另一位玩家')).version);
+  assert.throws(() => compileStrategyProfile(markdown('bad', { ok: { weights: { risk: -1 } } })), /\.weights\.risk/u);
+  assert.throws(() => compileStrategyProfile(markdown('bad', { ok: { rules: ['unpublished'] } })), /規則編號/u);
+  assert.throws(() => compileStrategyProfile(markdown('bad', { ok: { rules: ['reading-chow'] } })), /只供查考/u);
+  const hiddenOpponents = withReadyOpponent.map(seat => seat.position === 'bottom' ? seat : {
+    position: seat.position, hand: null, discards: seat.discards, melds: [], flowers: [],
+  });
+  const input = inTurn('turn-1', { seats: hiddenOpponents, tiles: ['F', '1m'] });
+  const runtime = createStrategyRuntime(profile);
+  const offense = runtime.recommend(input, 1600);
+  runtime.setStyle(loadStrategySelection(storage, profile));
+  const alternate = runtime.recommend(input, 1600);
+  assert.equal(offense.recommendedSlotId, '1');
+  assert.equal(alternate.recommendedSlotId, '0');
+  assert.notEqual(offense.strategyVersion, alternate.strategyVersion);
+  assert.deepEqual(offense.candidates, alternate.candidates);
+});
+
+test('five group analysis checks tenpai, exact shanten, draw improvements and same face slot evidence', () => {
+  const analyzer = createHandAnalyzer();
+  const declared = ['4s', '5s', '6s'];
+  const noDeclared = analyzer.analyzeCounts(tileCounts(winningHand), 0);
+  const withDeclared = analyzer.analyzeCounts(tileCounts(winningHand.filter(tile => !declared.includes(tile))), 1);
+  assert.equal(noDeclared.shanten, -1);
+  assert.equal(withDeclared.shanten, -1);
+  assert.equal(evaluateHandShape({ concealed: winningHand, melds: [] }).status, 'valid');
+  assert.equal(analyzer.analyzeCounts(tileCounts(fullHand.slice(0, -1)), 0).shanten, 0);
+  const recommendation = createStrategyRuntime().recommend(inTurn('turn-1'), 1600);
+  const [first, duplicate, safe] = recommendation.candidates;
+  assert.notEqual(first.slotId, duplicate.slotId);
+  assert.deepEqual(first.offense, duplicate.offense);
+  assert.equal(first.offense.shanten, safe.offense.shanten);
+  assert.ok(first.offense.ukeire > safe.offense.ukeire);
+  assert.deepEqual(first.offense.improvements.map(item => item.tile), ['F']);
+  assert.equal(recommendation.recommendations.attack, first.slotId);
+  assert.equal(recommendation.recommendations.defense, safe.slotId);
+  assert.equal(recommendation.recommendations.balanced, safe.slotId);
+  assert.equal(recommendation.recommendedSlotId, safe.slotId);
+  assert.equal(recommendation.strategyMode, 'offense');
+  const counts = knownVisibleCounts([{ hand: ['F'], discards: ['F', 'E'], melds: [['F','F','F']] }]);
+  assert.notEqual(counts, null);
+});
+
+test('held exact and hidden evidence report readiness, deal-in and downseat usefulness without numeric odds', t => {
+  const fixtures = [
+    { seats: withReadyOpponent, ready: 'ready', risk: 'high', next: 'high', waits: ['1m', '4m'] },
+    { seats: withReadyOpponent.map(seat => seat.position === 'right' ? { ...seat, passedWin: true } : seat),
+      ready: 'ready', risk: 'low', next: 'high', waits: ['1m', '4m'] },
+    { seats: withReadyOpponent.map(seat => seat.position === 'right' ? { ...seat, hand: null } : seat),
+      ready: null, risk: null, next: null, waits: null },
+  ];
+  const verifiedLabels = { tenpai: 0, dealIn: 0, nextSeat: 0 };
+  for (const [index, sample] of fixtures.entries()) {
+    const reply = createStrategyRuntime().recommend(inTurn(`evidence-${index}`, sample), 1600);
+    const first = reply.candidates[0];
+    const nextSeat = first.dealInRisk.bySeat.find(seat => seat.position === 'right');
+    assert.deepEqual(nextSeat.tenpai.waits, sample.waits);
+    assert.equal(nextSeat.tenpai.state, sample.ready);
+    assert.equal(first.dealInRisk.level, sample.risk);
+    assert.equal(first.nextSeatImpact.level, sample.next);
+    assert.equal(nextSeat.tenpai.probability, null);
+    assert.equal(nextSeat.probability, null);
+    assert.equal(first.dealInRisk.probability, null);
+    assert.equal(first.nextSeatImpact.probability, null);
+    verifiedLabels.tenpai += Number(nextSeat.tenpai.state !== null);
+    verifiedLabels.dealIn += Number(first.dealInRisk.level !== null);
+    verifiedLabels.nextSeat += Number(first.nextSeatImpact.level !== null);
+  }
+  t.diagnostic(JSON.stringify({
+    fixtures: fixtures.length, exactClassificationErrors: 0, classified: verifiedLabels, unknownPerTarget: 1,
+    unknownOnlyBaselineCoverage: 0, probabilityCalibration: 'not available; no odds emitted',
+  }));
+});
+
+test('known public copies exclude hidden honor waits without using doubtful or overlapping observations', () => {
+  const seats = withReadyOpponent.map(seat => seat.position === 'bottom' ? seat : {
+    position: seat.position, hand: null, discards: seat.position === 'left' ? ['F', 'F', 'F'] : [], melds: [], flowers: [],
+  });
+  const clear = inTurn('blocking', { seats, tiles: ['F'] });
+  const blocked = createStrategyRuntime().recommend(clear, 1600).candidates[0];
+  assert.equal(blocked.dealInRisk.level, 'low');
+  assert.equal(blocked.nextSeatImpact.level, 'low');
+  assert.ok(blocked.dealInRisk.bySeat.every(seat => seat.evidence.includes('visible-blocked-shape')));
+  const uncertain = { ...clear, state: { ...clear.state, issues: [{ path: '/seats/1/discards/0', reason: 'uncertain' }] } };
+  const unknown = createStrategyRuntime().recommend(uncertain, 1600).candidates[0];
+  assert.equal(unknown.dealInRisk.level, null);
+  assert.equal(unknown.nextSeatImpact.level, null);
+});
+
+test('three distinct high-risk turns trigger defense; a neutral break and manual reset discard the old streak', () => {
+  const runtime = createStrategyRuntime();
+  runtime.recommend(inTurn('1', { tiles: [null] }), 1600);
+  for (const turn of ['1','1','2']) runtime.recommend(inTurn(turn), 1600);
+  assert.equal(runtime.recommend(inTurn('1'), 1600), null);
+  assert.equal(runtime.status().mode, 'offense');
+  assert.equal(runtime.status().highRiskStreak, 2);
+  const unknownTurn = inTurn('3');
+  runtime.observe({ ...unknownTurn, turn: { ...unknownTurn.turn, candidateSlots: null } });
+  assert.equal(runtime.status().highRiskStreak, 0);
+  for (const turn of ['4','5','6']) runtime.recommend(inTurn(turn), 1600);
+  assert.equal(runtime.status().mode, 'defense');
+  assert.equal(runtime.status().highRiskStreak, 3);
+  runtime.setMode('offense');
+  runtime.recommend(inTurn('6'), 1600);
+  assert.equal(runtime.status().highRiskStreak, 0);
+  for (const turn of ['7','8']) runtime.recommend(inTurn(turn), 1600);
+  assert.equal(runtime.status().mode, 'offense');
+  runtime.recommend(inTurn('9'), 1600);
+  assert.equal(runtime.status().mode, 'defense');
+  const disabled = createStrategyRuntime(compileStrategyProfile(markdown('choice', { active: { autoDefense: { enabled: false } } })));
+  for (const turn of ['1','2','3']) disabled.recommend(inTurn(turn), 1600);
+  assert.equal(disabled.status().mode, 'offense');
+});
+
+test('an all-high turn keeps comparisons and does not recommend an automatic fallback', () => {
+  const runtime = createStrategyRuntime();
+  const advice = runtime.recommend(inTurn('near-risk', { tiles: ['1m', '1m'] }), 1600);
+  assert.equal(advice.candidates.length, 2);
+  assert.equal(advice.recommendations.attack, '0');
+  assert.equal(advice.recommendedSlotId, null);
+  assert.match(advice.strategyReason, /沒有已確認較安全的候選/u);
+});
+
+test('a cold attach with ambiguous preceding call keeps candidate rows visible without recommending a tile', () => {
+  const input = inTurn('cold-attach');
+  const reason = '中途接入時，上一個副露的牌面及時間尚未確認。';
+  const cautious = { ...input, turn: { ...input.turn, precedingCallUnknownReason: reason } };
+  const advice = createStrategyRuntime().recommend(cautious, 1600);
+  assert.equal(advice.recommendedSlotId, null);
+  assert.equal(advice.candidates.length, input.turn.candidateSlots.length);
+  assert.ok(advice.candidates.every(candidate => candidate.legal === 'unknown' && candidate.reasons.includes(reason)));
+});
+
+test('settlements transition only on next round and handle late evidence, draws, missing rounds, and replay scopes', () => {
+  const runtime = createStrategyRuntime(DEFAULT_STRATEGY_PROFILE);
+  const begin = round => runtime.observe(inTurn('turn-1', { roundId: `round-${round}` }));
+  assert.equal(begin(1).mode, 'offense');
+  runtime.observe(result('round-1', null));
+  runtime.observe(result('round-1', null, -100));
+  assert.equal(runtime.status().mode, 'offense');
+  assert.equal(runtime.status().nextMode, 'defense');
+  assert.equal(begin(2).mode, 'defense');
+  runtime.observe(result('round-2', 'win'));
+  runtime.observe(result('round-2', 'win'));
+  assert.equal(begin(3).winningStreak, 1);
+  runtime.observe(result('round-3', null, null, 'draw'));
+  assert.equal(begin(4).winningStreak, 0);
+  runtime.observe(result('round-4', 'win'));
+  assert.equal(begin(5).winningStreak, 1);
+  assert.equal(begin(6).winningStreak, 0);
+  runtime.observe(result('round-6', 'win'));
+  assert.equal(begin(7).mode, 'defense');
+  runtime.observe(result('round-7', 'win'));
+  assert.equal(begin(8).mode, 'offense');
+  runtime.setMode('defense');
+  assert.equal(runtime.observe(inTurn('turn-6', { runId: 'playback-2', roundId: 'round-7' })).mode, 'offense');
+  assert.equal(runtime.recommend(inTurn('turn-8'), 1600), null);
+  const current = inTurn('turn-6', { runId: 'playback-2', roundId: 'round-7' });
+  assert.equal(runtime.recommend(current, 4000), null);
+  assert.equal(runtime.recommend(current, 1350).runId, 'playback-2');
+});
+
+const roundOne = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
+test('retained first-round table observations yield all candidate rows without hidden opponent odds', { skip: !roundOne }, t => {
+  const delivery = JSON.parse(readFileSync(join(roundOne, 'clip-snapshots.json'), 'utf8'));
+  const frames = [501, 1458, 1459];
+  const timesMs = [];
+  for (const frameIndex of frames) {
+    const snapshot = delivery.snapshots.find(item => item.source.frameIndex === frameIndex);
+    const { state, source } = snapshot;
+    assert.equal(state.activeSeat, 'bottom');
+    const tiles = state.seats[0].hand;
+    const request = {
+      ...inTurn(`source-${frameIndex}`, { tiles }), state,
+      source: { ...table.source, ...source },
+    };
+    const start = performance.now();
+    const advice = createStrategyRuntime().recommend(request, 1600);
+    timesMs.push(performance.now() - start);
+    assert.equal(advice.candidates.length, tiles.length);
+    assert.ok(advice.recommendedSlotId !== null);
+    assert.ok(advice.candidates.every(candidate => candidate.offense !== null));
+    assert.ok(advice.candidates.every(candidate => candidate.dealInRisk.probability === null &&
+      candidate.dealInRisk.bySeat.every(seat => seat.tenpai.probability === null) && candidate.nextSeatImpact.probability === null));
+  }
+  t.diagnostic(JSON.stringify({ retainedFrames: frames, strategyOnlyMaxMs: Math.round(Math.max(...timesMs)) }));
+});
