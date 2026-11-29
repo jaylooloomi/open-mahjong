@@ -4,11 +4,13 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const ageLimitMs = 300;
+const overlayAgeLimitMs = 850;
 const validInteger = value => Number.isSafeInteger(value) && value >= 0;
 const unavailable = reason => ({ performed: false, reason });
 const refusedBeforeInput = new Set([
   'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
+  'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
 ]);
 
 export function openWindowsWindowWorker() {
@@ -86,13 +88,29 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
   let closed = false;
   let lastAttemptedFrame;
   let generation = 0;
+  let pending;
+  let overlayEpoch = 0;
+  let overlayCreated = false;
+  let overlayPreparation;
+
+  async function request(command) {
+    const active = transport.request(command);
+    pending = active;
+    try { return await active; }
+    finally { if (pending === active) pending = null; }
+  }
+
+  async function waitForOverlayRequest() {
+    while (pending) await pending.catch(() => {});
+  }
 
   return Object.freeze({
     async capture() {
       if (closed) throw new Error('Windows capture source closed.');
       live = null;
       const observedAtMs = now();
-      const result = await transport.request({ op: 'capture', handle, region: rectangle, processId });
+      await waitForOverlayRequest();
+      const result = await request({ op: 'capture', handle, region: rectangle, processId });
       if (closed) throw new Error('Windows capture source closed.');
       const { tickMs, geometry } = result;
       const pixels = Buffer.from(result.rgb, 'base64');
@@ -108,6 +126,47 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
       });
       live = { frame, pixels, tickMs };
       return frame;
+    },
+    prepareOverlay() {
+      if (closed) return Promise.resolve({ ready: false, reason: 'overlay-closed' });
+      overlayPreparation ??= (async () => {
+        await waitForOverlayRequest();
+        if (closed) return { ready: false, reason: 'overlay-closed' };
+        return request({ op: 'overlay-prepare' }).catch(error => ({ ready: false, reason: error.message }));
+      })();
+      return overlayPreparation;
+    },
+    async showOverlay(frame, marks, deadlineAtMs) {
+      if (live?.frame !== frame || !frame?.geometry.foreground || closed)
+        return { visible: false, reason: 'frame-not-current', markers: 0 };
+      const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + overlayAgeLimitMs);
+      if (!Number.isFinite(cutoff) || now() >= cutoff) return { visible: false, reason: 'overlay-expired', markers: 0 };
+      const epoch = ++overlayEpoch;
+      await waitForOverlayRequest();
+      if (epoch !== overlayEpoch || live?.frame !== frame || now() >= cutoff || closed)
+        return { visible: false, reason: 'overlay-cancelled', markers: 0 };
+      overlayCreated = true;
+      try {
+        const result = await request({
+          op: 'overlay-show', handle, region: rectangle, processId, version: frame.geometry.version, marks,
+          until: live.tickMs + Math.floor(cutoff - frame.observedAtMs),
+        });
+        return { ...result, reason: result.visible ? null : 'overlay-target-not-current' };
+      } catch (error) {
+        return { visible: false, reason: error.message, markers: 0 };
+      }
+    },
+    async hideOverlay() {
+      const epoch = ++overlayEpoch;
+      if (overlayCreated && !closed) {
+        await waitForOverlayRequest();
+        if (epoch === overlayEpoch && !closed) {
+          await request({ op: 'overlay-clear' }).then(() => {
+            if (epoch === overlayEpoch) overlayCreated = false;
+          }).catch(() => {});
+        }
+      }
+      return { visible: false, reason: 'overlay-off', markers: 0 };
     },
     setAutoEnabled(enabled) {
       auto = !closed && enabled === true;
@@ -135,7 +194,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, now =
       usedTurns.add(key);
       lastAttemptedFrame = frame;
       try {
-        const result = await transport.request({
+        const result = await request({
           op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
           x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
           digest: createHash('sha256').update(selection.pixels).digest('base64'),
