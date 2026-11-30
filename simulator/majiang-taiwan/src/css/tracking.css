@@ -1,0 +1,47 @@
+.sidebar {
+  background: var(--board-background);
+  background-image: url('../../img/background/opacity-05-strip.png');
+  /* Size matching */
+  height: calc(100% + 4rem);
+  /* Match board content + 2rem top + 2rem bottom border */
+  width: calc(4em + calc(2 * var(--sep)));
+
+  /* Positioning */
+  position: absolute;
+  top: -2rem;
+  /* Align with top of board border */
+  right: calc(-4em - 6px - 2rem);
+  /* Flush against the right 2rem border */
+
+  z-index: 2;
+  border: 1px solid var(--sidebar-border);
+  /* Remove left border to look connected if desired, or keep for separation. 
+     User said "connected", but maybe just aligned. Let's keep border for now but flush. */
+  box-sizing: border-box;
+}
+
+.knowledge {
+  background: var(--sidebar-overlay);
+  transform: scale(0.9, 0.99) translate(1px, 0);
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+}
+
+.tile-count {
+  height: calc(var(--h) / 34);
+  padding-left: 1px;
+}
+
+.tile-count game-tile[tile] {
+  display: inline-block;
+  background-size: auto 100%;
+  background-repeat: no-repeat;
+  height: calc(100% - 2px);
+  width: calc(calc(100% - 4px) / 4);
+  min-width: auto;
+  max-width: auto;
+  min-height: auto;
+  max-height: auto;
+  border: none;
+  border-radius: 0;
+}

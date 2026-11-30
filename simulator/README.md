@@ -2,6 +2,8 @@
 
 在 Open Mahjong 根目錄執行 `npm run simulator`，再開啟[本機牌桌](http://127.0.0.1:8766/)。
 
-本目錄包含[牌桌改版補丁](majiang-taiwan.patch)、[視覺辨識標記](majiang-taiwan-visual.css)和[不移動滑鼠的出牌整合](majiang-taiwan-accessibility.mjs)。啟動時會以固定的[上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)套用這份補丁，將產物存到 `.tmp/`。這個流程也供辨識圖集建置使用。
+牌桌的 [HTML、程式、圖像、音效和測試](majiang-taiwan/)與 Open Mahjong 一起提交。執行 `npm run test:simulator` 可測試牌桌。啟動器與辨識圖集建置都直接讀取這個目錄。
 
-本機開發副本放在 `simulator/majiang-taiwan/`，包含自己的 Git 歷史，可用 `npm run simulator -- simulator/majiang-taiwan` 啟動該份程式。Open Mahjong 版控追蹤補丁和整合資源。開發副本和備份留在本機。
+[視覺辨識標記](majiang-taiwan-visual.css)及[不移動滑鼠的出牌整合](majiang-taiwan-accessibility.mjs)由牌桌服務載入。開發其他版本時可把自訂目錄傳給 `npm run simulator`。
+
+來源以 [chymmike 的台灣十六張版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)為基礎，該版本源自 [Pomax 的 Mahjong](https://github.com/Pomax/mahjong)。[原改版補丁](majiang-taiwan.patch)保留作為這次納入前的修改紀錄。

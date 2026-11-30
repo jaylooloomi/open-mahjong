@@ -15,13 +15,14 @@
 
 ## 網頁麻將模擬器
 
-在 Open Mahjong 根目錄執行 `npm run simulator`。準備程式從固定的上游提交重建網頁牌桌，把專案內的補丁套用到 `.tmp/`。來源補丁包含專案的改版歷史所累積的全部變更。
+在 Open Mahjong 根目錄執行 `npm run simulator`。網頁牌桌已作為普通來源目錄納入主專案。準備程式會定位已提交的牌桌，供本機服務和牌面圖集使用。
 
 | 用途 | 路徑 |
 | --- | --- |
-| 追蹤網頁牌桌改動 | [模擬器補丁](../simulator/majiang-taiwan.patch) |
-| 準備指定版本、套用補丁 | [準備程式](../scripts/prepare-majiang-taiwan.mjs) |
+| 開發網頁牌桌 | [模擬器來源](../simulator/majiang-taiwan/) |
+| 查找提交前的修改紀錄 | [原改版補丁](../simulator/majiang-taiwan.patch) |
+| 定位牌桌程式 | [準備程式](../scripts/prepare-majiang-taiwan.mjs) |
 | 啟動牌桌與 Open Mahjong 整合 | [本機服務](../scripts/serve-majiang-taiwan-fixture.mjs) |
 | 重建視覺辨識的牌面圖集 | [圖集建置](../scripts/build-majiang-taiwan-atlas.mjs) |
 
-本機完整開發副本位於 `simulator/majiang-taiwan/`。原本在 Open Mahjong 旁邊的工作目錄和 Git 歷史已保留，另有一份壓縮備份在 `output/backups/`。
+日常開發使用 `simulator/majiang-taiwan/`。先前獨立倉庫的完整 Git 歷史和壓縮備份都留在本機備份區。

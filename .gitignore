@@ -3,7 +3,6 @@
 !/doc/.gitkeep
 /output/
 /.tmp/
-/simulator/majiang-taiwan/
 /node_modules/
 *.mp4
 *.mov

@@ -18,6 +18,7 @@
 | 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](scripts/build-vision-profile.mjs)、[`acceptance.mjs`](scripts/acceptance.mjs)、[`fixtures/`](fixtures/) |
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](docs/PHASE2.md#本機播放與驗收) |
+| 用本機牌桌逐手對照畫面辨識與建議 | [第三階段規劃](docs/PHASE3.md) |
 | 依序重跑影片、視窗、疊層與縮放驗收 | `npm run accept:phase2:release -- --help`，詳見[完整驗收命令](docs/PHASE2.md#完整驗收命令) |
 | 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](docs/PHASE2.md#windows-視窗來源) |
 | 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](docs/PHASE2.md#windows-即時面板) |
@@ -237,7 +238,7 @@ node scripts/export-round-evidence.mjs --input "<交付目錄>/video-snapshots.j
 
 牌桌右上角的喇叭可以在這一局隨時切換。聲波表示開啟，叉號表示靜音，驚嘆號表示等待瀏覽器允許播放。開啟時會試播一聲，關閉時會立即靜音，重新進桌也會記得。帶有 `use_sound=false` 的測試網址會以靜音進場，點喇叭即可開聲。
 
-網頁練習桌集中在 [`simulator/`](simulator/README.md)。啟動指令會用 Git 取得指定版本的上游程式、套用補丁，再把結果快取在 `.tmp/`。初次啟動需要網路。重建辨識用的牌面圖集使用同一份準備結果。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
+網頁練習桌的程式、圖片、音效及測試都由 Open Mahjong 追蹤。日常調整在 [`simulator/majiang-taiwan/`](simulator/majiang-taiwan/) 進行。啟動牌桌和重建辨識圖集都直接使用這份程式碼。用 `npm run test:simulator` 執行牌桌測試。 [開發說明](simulator/README.md)
 
 上家打五筒時，「吃」會在桌面動作列展開可用順子，例如 **345筒** 和 **456筒**，並標出五。點框外仍可選。「返回」回到動作列，最右邊的「過」放棄這一次叫牌。可叫牌時牌桌會等候明確選擇。預設你的右手邊是下家，左手邊是上家。上家的牌不能明槓，牌牆最後三張限制吃、碰及明槓。 [神來也行牌禁制](https://www.gamesofa.com/mj/?op=rule_guide&t=1&topic=j)
 

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
+    "test:simulator": "node --test \"simulator/majiang-taiwan/test/*.test.mjs\" simulator/majiang-taiwan/src/js/test/open-mahjong-round-rules.test.mjs",
     "accept": "node scripts/acceptance.mjs",
     "phase2": "node src/phase2/phase2-server.mjs",
     "accept:phase2": "node scripts/phase2-acceptance.mjs",

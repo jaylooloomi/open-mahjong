@@ -1,0 +1,123 @@
+/**
+ * Tile discard animations
+ */
+
+game-tile.discard[from] {
+  position: relative;
+  top: 0;
+  left: 0;
+  transition: top, left;
+}
+
+@keyframes p0-discard { 0% { top: 20em; } 100% { top: 0; } }
+@keyframes left-discard { 0% { left: -20em; } 100% { left: 0; } }
+@keyframes p2-discard { 0% { top: -20em; } 100% { top: 0; } }
+@keyframes right-discard { 0% { left: 20em; } 100% { left: 0; } }
+
+game-tile.discard[from="0"] { animation: p0-discard 0.5s; }
+game-tile.discard[from="2"] { animation: p2-discard 0.5s; }
+:root[data-turn-direction="clockwise"] game-tile.discard[from="1"],
+:root:not([data-turn-direction="clockwise"]) game-tile.discard[from="3"] { animation: left-discard 0.5s; }
+:root[data-turn-direction="clockwise"] game-tile.discard[from="3"],
+:root:not([data-turn-direction="clockwise"]) game-tile.discard[from="1"] { animation: right-discard 0.5s; }
+
+@keyframes fade-out { 0% { opacity: 1; } 66% { opacity: 1; } 100% { opacity: 0; } }
+
+.announcement[data-player] {
+  opacity: 0;
+  background: white;
+  color: var(--announcement-outline);
+  border: 1px solid var(--announcement-outline);
+  box-shadow: 0 0 3px 0 var(--announcement-outline);
+  position: absolute;
+  border-radius: 7px;
+  padding: 0px 5px 2px;
+  font-family: verdana;
+  animation: fade-out 2s;
+  width: var(--ph);
+  text-align: center;
+  z-index: 1000;
+}
+.announcement[data-player="0"] { bottom: var(--ph); right: calc(50% - 2em); }
+.announcement[data-player="2"] { top: var(--ph); right: calc(50% - 2em); }
+:root[data-turn-direction="clockwise"] .announcement[data-player="1"],
+:root:not([data-turn-direction="clockwise"]) .announcement[data-player="3"] { left: var(--ph); top: 50%; }
+:root[data-turn-direction="clockwise"] .announcement[data-player="3"],
+:root:not([data-turn-direction="clockwise"]) .announcement[data-player="1"] { right: var(--ph); top: 50%; }
+
+.claim-options {
+  position: absolute;
+  z-index: 105;
+  inset-inline-start: 50%;
+  bottom: calc(1.5 * var(--ph));
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 1rem);
+  gap: 0.4em;
+  padding: 0.45em;
+  border: 1px solid #bca77b;
+  border-radius: 0.55em;
+  background: #221b1adf;
+  font-family: Helvetica, sans-serif;
+}
+
+.claim-options-heading {
+  flex-basis: 100%;
+  text-align: center;
+  color: #f9e7be;
+}
+
+.claim-feedback {
+  position: absolute;
+  z-index: 106;
+  inset-inline-start: 50%;
+  bottom: calc(1.5 * var(--ph));
+  transform: translateX(-50%);
+  inline-size: max-content;
+  max-inline-size: calc(100% - 1rem);
+  padding: 0.55em 0.8em;
+  border: 1px solid #bca77b;
+  border-radius: 0.55em;
+  background: #221b1aeb;
+  color: #f9e7be;
+  pointer-events: none;
+}
+
+.claim-options button,
+.action-button {
+  min-inline-size: 2.6em;
+  padding: 0.4em 0.6em;
+  border: 1px solid #e7cd93;
+  border-radius: 0.35em;
+  background: #f9e7be;
+  color: #241903;
+  font: inherit;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.claim-options button:disabled {
+  border-color: #777168;
+  background: #423b36;
+  color: #b2a89f;
+}
+
+.claim-options button:focus-visible,
+.action-button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
+.claim-options .chow-sequence {
+  min-inline-size: 4em;
+  min-block-size: 2.75em;
+}
+
+.chow-sequence-incoming {
+  color: #842619;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}

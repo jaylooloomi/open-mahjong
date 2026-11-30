@@ -1,0 +1,31 @@
+.table-status {
+  position: absolute;
+  inset-block-start: -2rem;
+  inset-inline-start: 0.65rem;
+  block-size: 2rem;
+  display: flex;
+  align-items: center;
+  color: var(--cream);
+  font: 600 0.875rem/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.55);
+  pointer-events: none;
+}
+
+.table-status[hidden] {
+  display: none;
+}
+
+/* Stack the wind inside the nameplate to preserve the rack's available width. */
+.player[data-seat-wind]::before {
+  content: var(--seat-win-mark, "") attr(data-name) "\a" attr(data-seat-wind);
+  font: 600 0.8rem/1.1 system-ui, sans-serif;
+  border-radius: 0.4rem;
+  padding: 0.2rem 0.3rem;
+  pointer-events: none;
+}
+
+.player[data-seat-dealer]::before {
+  content: var(--seat-win-mark, "") attr(data-name) "\a" attr(data-seat-wind) " · " attr(data-seat-dealer);
+  border-color: #efc660;
+}

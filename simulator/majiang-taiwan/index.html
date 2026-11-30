@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>台灣麻將</title>
+  <link rel="shortcut icon" type="image/jpeg" href="img/tiles/small/31.jpg">
+  <link rel="stylesheet" href="src/css/base-colors.css">
+  <link rel="stylesheet" href="src/css/colors.css">
+  <link rel="stylesheet" href="src/css/index.css">
+  <script src="src/js/page/tiles-locknum.js" async></script>
+  <script src="src/js/page/play-or-watch.js" type="module"></script>
+  <script src="src/js/page/table-diagnostics.js" type="module"></script>
+</head>
+
+<body>
+  <br> <!-- because in rare cases, padding-top is overkill -->
+
+  <main class="board" tabindex="0">
+    <div class="table-status" lang="zh-Hant" role="status" aria-atomic="true" hidden>
+      <span data-table-round></span>
+    </div>
+    <div class="players">
+      <div class="player" id="0" data-wincount="0" data-score="2000"></div>
+      <div class="player" id="1" data-wincount="0" data-score="2000"></div>
+      <div class="player" id="2" data-wincount="0" data-score="2000"></div>
+      <div class="player" id="3" data-wincount="0" data-score="2000"></div>
+    </div>
+
+    <div class="corner wall data"></div>
+    <div class="table-tools" role="group" aria-label="牌桌工具">
+      <button type="button" class="settings" title="設定" aria-label="設定">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M18.7 9.2 19.0 10.3 21.1 10.6 21.1 13.4 19.0 13.7 18.7 14.8 18.2 15.7 19.5 17.4 17.4 19.5 15.7 18.2 14.8 18.7 13.7 19.0 13.4 21.1 10.6 21.1 10.3 19.0 9.2 18.7 8.3 18.2 6.6 19.5 4.5 17.4 5.8 15.7 5.3 14.8 5.0 13.7 2.9 13.4 2.9 10.6 5.0 10.3 5.3 9.2 5.8 8.3 4.5 6.6 6.6 4.5 8.3 5.8 9.2 5.3 10.3 5.0 10.6 2.9 13.4 2.9 13.7 5.0 14.8 5.3 15.7 5.8 17.4 4.5 19.5 6.6 18.2 8.3Z"/>
+          <circle cx="12" cy="12" r="3.2"/>
+        </svg>
+      </button>
+      <button type="button" class="theming" title="主題" aria-label="主題">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M21 11.5A9 9 0 1 0 12 21c1.6 0 2.7-.9 2.7-2.2 0-1.1-1-1.5-1-2.7 0-1.1.9-2 2-2h2.5c1.6 0 2.8-1 2.8-2.6Z"/>
+          <g fill="currentColor" stroke="none"><circle cx="7.3" cy="11.5" r="1.2"/><circle cx="10.3" cy="7.5" r="1.2"/><circle cx="15" cy="8" r="1.2"/></g>
+        </svg>
+      </button>
+      <button type="button" class="table-sound" data-table-sound data-sound-state="off"
+              aria-pressed="false" aria-label="音效已關閉" title="開啟並試播音效">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path data-sound-icon="on" d="M15 9a4.2 4.2 0 0 1 0 6m3-9a8.4 8.4 0 0 1 0 12"/>
+          <path data-sound-icon="off" d="m16 9 5 6m0-6-5 6"/>
+          <path data-sound-icon="pending" d="M18 8.5v4.5m0 2.9h.01"/>
+        </svg>
+      </button>
+    </div>
+    <div class="discards"></div>
+    <output class="turn-instruction" aria-live="polite"></output>
+    <div class="ready-controls">
+      <button type="button" class="ready-button" aria-pressed="false" hidden>聽牌</button>
+      <button type="button" class="own-kong-button" hidden>槓</button>
+      <span class="ready-status" role="status" hidden></span>
+    </div>
+    <div class="sidebar">
+      <div class="knowledge"></div>
+    </div>
+
+    <section class="ready-waits" lang="zh-Hant" aria-label="聽張" aria-live="polite" hidden>
+      <span class="ready-waits-label"></span>
+      <div class="ready-waits-tiles"></div>
+    </section>
+    <div class="hidden modal"></div>
+  </main>
+
+  <footer>
+    <button type="button" id="export-table-log">下載本機牌局日誌</button>
+    台灣十六張改版：<strong>Mike Chen</strong> ｜
+    開源原作：<a target="_blank" nofollow href="https://mastodon.social/@TheRealPomax">Pomax</a> ｜
+    台灣麻將改版
+  </footer>
+
+  <section id="tutorial" style="display: none">
+    <h1><a href="#tutorial">This is a programming tutorial.</a></h1>
+
+    <p>
+      This is a fully functional implementation of the game of mahjong,
+      with competitive computer players, made for two reasons. The first
+      being that I like mahjong and I wanted to be able to play it on
+      a computer without having to install any software for that, and
+      the second being that it's a great example by which to explain how
+      to go about writing software that isn't trivial. We've all seen
+      tutorials for writing a "todo app", or "a single web page", but
+      those aren't things you'd actually want to write if you were to
+      make something: they're simple toy exercises to show off "how
+      easily you can make something". The problem is that tutorials
+      like this gloss over the fact that actually making something rather
+      than doing a simple exercise isn't easy. Writing software is hard.
+    </p>
+
+    <p>
+      And because it's hard, being told that it's easy also makes it
+      really easy to forget to plan for hardship: once you find something
+      you <em>actually</em> want to do, you soon discover that just
+      following the same methodology of that easy, toy implementation
+      makes you run into all kinds of obstacles, and if you're not
+      careful, or you don't have someone to help you get on track,
+      that thing you wanted to make just grinds to a halt before it
+      gets abandoned altogether. Tutorials don't teach you how to
+      plan for work you know is going to take more than a few days
+      to get done, so what if there was a tutorial that did? A
+      tutorial that covered the space <em>between</em> toy problems
+      and product programming as a day job? That's where this comes in.
+    </p>
+
+    <p style="display: none">
+      And not just because of the amount of code involved, it's also
+      because you need to understand how much you can break up the work,
+      when to recognise you're going too many different things, and
+      when to abandon something that just doens't seem to want to work
+      so that you can try a different approach. Programming is hard,
+      you're going to fail at <em>some</em> point, and it would be super
+      nice if there was a tutorial that didn't just tell you want to do,
+      but also told you what failure looks like, so you can spot it,
+      and maybe even avoid it.
+    </p>
+
+    <p>
+      The game you can play, above, took about two months to write in
+      my spare time, and I'm going to assume you'll be doing the same,
+      because you probably already have a job, or you're attending school,
+      and you don't have the luxury of spending 16 hours a day on personal
+      projects. So: if you want to learn to program something non-trivial,
+      and you understand that this means you'll probably be working on it
+      for a couple of weeks, or even a month or two: this might just be
+      the tutorial for you.
+    </p>
+
+    <p>
+      Of course, if you just came here to <em>play</em> mahjong, then
+      as an added bonus, you can! Keep reading for an explanation of
+      how mahjong works, and specifically which rule set and scoring
+      system this particular implementation of mahjong supports.
+    </p>
+  </section>
+
+</body>
+
+</html>

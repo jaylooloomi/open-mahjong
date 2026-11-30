@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { majiangTaiwanAtlasPath, majiangTaiwanSignatureSize, sampleRenderedMajiangTaiwanTile } from '../src/phase1/majiang-taiwan-tiles.mjs';
-import { prepareMajiangTaiwan } from './prepare-majiang-taiwan.mjs';
+import { majiangTaiwanGameDirectory, prepareMajiangTaiwan } from './prepare-majiang-taiwan.mjs';
 
 const { values } = parseArgs({ options: { 'game-dir': { type: 'string' }, output: { type: 'string' } } });
 const gameDir = values['game-dir'] ? resolve(values['game-dir']) : await prepareMajiangTaiwan();
@@ -115,7 +115,10 @@ const [{ stdout: revision }, { stdout: samples }, renderedSignatures] = await Pr
   captureRenderedSignatures(),
 ]);
 const signatures = Object.fromEntries(JSON.parse(samples).map((value, index) => [faceNames[index], value]));
-const atlas = { source: `chymmike/majiang-taiwan@${revision.trim()}:img/tiles/small`, width, height, signatures, renderedSignatures };
+const source = gameDir === majiangTaiwanGameDirectory
+  ? `open-mahjong@${revision.trim()}:simulator/majiang-taiwan/img/tiles/small`
+  : `majiang-taiwan@${revision.trim()}:img/tiles/small`;
+const atlas = { source, width, height, signatures, renderedSignatures };
 await mkdir(dirname(output), { recursive: true });
 const pending = `${output}.${randomUUID()}.tmp`;
 try {
