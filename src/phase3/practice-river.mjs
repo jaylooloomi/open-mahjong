@@ -60,7 +60,8 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
         const flight = raw?.count === count + 1 && raw.aligned === count ? raw :
           (activeSeat && findFlight?.(activeSeat, [count + 1, count].filter(Boolean), river)) || raw;
         if (flight) {
-          if (flight.count === count + 1 && flight.aligned === count) {
+          if (flight.count === count + 1 && (flight.aligned === count ||
+              count >= 3 && flight.aligned === count - 1 && flight.tailAnchored)) {
             // A witnessed flight can survive a short interval without a
             // settled frame, including when the next discard shifts the grid.
             river.push({ tile: flight.tile, position: flight.position });

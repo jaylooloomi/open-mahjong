@@ -122,6 +122,24 @@ function riverTileSurface(frame, rect) {
   }).length >= 4);
 }
 
+function visibleWhiteDragon(frame, rect) {
+  // A passing call announcement can cover the lower half while both thick
+  // blue rails and the top join of this tile's unique outline remain visible.
+  const rgb = (u, v) => {
+    const i = byteIndex(frame, Math.floor(rect.x + u * rect.width), Math.floor(rect.y + v * rect.height));
+    return [frame.rgb[i], frame.rgb[i + 1], frame.rgb[i + 2]];
+  };
+  const blue = (u, v) => {
+    const [r, g, b] = rgb(u, v);
+    return b >= 81 && b - r >= 34 && b - g >= 23;
+  };
+  const bridge = [0.158, 0.181, 0.207].some(v => [0.25, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.79, 0.83]
+    .filter(u => blue(u, v)).length >= 8);
+  const rails = [0.271, 0.323, 0.373, 0.423, 0.459].filter(v =>
+    blue(0.265, v) && blue(0.845, v) && [0.46, 0.56, 0.66].every(u => Math.min(...rgb(u, v)) >= 215)).length;
+  return bridge && rails >= 4;
+}
+
 function riverFace(frame, bounds, matchTile, stable = false) {
   const direct = matchTile(frame, bounds);
   if (direct?.tile) return direct.tile;
@@ -138,7 +156,8 @@ function riverFace(frame, bounds, matchTile, stable = false) {
         width: bounds.width + dw * scale, height: bounds.height + dw * scale });
       return match?.tile && match.error <= 12 ? [match.tile] : [];
     });
-  return precise.length >= 2 && precise.every(tile => tile === precise[0]) ? precise[0] : null;
+  if (precise.length >= 2 && precise.every(tile => tile === precise[0])) return precise[0];
+  return visibleWhiteDragon(frame, bounds) ? 'P' : null;
 }
 
 function locateRiverGrid(frame, board, detections, matchTile) {
@@ -186,6 +205,8 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
     const aligned = preceding.filter((slot, index) => riverTileBody(frame, slot) ||
       prior[index]?.tile && riverTileSurface(frame, slot) && riverFace(frame, slot, matchTile, true) === prior[index].tile).length;
     if (preceding.length && aligned < Math.ceil(preceding.length * (position === 'left' ? 0.62 : 0.80))) continue;
+    const previousTail = prior[preceding.length - 1]?.tile;
+    const tailAnchored = Boolean(previousTail && riverFace(frame, preceding.at(-1), matchTile, true) === previousTail);
     const alreadyPlaced = bounds => preceding.some(slot =>
       Math.abs(slot.x - bounds.x) < 5 * scale && Math.abs(slot.y - bounds.y) < 5 * scale);
     const contours = detections.filter(({ bounds, tile }) => {
@@ -194,7 +215,7 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
       return tile && along > 7 * scale && Math.abs(across) < 5 * scale && !alreadyPlaced(bounds);
     });
     if (contours.length === 1) {
-      all.push({ tile: contours[0].tile, position, count, aligned });
+      all.push({ tile: contours[0].tile, position, count, aligned, tailAnchored });
       continue;
     }
     if (contours.length > 1) continue;
@@ -208,8 +229,8 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
       const tile = riverFace(frame, bounds, matchTile);
       if (tile) fits.push({ tile, distance });
     }
-    if (fits.length && fits.every(fit => fit.tile === fits[0].tile && Math.abs(fit.distance - fits[0].distance) < 5)) {
-      all.push({ tile: fits[0].tile, position, count, aligned });
+    if (fits.length && fits.every(fit => fit.tile === fits[0].tile && Math.abs(fit.distance - fits[0].distance) <= 8)) {
+      all.push({ tile: fits[0].tile, position, count, aligned, tailAnchored });
     }
   }
   all.sort((a, b) => b.aligned - a.aligned);

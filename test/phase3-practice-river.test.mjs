@@ -33,6 +33,21 @@ test('a 43-tile river follows the simulator flex layout with 21, 20 and 2 cards'
   assert.deepEqual(read.settled, Array(43).fill('2m'));
 });
 
+test('reads the white-dragon top join and both rails while a call plaque covers its lower art', () => {
+  const frame = { ...board, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
+  const bounds = practiceRiverSlots(board, 1)[0];
+  tile(frame, bounds, [249, 246, 240]);
+  const { x, y } = bounds;
+  const blue = [6, 26, 160];
+  paint(frame, x + 6, y + 6, 18, 3, blue);
+  paint(frame, x + 6, y + 7, 4, 12, blue);
+  paint(frame, x + 22, y + 7, 3, 12, blue);
+  paint(frame, x - 2, y + 20, 55, 23, [240, 238, 222]);
+  assert.deepEqual(readPracticeRiver(frame, board, () => null).settled, ['P']);
+  paint(frame, x + 22, y + 9, 3, 11, [249, 246, 240]);
+  assert.ok(!readPracticeRiver(frame, board, () => null).settled?.includes('P'));
+});
+
 test('a continued active nameplate attributes only a single visible append with nearby observations', () => {
   const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }));
   const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
@@ -60,4 +75,18 @@ test('a flight remains attributed when another discard recenters the river befor
   assert.deepEqual(see(partiallyPainted, 200, 'left').animation, { tile: 'P', position: 'left' });
   const finished = see({ tiles: [{ tile: 'N', bounds: previous }, { tile: 'P', bounds: next }], settled: ['N', 'P'] }, 260, 'bottom');
   assert.deepEqual(finished.ordered, [{ tile: 'N', position: 'top' }, { tile: 'P', position: 'left' }]);
+});
+
+test('a small overlap does not lose one flight when the earlier tail has a visible matching face', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  // Existing cold-joined tiles remain unattributed. Only freshly observed
+  // flights enter the ledger even when their final placement is not sampled.
+  see({ tiles: [], settled: ['S', '4s', '3m'] }, 10, 'top');
+  const fly = (position, tile, count, aligned, tailAnchored) => ({ tiles: [], settled: null,
+    findFlight: () => ({ position, tile, count, aligned, tailAnchored }) });
+  see(fly('top', 'N', 4, 3, true), 75, 'top');
+  see(fly('left', '1m', 5, 3, true), 180, 'left');
+  const final = see({ tiles: [], settled: ['S', '4s', '3m', 'N', '1m'] }, 260, 'bottom');
+  assert.deepEqual(final.partialOrdered.map(slot => slot.position), [null, null, null, 'top', 'left']);
 });
