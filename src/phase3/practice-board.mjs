@@ -1,4 +1,6 @@
-import { matchMajiangTaiwanTile, readMajiangTaiwanRack } from '../phase1/majiang-taiwan-tiles.mjs';
+import { readFileSync } from 'node:fs';
+import { majiangTaiwanAtlasPath, majiangTaiwanSignatureSize, matchMajiangTaiwanTile, readMajiangTaiwanRack,
+  sampleRenderedMajiangTaiwanTile } from '../phase1/majiang-taiwan-tiles.mjs';
 
 const tableSize = 784;
 const seatNameplates = {
@@ -160,6 +162,70 @@ function visibleWhiteDragon(frame, rect) {
   return bridge && rails >= 4;
 }
 
+function showsCallPlaque(frame, rect) {
+  const x0 = Math.ceil(rect.x), right = Math.floor(rect.x + rect.width);
+  const y0 = Math.ceil(rect.y + rect.height * 0.48), bottom = Math.floor(rect.y + rect.height * 0.68);
+  if (x0 < 0 || right >= frame.width || y0 < 0 || bottom + 2 >= frame.height) return false;
+  for (let y = y0; y <= bottom; y++) {
+    let run = 0;
+    for (let x = x0; x <= right; x++) {
+      const i = byteIndex(frame, x, y), fill = i + frame.width * 6;
+      const r = frame.rgb[i], g = frame.rgb[i + 1], b = frame.rgb[i + 2];
+      const purple = r >= 43 && g <= 40 && r - g >= 20 && b - g >= 20 && Math.abs(r - b) <= 35;
+      const white = Math.min(frame.rgb[fill], frame.rgb[fill + 1], frame.rgb[fill + 2]) >= 242;
+      run = purple && white ? run + 1 : 0;
+      if (run >= rect.width * 0.45) return true;
+    }
+  }
+  return false;
+}
+
+export function createPracticeRiverUpperFaceMatcher(atlas) {
+  const { width, height } = majiangTaiwanSignatureSize;
+  if (atlas.width !== width || atlas.height !== height) return () => null;
+  const cutoffs = [width * 4 * 3, width * 5 * 3];
+  const signatures = Object.entries(atlas.signatures).map(([tile, base]) => ({ tile, samples:
+    [base, ...(atlas.renderedSignatures?.[tile] ?? [])].map(value => Buffer.from(value, 'base64')) }));
+  if (signatures.length < 2 || signatures.some(item => item.samples.some(value => value.length !== width * height * 3))) return () => null;
+  function identify(observed, end) {
+    function difference(sample) {
+      let difference = 0;
+      for (let i = 0; i < end; i++) difference += Math.abs(sample[i] - observed[i]);
+      return difference / end;
+    }
+    const [first, second] = signatures.map(({ tile, samples }) => ({ tile, error: Math.min(...samples.map(difference)) }))
+      .sort((a, b) => a.error - b.error);
+    return first.error <= 10.5 && second.error - first.error >= 4 && !first.tile.startsWith('flower-') ? first.tile : null;
+  }
+  return (frame, rect) => {
+    if (!showsCallPlaque(frame, rect)) return null;
+    // Only the atlas rows safely above the visible plaque are evidence.
+    // Require the same high-margin face with both prefix lengths and over
+    // at least two measured subpixel phases before using the partial read.
+    const scale = rect.width / riverWidth;
+    const votes = [-0.4, 0, 0.4].flatMap(dy => {
+      const observed = Buffer.from(sampleRenderedMajiangTaiwanTile(frame, { ...rect, y: rect.y + dy * scale }), 'base64');
+      const [short, long] = cutoffs.map(end => identify(observed, end));
+      return short && short === long ? [short] : [];
+    });
+    return votes.length >= 2 && votes.every(tile => tile === votes[0]) ? votes[0] : null;
+  };
+}
+
+let upperFaceMatcher;
+function matchCoveredRiverFace(frame, rect) {
+  if (upperFaceMatcher === undefined) {
+    if (!showsCallPlaque(frame, rect)) return null;
+    try {
+      upperFaceMatcher = createPracticeRiverUpperFaceMatcher(JSON.parse(readFileSync(majiangTaiwanAtlasPath, 'utf8')));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      upperFaceMatcher = null;
+    }
+  }
+  return upperFaceMatcher?.(frame, rect) ?? null;
+}
+
 function riverFace(frame, bounds, matchTile, stable = false) {
   const direct = matchTile(frame, bounds);
   if (direct?.tile) return direct.tile;
@@ -177,7 +243,7 @@ function riverFace(frame, bounds, matchTile, stable = false) {
       return match?.tile && match.error <= 12 ? [match.tile] : [];
     });
   if (precise.length >= 2 && precise.every(tile => tile === precise[0])) return precise[0];
-  return visibleWhiteDragon(frame, bounds) ? 'P' : null;
+  return visibleWhiteDragon(frame, bounds) ? 'P' : matchCoveredRiverFace(frame, bounds);
 }
 
 function locateRiverGrid(frame, board, detections, matchTile) {
