@@ -6,12 +6,12 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { majiangTaiwanAtlasPath, majiangTaiwanSignatureSize, sampleRenderedMajiangTaiwanTile } from '../src/phase1/majiang-taiwan-tiles.mjs';
+import { prepareMajiangTaiwan } from './prepare-majiang-taiwan.mjs';
 
 const { values } = parseArgs({ options: { 'game-dir': { type: 'string' }, output: { type: 'string' } } });
-const gameDir = resolve(values['game-dir'] ?? fileURLToPath(new URL('../../majiang-taiwan/', import.meta.url)));
+const gameDir = values['game-dir'] ? resolve(values['game-dir']) : await prepareMajiangTaiwan();
 const output = resolve(values.output ?? majiangTaiwanAtlasPath);
 const windows = process.platform === 'win32';
 const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files';

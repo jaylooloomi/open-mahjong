@@ -40,7 +40,7 @@ const executablePath = process.env.OPEN_MAHJONG_BROWSER || join(process.env.Prog
 const url = new URL(`http://127.0.0.1:${port}/`);
 url.search = new URLSearchParams({ seed: String(seed), turn_direction: 'counterclockwise', use_sound: 'false', pause_on_blur: 'false', show_bot_suggestion: 'false',
   play_interval: '440', claim_interval: '1050', bot_delay_before_discard_ends: '200' });
-const css = await readFile(new URL('../fixtures/majiang-taiwan-visual.css', import.meta.url), 'utf8');
+const css = await readFile(new URL('../simulator/majiang-taiwan-visual.css', import.meta.url), 'utf8');
 const title = `Open Mahjong local Canvas fixture ${process.pid} ${Date.now()}`;
 const seatNames = ['bottom', 'right', 'top', 'left'];
 const faces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, i) => `${i + 1}${suit}`)).concat([...`ESWNFCP`]);

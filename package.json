@@ -12,6 +12,7 @@
     "accept:phase2:window": "node scripts/verify-windows-source.mjs",
     "accept:phase2:picker": "node scripts/verify-windows-picker.mjs",
     "accept:phase2:canvas": "node scripts/verify-windows-canvas.mjs",
-    "phase2:dashboard": "node scripts/phase2-windows-dashboard.mjs"
+    "phase2:dashboard": "node scripts/phase2-windows-dashboard.mjs",
+    "simulator": "node scripts/serve-majiang-taiwan-fixture.mjs"
   }
 }

@@ -11,7 +11,7 @@
 | 在 Windows 雙擊啟動視窗分析 | [`Open-Mahjong.cmd`](Open-Mahjong.cmd)，框選牌桌後會開啟分析面板 |
 | 查看即時牌局事件 | Windows 面板左下角按時間更新輪次、捨牌和可見證據 |
 | 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
-| 開啟十六張網頁練習桌 | `node scripts/serve-majiang-taiwan-fixture.mjs`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
+| 開啟十六張網頁練習桌 | `npm run simulator`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
 | 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](deliver-round-clip.mjs)、[`export-round-events.mjs`](export-round-events.mjs)、[`render-round-flow.mjs`](render-round-flow.mjs) |
 | 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](catalog-cli.mjs)、[`teach.mjs`](teach.mjs)、[`deliver-study.mjs`](deliver-study.mjs) |
@@ -22,10 +22,11 @@
 | 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](PHASE2.md#windows-視窗來源) |
 | 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](PHASE2.md#windows-即時面板) |
 | 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
+| 查閱舊分支整合與模擬器管理方式 | [分支整合紀錄](docs/branch-integration.md) |
 
-### 目錄整理計畫
+### 目錄結構
 
-以下是已採用的目錄結構。根目錄保留專案文件、Git 與 npm 設定，以及相容的公開命令入口。
+根目錄保留專案文件、Git 與 npm 設定、Windows 啟動器，以及 README 和第二階段規格裡的命令入口。細項牌面校準、分析及驗收命令在 `scripts/`，原轉接檔集中於 `scripts/legacy/`。若以前從根目錄執行個別校準指令（例如 `node build-top-meld-profile.mjs`），改用 `node scripts/build-top-meld-profile.mjs`，參數相同。
 
 ```text
 open-mahjong/
@@ -39,7 +40,9 @@ open-mahjong/
 │   └── windows/          # Windows 即時牌桌預覽、候選與點牌控制
 ├── scripts/             # CLI、模板建置與自動驗收命令
 ├── test/                # 單元、整合及瀏覽器測試
-├── fixtures/            # 可提交的小型基準 JSON 與合成範例
+├── fixtures/            # 小型基準資料與測試範例
+├── simulator/           # 十六張網頁練習桌與整合資源
+├── docs/                # 專案維護與分支整合紀錄
 ├── doc/                 # 本機來源影片、圖片、教材 PDF
 ├── output/              # 本機驗收報告、匯出 JSON 和回放產物
 └── .tmp/                # 本機外部原始碼、辨識設定及暫存檔
@@ -224,7 +227,7 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 整合驗收使用本機影片、合成局面及受控 Chrome Canvas。各項使用情境和正式網頁牌桌的後續範圍見[第二階段規格與驗收](PHASE2.md)。
 ## 本機十六張練習桌
 
-在專案根目錄執行 `node scripts/serve-majiang-taiwan-fixture.mjs`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。
+在 Open Mahjong 根目錄執行 `npm run simulator`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。原本的 `node scripts/serve-majiang-taiwan-fixture.mjs` 指令也能使用。
 
 牌桌右上角的齒輪開啟「設定」，調色盤開啟「主題」。兩個工具在歡迎頁和「準備好了嗎？」都能開，關閉後會回到原畫面。準備列裡的提示與「開始」按鈕並排，按 Enter 也能開始。
 
@@ -234,7 +237,7 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 
 牌桌右上角的喇叭可以在這一局隨時切換。聲波表示開啟，叉號表示靜音，驚嘆號表示等待瀏覽器允許播放。開啟時會試播一聲，關閉時會立即靜音，重新進桌也會記得。帶有 `use_sound=false` 的測試網址會以靜音進場，點喇叭即可開聲。
 
-啟動指令會用 Git 取得指定版本的 `chymmike/majiang-taiwan`，套用本專案的變更並快取在 `.tmp/`。初次啟動需要網路。已有修改中的遊戲 checkout 時，可用 `node scripts/serve-majiang-taiwan-fixture.mjs ../majiang-taiwan` 測試那一份。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
+網頁練習桌集中在 [`simulator/`](simulator/README.md)。啟動指令會用 Git 取得指定版本的上游程式、套用補丁，再把結果快取在 `.tmp/`。初次啟動需要網路。重建辨識用的牌面圖集使用同一份準備結果。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
 
 上家打五筒時，「吃」會在桌面動作列展開可用順子，例如 **345筒** 和 **456筒**，並標出五。點框外仍可選。「返回」回到動作列，最右邊的「過」放棄這一次叫牌。可叫牌時牌桌會等候明確選擇。預設你的右手邊是下家，左手邊是上家。上家的牌不能明槓，牌牆最後三張限制吃、碰及明槓。 [神來也行牌禁制](https://www.gamesofa.com/mj/?op=rule_guide&t=1&topic=j)
 

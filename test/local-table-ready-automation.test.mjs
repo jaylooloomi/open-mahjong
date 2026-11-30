@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const script = await readFile(new URL('../fixtures/majiang-taiwan-accessibility.mjs', import.meta.url), 'utf8');
+const script = await readFile(new URL('../simulator/majiang-taiwan-accessibility.mjs', import.meta.url), 'utf8');
 
 function practiceTable() {
   const toggle = new EventTarget();

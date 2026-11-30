@@ -15,8 +15,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const gameRoot = checkout ? await realpath(checkout) : await prepareMajiangTaiwan();
 const fixturePrefix = '/_open-mahjong';
 const cssPath = `${fixturePrefix}/visual.css`;
-const css = new URL('../fixtures/majiang-taiwan-visual.css', import.meta.url);
-const accessibleClient = new URL('../fixtures/majiang-taiwan-accessibility.mjs', import.meta.url);
+const css = new URL('../simulator/majiang-taiwan-visual.css', import.meta.url);
+const accessibleClient = new URL('../simulator/majiang-taiwan-accessibility.mjs', import.meta.url);
 const journal = createTableJournal(fileURLToPath(new URL('../output/local-table-logs/', import.meta.url)));
 const marks = ['origin', 'corner', 'eligibility', 'active', 'result'].map(name =>
   `<span class="open-fixture-mark open-fixture-${name}" aria-hidden="true"></span>`).join('\n');
