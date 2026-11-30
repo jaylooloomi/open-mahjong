@@ -393,7 +393,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
 +  text-underline-offset: 0.18em;
 +}
 diff --git a/src/css/board.css b/src/css/board.css
-index bde65c1fbe596c1e3627addd1f2cfafd5933b098..ee88942b65c77070766863ab3e63f3a5b3dc5bb2 100644
+index bde65c1fbe596c1e3627addd1f2cfafd5933b098..34417557b9cbed5767a26b39732e0fa0ddf662b9 100644
 --- a/src/css/board.css
 +++ b/src/css/board.css
 @@ -23,6 +23,17 @@
@@ -414,7 +414,7 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..ee88942b65c77070766863ab3e63f3a5
  .board .corner {
    position: absolute;
    width: 7.5rem;
-@@ -44,16 +55,178 @@
+@@ -44,16 +55,184 @@
    top: calc(var(--ph) * 1.5);
  }
  
@@ -517,12 +517,18 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..ee88942b65c77070766863ab3e63f3a5
 +  bottom: calc(1.5 * var(--ph) + 0.5rem);
 +}
 +
-+.board :is(.ready-button, .own-kong-button, .ready-status) {
++.board :is(.ready-button, .own-kong-button) {
 +  padding: 0.35rem 0.6rem;
 +  border: 1px solid #ffda75;
 +  border-radius: 0.35rem;
 +  color: #fff4c8;
 +  background: #25390d;
++}
++
++.board .ready-status {
++  color: #fff9e8;
++  line-height: 1.4;
++  font-variant-numeric: tabular-nums;
 +}
 +
 +.board :is(.ready-button, .own-kong-button) { cursor: pointer; }
@@ -605,13 +611,14 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..ee88942b65c77070766863ab3e63f3a5
 +  margin: 0;
 +}
 diff --git a/src/css/index.css b/src/css/index.css
-index 88f1560f6ed153773a66a26bf1f5f61da8d85018..fe98a75ae71aaf65cffe154c95bc682c0af89812 100644
+index 88f1560f6ed153773a66a26bf1f5f61da8d85018..6fec19de59960fa8b7efbc11ed61a8b80dfd41a6 100644
 --- a/src/css/index.css
 +++ b/src/css/index.css
-@@ -8,3 +8,17 @@
+@@ -8,3 +8,18 @@
  @import url("./players.css");
  @import url("./tracking.css");
  @import url("./animations.css");
++@import url("./table-themes.css");
 +
 +.turn-instruction {
 +  position: absolute;
@@ -627,7 +634,7 @@ index 88f1560f6ed153773a66a26bf1f5f61da8d85018..fe98a75ae71aaf65cffe154c95bc682c
 +}
 +.turn-instruction:empty { display: none; }
 diff --git a/src/css/modal.css b/src/css/modal.css
-index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..9c056a7f142c046ae82b7740c74af17ddcaf21a9 100644
+index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d8783850256ffeb 100644
 --- a/src/css/modal.css
 +++ b/src/css/modal.css
 @@ -14,7 +14,12 @@
@@ -858,12 +865,239 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..9c056a7f142c046ae82b7740c74af17d
  
  form table tr th:first-child {
      text-align: left;
-@@ -229,4 +405,4 @@ form table tr th:last-child {
+@@ -229,4 +405,231 @@ form table tr th:last-child {
  form table tr td:last-child {
    text-align: left;
    padding-left: 2em;
 -}
 \ No newline at end of file
++}
++
++/* Table preferences share the palette, typography and controls of the playing surface. */
++.modal:has(> :is(.settings, .table-theme-picker, .choice-panel):last-child) {
++  --options-surface: #1b292b;
++  --options-ink: #faf5e9;
++  --options-muted: #b5c6bf;
++  --options-gold: #f4d496;
++  --options-line: #485955;
++  --options-field: #243632;
++  inset: 0;
++  padding: .8rem;
++  background: rgb(11 21 20 / 64%);
++}
++
++.modal .panel:is(.settings, .table-theme-picker, .choice-panel) {
++  box-sizing: border-box;
++  display: flex;
++  flex-direction: column;
++  gap: .65rem;
++  width: min(100%, 31rem);
++  max-height: min(100%, calc(100dvh - 1.75rem));
++  padding: 1.1rem 1.25rem;
++  overflow: auto;
++  border: 1px solid var(--options-line);
++  border-radius: 1rem;
++  color-scheme: dark;
++  color: var(--options-ink);
++  background: var(--options-surface);
++  box-shadow: 0 1rem 3.5rem #08130fa6;
++  font: 0.9rem/1.45 system-ui, sans-serif;
++  text-align: start;
++  scrollbar-color: var(--options-line) var(--options-surface);
++}
++
++.modal .panel:is(.settings, .table-theme-picker, .choice-panel) :is(.settings-heading, h3, h1) {
++  margin: 0;
++  font: 650 1.3rem/1.3 system-ui, sans-serif;
++  text-align: start;
++}
++
++.modal .settings p.settings-intro {
++  margin: -.35rem 0 .2rem;
++  color: var(--options-muted);
++  font: inherit;
++  font-size: .83rem;
++  text-align: start;
++  text-indent: 0;
++}
++
++.settings-form {
++  display: flex;
++  flex-direction: column;
++  min-height: 0;
++  gap: .8rem;
++}
++
++.settings-groups {
++  display: grid;
++  gap: .9rem;
++  min-height: 0;
++  overflow: auto;
++  scrollbar-gutter: stable;
++  padding: .2rem .25rem .3rem .1rem;
++}
++
++.settings-group {
++  min-inline-size: 0;
++  margin: 0;
++  border: 0;
++  padding: 0;
++}
++
++.settings-group-title {
++  margin: 0 0 .25rem;
++  padding: 0;
++  color: var(--options-gold);
++  font-size: .82rem;
++  font-weight: 650;
++}
++
++.settings-field {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(8rem, 45%);
++  align-items: center;
++  gap: .8rem;
++  padding-block: .3rem;
++}
++
++.settings-field + .settings-field {
++  border-top: 1px solid rgb(181 198 191 / .12);
++}
++
++.settings-control {
++  box-sizing: border-box;
++  min-width: 0;
++  width: 100%;
++  height: 2.25rem;
++  border: 1px solid var(--options-line);
++  border-radius: .45rem;
++  padding-inline: .65rem;
++  background-color: var(--options-field);
++  color: var(--options-ink);
++  font: inherit;
++  font-variant-numeric: tabular-nums;
++}
++
++select.settings-control {
++  appearance: none;
++  cursor: pointer;
++  padding-inline-end: 1.75rem;
++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none' stroke='%23d0dbd4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
++  background-repeat: no-repeat;
++  background-position: right .55rem center;
++}
++
++.settings-control:hover {
++  border-color: #879b91;
++}
++
++.settings-actions {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: .4rem;
++  padding-top: .75rem;
++  border-top: 1px solid var(--options-line);
++}
++
++.modal .panel .settings-actions button,
++.modal .panel.table-theme-picker .table-theme-close {
++  box-sizing: border-box;
++  margin: 0;
++  width: auto;
++  height: auto;
++  min-height: 2.35rem;
++  border: 1px solid var(--options-line);
++  border-radius: .5rem;
++  padding: .4rem .75rem;
++  background: var(--options-field);
++  color: var(--options-ink);
++  font: 600 .85rem/1.35 system-ui, sans-serif;
++  cursor: pointer;
++}
++
++.modal .panel .settings-actions .settings-reset {
++  margin-inline-end: auto;
++  color: var(--options-muted);
++  background: transparent;
++}
++
++.modal .panel .settings-actions .settings-apply,
++.modal .panel.table-theme-picker .table-theme-close {
++  background: var(--options-gold);
++  color: #25271d;
++  border-color: var(--options-gold);
++}
++
++.modal .panel.table-theme-picker .table-theme-close {
++  align-self: end;
++  min-width: 5rem;
++}
++
++.modal .panel .settings-actions button:hover,
++.modal .panel.table-theme-picker .table-theme-close:hover {
++  filter: brightness(1.12);
++}
++
++.modal .panel.choice-panel {
++  width: min(100%, 23rem);
++}
++
++.modal .panel.choice-panel p {
++  margin: .15rem 0;
++  color: var(--options-muted);
++  font: inherit;
++  text-align: start;
++  text-indent: 0;
++}
++
++.modal .panel.choice-panel > button.action-button {
++  min-height: 2.45rem;
++  margin: 0;
++  padding: .45rem .75rem;
++  border: 1px solid var(--options-line);
++  border-radius: .5rem;
++  background: var(--options-field);
++  color: var(--options-ink);
++  font: 600 .9rem/1.35 system-ui, sans-serif;
++}
++
++.modal .panel.choice-panel > button.action-button:is(:first-of-type, :only-of-type) {
++  border-color: var(--options-gold);
++  background: var(--options-gold);
++  color: #25271d;
++}
++
++.modal .panel.choice-panel > button.action-button:hover {
++  border-color: var(--options-gold);
++}
++
++/* Keep controls legible in a settings panel that was open during an update. */
++.modal .settings :is(input[type=button], input[type=reset], input[type=submit]),
++.modal .settings input::file-selector-button {
++  background: #f4e9d5;
++  color: #272a24;
++}
++
++.modal .settings select.settings-control option {
++  background-color: var(--options-field);
++  color: var(--options-ink);
++}
++
++.modal .panel:is(.settings, .table-theme-picker, .choice-panel) :is(button, input, select):focus-visible {
++  outline: 2px solid var(--options-gold);
++  outline-offset: 2px;
++}
++
++@media (max-width: 49rem), (max-height: 42rem) {
++  .modal:has(> :is(.settings, .table-theme-picker, .choice-panel):last-child) {
++    position: fixed;
++    z-index: 110;
++  }
++}
++
++@media (forced-colors: active) {
++  select.settings-control { appearance: auto; background-image: none; }
 +}
 diff --git a/src/css/players.css b/src/css/players.css
 index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..d0cf1e6ff26a20ec603ba716313722fbc62ea817 100644
@@ -916,6 +1150,197 @@ index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..d0cf1e6ff26a20ec603ba716313722fb
 +
 +:root:not([data-turn-direction="clockwise"]) .player:nth-child(4) {
 +  --seat-offset: calc(-2 * var(--ph));
++}
+diff --git a/src/css/table-themes.css b/src/css/table-themes.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc4d4ed169ecac6d061a5103666f7e256c571d31
+--- /dev/null
++++ b/src/css/table-themes.css
+@@ -0,0 +1,185 @@
++:is(:root[data-table-theme="jade"], [data-theme-choice="jade"]) {
++  --theme-rim: #173b32;
++  --theme-felt-light: #2c6250;
++  --theme-felt-dark: #163d34;
++  --theme-trim: #739a7c;
++  --theme-rack: #d8d9c5;
++  --theme-nameplate: #274c3e;
++  --theme-page: #e0e7de;
++}
++
++:is(:root[data-table-theme="indigo"], [data-theme-choice="indigo"]) {
++  --theme-rim: #1a2a45;
++  --theme-felt-light: #3a5179;
++  --theme-felt-dark: #202e4f;
++  --theme-trim: #7c90b3;
++  --theme-rack: #cfd7e6;
++  --theme-nameplate: #2c4265;
++  --theme-page: #e0e5ed;
++}
++
++:is(:root[data-table-theme="classic"], [data-theme-choice="classic"]) {
++  --theme-rim: var(--green);
++  --theme-felt-light: var(--purple);
++  --theme-felt-dark: var(--purple);
++  --theme-trim: #94aa76;
++  --theme-rack: var(--cream);
++}
++
++/* Preview and playable surface consume the same palette and cloth treatment. */
++:is(:root[data-table-theme], .table-theme-preview) {
++  --theme-cloth: repeating-linear-gradient(0deg, transparent 0 2px, rgb(255 255 255 / 0.025) 2px 3px),
++    repeating-linear-gradient(90deg, transparent 0 2px, rgb(0 0 0 / 0.045) 2px 3px),
++    radial-gradient(ellipse at 48% 34%, var(--theme-felt-light), var(--theme-felt-dark));
++}
++
++/* Keep the panel's stored legacy :root overrides later in the cascade. */
++:root:where([data-table-theme]) {
++  --discard-pause-text-color: #fff8e8;
++  --discard-pause-text-shadow: #101819;
++  --discard-exhausted: rgb(14 23 27 / 0.78);
++  --discard-paused: rgb(14 23 27 / 0.78);
++  --discard-finished: rgb(14 23 27 / 0.78);
++}
++
++:root:where([data-table-theme="classic"]) {
++  --board-text-color: #fff0bf;
++  --board-secondary-text-color: var(--cream);
++}
++
++:root:is([data-table-theme="jade"], [data-table-theme="indigo"]) {
++  --board-background: var(--theme-rim);
++  --board-text-color: #ffe4aa;
++  --board-secondary-text-color: #e0ecdf;
++  --board-shadow: #111a19;
++  --discard-background: var(--theme-felt-dark);
++  --player-background: var(--theme-rack);
++  --player-id-background: var(--theme-nameplate);
++  --player-score-background: #20312d;
++  --player-id-shadow: #142425;
++  --html-background: var(--theme-page);
++  --page-background: #f7f5ec;
++}
++
++:root:is([data-table-theme="jade"], [data-table-theme="indigo"]) .board {
++  background-image: linear-gradient(145deg, rgb(255 255 255 / 0.06), transparent 45%, rgb(0 0 0 / 0.19));
++  box-shadow: 0 0 0 1px var(--theme-trim), 0 0.55rem 1.8rem rgb(18 26 27 / 0.28);
++}
++
++:root:is([data-table-theme="jade"], [data-table-theme="indigo"]) .board .discards {
++  background-image: var(--theme-cloth);
++  background-size: auto;
++  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.13), inset 0 0 1.35rem rgb(0 0 0 / 0.24);
++}
++
++.modal .panel.table-theme-picker .table-theme-choices {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 0.65rem;
++  margin-block: 1rem 1.25rem;
++}
++
++.modal .panel.table-theme-picker button[data-theme-choice] {
++  display: grid;
++  min-inline-size: 0;
++  block-size: auto;
++  gap: 0.6rem;
++  margin: 0;
++  padding: 0.4rem 0.4rem 0.6rem;
++  border: 1px solid var(--options-line, #485955);
++  border-radius: 0.68rem;
++  background: var(--options-field, #243632);
++  color: var(--options-ink, #faf5e9);
++  cursor: pointer;
++  font: 600 0.88rem/1.3 system-ui, sans-serif;
++  text-align: start;
++}
++
++.modal .panel.table-theme-picker button[data-theme-choice]:hover,
++.modal .panel.table-theme-picker button[data-theme-choice][aria-pressed="true"] {
++  border-color: var(--options-gold, #f4d496);
++}
++
++.modal .panel.table-theme-picker button[data-theme-choice][aria-pressed="true"] {
++  box-shadow: inset 0 0 0 1px var(--options-gold, #f4d496);
++}
++
++.modal .panel.table-theme-picker button[data-theme-choice]:focus-visible {
++  outline: 2px solid var(--options-gold, #f4d496);
++  outline-offset: 3px;
++}
++
++.table-theme-preview {
++  display: grid;
++  place-items: center;
++  position: relative;
++  inline-size: 100%;
++  aspect-ratio: 1.5;
++  overflow: hidden;
++  box-sizing: border-box;
++  border: 1px solid var(--theme-trim);
++  border-radius: 0.48rem;
++  background: var(--theme-rim);
++  box-shadow: inset 0 0 0 3px rgb(0 0 0 / 0.23);
++}
++
++.table-theme-preview::before {
++  position: absolute;
++  inset: 18% 11% 17%;
++  content: "";
++  border: 1px solid rgb(0 0 0 / 0.32);
++  border-radius: 0.25rem;
++  background-color: var(--theme-felt-dark);
++  background-image: var(--theme-cloth);
++  box-shadow: inset 0 0 0.45rem rgb(0 0 0 / 0.3), 0 1px rgb(255 255 255 / 0.12);
++}
++
++[data-theme-choice="classic"] .table-theme-preview::before {
++  background-image: url('../../img/background/opacity-05.png');
++  background-size: 100% 100%;
++}
++
++.table-theme-preview::after {
++  position: absolute;
++  inset: 9% 25% auto;
++  block-size: 7%;
++  content: "";
++  border-radius: 2px;
++  background: repeating-linear-gradient(90deg, var(--theme-rack) 0 8%, rgb(0 0 0 / 0.24) 8% 9%);
++  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
++}
++
++.table-theme-preview-tiles {
++  position: relative;
++  display: flex;
++  gap: 0.15rem;
++  transform: translateY(22%);
++}
++
++.table-theme-preview-tiles [tile] {
++  --lw: 1.05rem;
++  --lh: 1.5rem;
++  margin: 0;
++  border: 1px solid #8b8f78;
++  border-radius: 0.18rem;
++  box-shadow: 0 2px rgb(0 0 0 / 0.2);
++}
++
++.table-theme-name {
++  display: flex;
++  justify-content: space-between;
++  gap: 0.18rem;
++  padding-inline: 0.18rem;
++  white-space: normal;
++}
++
++button[aria-pressed="true"] .table-theme-name::after {
++  content: '✓';
++  color: var(--options-gold, #f4d496);
++}
++
++@media (max-width: 420px) {
++  .modal .panel.table-theme-picker .table-theme-choices { gap: 0.35rem; }
++  .modal .panel.table-theme-picker button[data-theme-choice] { padding: 0.3rem; font-size: 0.8rem; }
++  .table-theme-preview-tiles [tile] { --lw: 0.78rem; --lh: 1.1rem; }
 +}
 diff --git a/src/css/windicator.css b/src/css/windicator.css
 index a492a236b81d602f81576f14a4db41eb2c9b9b35..3bb5feefead195eb68983a9ab8bf25ee9f1d2e4e 100644
@@ -4441,6 +4866,23 @@ index d91bdab55fad2f203fabb2330949c38225a2d5a2..6464fbded669ad18c3b1bff28dde6662
 +}
 +
 +export { bindTableSound, playClip, playTableCue };
+diff --git a/src/js/page/modal/colors.js b/src/js/page/modal/colors.js
+index 30a09bab1c613db95280b5e3d33f590bc55dec00..f34fbc0243de5267464815d9e256d9503290d857 100644
+--- a/src/js/page/modal/colors.js
++++ b/src/js/page/modal/colors.js
+@@ -1,10 +1,10 @@
+ import { setStyleSheet } from "../utils.js";
+ 
+ class ColorModal {
+-  constructor(modal) {
++  constructor(modal, loadStored = true) {
+     this.modal = modal;
+     this.overrides = {};
+-    this.loadColorScheme();
++    if (loadStored) this.loadColorScheme();
+     // TODO: update `overrides` based on the localStorage data
+   }
+ 
 diff --git a/src/js/page/modal/hand-result.js b/src/js/page/modal/hand-result.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b8ee35cd2
@@ -4559,9 +5001,18 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 +
 +export { renderHandResult };
 diff --git a/src/js/page/modal/modal.js b/src/js/page/modal/modal.js
-index 76142e8419178c8ec83681b89f1b34ea309184b8..a919dd11d8a9ae729ebd259850b190d04b942e2f 100644
+index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7e6c4338d 100644
 --- a/src/js/page/modal/modal.js
 +++ b/src/js/page/modal/modal.js
+@@ -20,7 +20,7 @@ class Modal {
+     this.choice = new OptionsDialog(this);
+     this.settings = new SettingsModal(this);
+     this.theming = new ThemeModal(this);
+-    this.colors = new ColorModal(this);
++    this.colors = new ColorModal(this, this.theming.usingLegacy);
+     this.scores = new ScoreModal(this);
+   }
+ 
 @@ -39,6 +39,11 @@ class Modal {
      this.modal.classList.add("hidden");
    }
@@ -4899,13 +5350,15 @@ index 0a5ebc296e1b901cf7b7eec105b772101dcc1330..4dace422f562efd3cd9e8217b117d517
      let table = document.createElement('table');
      let data = [
 diff --git a/src/js/page/modal/settings.js b/src/js/page/modal/settings.js
-index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1df807d1fbac68c5f6dffdba3772575a9a248e55 100644
+index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b914b479977 100644
 --- a/src/js/page/modal/settings.js
 +++ b/src/js/page/modal/settings.js
-@@ -1,7 +1,15 @@
+@@ -1,162 +1,207 @@
 -import { config } from "../../../config.js";
-+import { computerSpeedPresets, config, saveComputerTiming, saveOpenHands, saveSoundPreference, saveTurnDirection } from "../../../config.js";
- 
+-
++import {
++  computerSpeedPresets, config, saveComputerTiming, saveOpenHands, saveSoundPreference, saveTurnDirection,
++} from "../../../config.js";
  import { WallHack } from "../../core/game/wall/wall-hack.js";
  
 +const computerSpeedLabels = {
@@ -4915,169 +5368,634 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1df807d1fbac68c5f6dffdba3772575a
 +  slow: "慢速（方便看牌）",
 +  custom: "自訂",
 +};
++const toggleLabels = { true: "開啟", false: "關閉" };
++
++const settingsGroups = [
++  {
++    id: "game", title: "牌局", settings: [
++      { key: "turn_direction", label: "打牌輪序", choices: {
++        counterclockwise: "逆時針（下家在右）",
++        clockwise: "順時針（下家在左）",
++      } },
++      { key: "play_immediately", label: "直接開始遊戲", choices: toggleLabels },
++      { key: "pause_on_blur", label: "切出視窗時暫停", choices: toggleLabels },
++    ],
++  },
++  {
++    id: "display", title: "顯示與聲音", settings: [
++      { key: "show_open_hands", label: "四家攤牌（觀察模式）", choices: toggleLabels },
++      { key: "show_claim_suggestion", label: "標示可吃碰的牌", choices: toggleLabels },
++      { key: "show_bot_suggestion", label: "顯示電腦建議", choices: toggleLabels },
++      { key: "use_sound", label: "音效", choices: toggleLabels },
++    ],
++  },
++  {
++    id: "timing", title: "時間", settings: [
++      { key: "computer_speed", label: "電腦出牌速度", choices: computerSpeedLabels },
++      { key: "play_interval", label: "人機對局每手間隔（毫秒）", min: 0 },
++      { key: "bot_play_delay", label: "觀戰每手間隔（毫秒）", min: 0 },
++      { key: "claim_interval", label: "叫牌等待（毫秒）", min: 0 },
++      { key: "hand_interval", label: "每局間隔（毫秒）", min: 0 },
++      { key: "bot_delay_before_discard_ends", label: "電腦反應延遲（毫秒）", min: 0 },
++    ],
++  },
++  {
++    id: "advanced", title: "進階", settings: [
++      { key: "debug", label: "除錯模式", choices: toggleLabels },
++      { key: "force_draw", label: "模擬上局流局", choices: toggleLabels, debugOnly: true },
++      { key: "write_game_log", label: "結束後產生記錄檔", choices: toggleLabels, debugOnly: true },
++      { key: "seed", label: "亂數種子", debugOnly: true },
++      { key: "bot_chicken_threshold", label: "電腦快速出牌門檻", debugOnly: true },
++      { key: "wall_hack", label: "指定牌山", debugOnly: true },
++    ],
++  },
++];
++
++function restartWith(search) {
++  if (globalThis.location.search === search) globalThis.location.reload();
++  else globalThis.location.search = search;
++}
 +
  class SettingsModal {
    constructor(modal) {
      this.modal = modal;
-@@ -12,7 +20,7 @@ class SettingsModal {
-     panel.innerHTML = `
-       <h3>遊戲設定</h3>
-       <p>
+   }
+ 
+   show() {
+-    let panel = this.modal.makePanel(`settings`);
+-    panel.innerHTML = `
+-      <h3>遊戲設定</h3>
+-      <p>
 -        前三個為遊戲選項，其餘為除錯用。
-+        按下「使用這些設定開始」後會重新開局。
-       </p>
-     `;
-     const options = this.getOptions();
-@@ -26,6 +34,9 @@ class SettingsModal {
+-      </p>
+-    `;
+-    const options = this.getOptions();
+-    const form = this.modal.buildPanelContent(options, true);
+-    form.setAttribute("name", "settings");
+-    form.setAttribute("action", "index.html");
+-    form.setAttribute("method", "GET");
+-    this.addFormControls(panel, form, options);
+-    this.modal.addFooter(panel, "關閉（不儲存）");
+-  }
++    const panel = this.modal.makePanel("settings");
++    const heading = document.createElement("h2");
++    heading.id = "game-settings-heading";
++    heading.className = "settings-heading";
++    heading.textContent = "遊戲設定";
++    heading.tabIndex = -1;
++    panel.setAttribute("role", "dialog");
++    panel.setAttribute("aria-labelledby", heading.id);
  
-   addFormControls(panel, form, options) {
-     const table = form.querySelector(`table`);
-+    const playInterval = form.querySelector(".play_interval");
-+    const botPlayDelay = form.querySelector(".bot_play_delay");
-+    this.bindComputerSpeed(form.querySelector(".computer_speed"), [playInterval, botPlayDelay]);
-     let row = document.createElement(`tr`);
-     row.classList.add(`spacer-1`);
-     row.innerHTML = `
-@@ -40,18 +51,57 @@ class SettingsModal {
+-  addFormControls(panel, form, options) {
+-    const table = form.querySelector(`table`);
+-    let row = document.createElement(`tr`);
+-    row.classList.add(`spacer-1`);
+-    row.innerHTML = `
+-      <td>
+-        <input id="reset" type="reset" value="恢復預設">
+-      </td>
+-      <td>
+-        <input id="ok" type="submit" value="使用這些設定開始">
+-      </td>
+-    `;
+-    table.appendChild(row);
++    const intro = document.createElement("p");
++    intro.className = "settings-intro";
++    intro.textContent = "套用或恢復預設會結束目前的牌局。";
  
-     form.addEventListener(`submit`, (evt) => {
-       evt.preventDefault();
+-    form.addEventListener(`submit`, (evt) => {
+-      evt.preventDefault();
 -      let suffix = options
 -        .filter((e) => e.value != e.default_value)
 -        .map((e) => `${e.key}=${e.value}`)
 -        .join("&");
 -      globalThis.location.search = suffix ? `?${suffix}` : ``;
-+      const direction = form.querySelector(".turn_direction").value;
-+      saveTurnDirection(direction);
-+      saveOpenHands(form.querySelector(".show_open_hands").value === "true");
-+      saveSoundPreference(form.querySelector(".use_sound").value === "true");
-+      saveComputerTiming(playInterval.value, botPlayDelay.value);
-+      const values = new URLSearchParams(options
-+        .filter((entry) => entry.key && entry.key !== "computer_speed" && entry.value != entry.default_value)
-+        .map((entry) => [entry.key, entry.value]));
-+      const search = values.size ? `?${values}` : "";
-+      if (globalThis.location.search === search) globalThis.location.reload();
-+      else globalThis.location.search = search;
++    const form = document.createElement("form");
++    form.name = "settings";
++    form.className = "settings-form";
++    const groups = document.createElement("div");
++    groups.className = "settings-groups";
++    const controls = new Map();
++    for (const { id, title, settings } of settingsGroups) {
++      const group = document.createElement("fieldset");
++      group.className = "settings-group";
++      group.dataset.settingsGroup = id;
++      const legend = document.createElement("legend");
++      legend.className = "settings-group-title";
++      legend.textContent = title;
++      const fields = document.createElement("div");
++      fields.className = "settings-fields";
++      for (const setting of settings) {
++        if (setting.debugOnly && !config.DEBUG) continue;
++        fields.append(this.makeField(setting, controls));
++      }
++      group.append(legend, fields);
++      groups.append(group);
++    }
++
++    const playInterval = controls.get("play_interval");
++    const botPlayDelay = controls.get("bot_play_delay");
++    const speed = controls.get("computer_speed");
++    speed.addEventListener("input", () => {
++      const delay = computerSpeedPresets[speed.value];
++      if (delay === undefined) return;
++      playInterval.value = String(delay);
++      botPlayDelay.value = String(delay);
      });
++    for (const timing of [playInterval, botPlayDelay]) {
++      timing.addEventListener("input", () => { speed.value = "custom"; });
++    }
  
-     let ok = table.querySelector(`#ok`);
-     panel.gainFocus = () => ok.focus();
+-    let ok = table.querySelector(`#ok`);
+-    panel.gainFocus = () => ok.focus();
++    form.addEventListener("submit", event => {
++      event.preventDefault();
++      saveTurnDirection(controls.get("turn_direction").value);
++      saveOpenHands(controls.get("show_open_hands").value === "true");
++      saveSoundPreference(controls.get("use_sound").value === "true");
++      saveComputerTiming(playInterval.value, botPlayDelay.value);
++      const params = new URLSearchParams();
++      for (const { settings } of settingsGroups) {
++        for (const { key } of settings) {
++          if (key === "computer_speed") continue;
++          const configKey = key.toUpperCase();
++          // Keep query options even when their debug controls are not shown.
++          const value = controls.get(key)?.value ?? String(config[configKey]);
++          if (value !== String(config.DEFAULT_CONFIG[configKey])) params.set(key, value);
++        }
++      }
++      restartWith(params.size ? `?${params}` : "");
++    });
  
-     let reset = table.querySelector(`#reset`);
+-    let reset = table.querySelector(`#reset`);
 -    reset.addEventListener("click", (evt) => (globalThis.location.search = ""));
-+    reset.addEventListener("click", (evt) => {
-+      evt.preventDefault();
++    const actions = document.createElement("div");
++    actions.className = "settings-actions";
++    const reset = document.createElement("button");
++    reset.type = "button";
++    reset.id = "reset";
++    reset.className = "settings-reset";
++    reset.textContent = "恢復預設";
++    reset.addEventListener("click", () => {
 +      saveTurnDirection();
 +      saveOpenHands();
 +      saveSoundPreference();
 +      saveComputerTiming();
-+      if (globalThis.location.search) globalThis.location.search = "";
-+      else globalThis.location.reload();
++      restartWith("");
 +    });
-+  }
-+
-+  bindComputerSpeed(select, timings) {
-+    let applyingPreset = false;
-+    select.addEventListener("input", () => {
-+      const delay = computerSpeedPresets[select.value];
-+      if (delay === undefined) return;
-+      applyingPreset = true;
-+      for (const field of timings) {
-+        field.value = String(delay);
-+        field.dispatchEvent(new Event("input"));
-+      }
-+      applyingPreset = false;
++    const cancel = document.createElement("button");
++    cancel.type = "button";
++    cancel.className = "settings-cancel";
++    cancel.textContent = "關閉（不儲存）";
++    cancel.addEventListener("click", () => {
++      if (this.modal.panels.at(-1) === panel) this.modal.close();
 +    });
-+    for (const field of timings) {
-+      field.setAttribute("type", "number");
-+      field.setAttribute("min", "0");
-+      field.setAttribute("step", "any");
-+      field.required = true;
-+      field.addEventListener("input", () => {
-+        if (applyingPreset) return;
-+        select.value = "custom";
-+        select.dispatchEvent(new Event("input"));
-+      });
-+    }
++    const apply = document.createElement("button");
++    apply.type = "submit";
++    apply.id = "ok";
++    apply.className = "settings-apply";
++    apply.textContent = "套用並重新開局";
++    actions.append(reset, cancel, apply);
++    form.append(groups, actions);
++    panel.append(heading, intro, form);
++    panel.gainFocus = () => heading.focus();
++    panel.gainFocus();
    }
  
-   getOptions() {
-@@ -61,9 +111,25 @@ class SettingsModal {
-         // basic boolean flags:
-       },
-       {
+-  getOptions() {
+-    const options = [
+-      // 規則固定為 Taiwan Classical（已移除其他規則）
+-      {
+-        // basic boolean flags:
+-      },
+-      {
 -        label: `🀄 顯示所有玩家手牌`,
 -        key: `force_open_bot_play`,
-+        label: "打牌輪序",
-+        key: "turn_direction",
-+        options: ["counterclockwise", "clockwise"],
-+        optionLabels: {
-+          counterclockwise: "逆時針（下家在右）",
-+          clockwise: "順時針（下家在左）",
-+        },
-+      },
-+      {
-+        label: "四家攤牌（觀察模式）",
-+        key: "show_open_hands",
-         toggle: true,
-+        optionLabels: { true: "開啟", false: "關閉" },
-+      },
-+      {
-+        label: "電腦出牌速度",
-+        key: "computer_speed",
-+        options: Object.keys(computerSpeedLabels),
-+        optionLabels: computerSpeedLabels,
-       },
-       {
-         label: `✨ 標示可吃碰的牌`,
-@@ -79,9 +145,10 @@ class SettingsModal {
-         // additional boolean flags:
-       },
-       {
+-        toggle: true,
+-      },
+-      {
+-        label: `✨ 標示可吃碰的牌`,
+-        key: `show_claim_suggestion`,
+-        toggle: true,
+-      },
+-      {
+-        label: `💬 顯示電腦建議`,
+-        key: `show_bot_suggestion`,
+-        toggle: true,
+-      },
+-      {
+-        // additional boolean flags:
+-      },
+-      {
 -        label: `🎵 音效`,
-+        label: "音效",
-         key: `use_sound`,
-         toggle: true,
-+        optionLabels: { true: "開啟", false: "關閉" },
-       },
-       {
-         label: `🟢 直接開始遊戲`,
-@@ -124,7 +191,11 @@ class SettingsModal {
-         debug_only: true,
-       },
-       {
+-        key: `use_sound`,
+-        toggle: true,
+-      },
+-      {
+-        label: `🟢 直接開始遊戲`,
+-        key: `play_immediately`,
+-        toggle: true,
+-      },
+-      {
+-        label: `⏸️ 非聚焦時暫停`,
+-        key: `pause_on_blur`,
+-        toggle: true,
+-      },
+-      {
+-        label: `💻 除錯模式`,
+-        key: `debug`,
+-        toggle: true,
+-      },
+-      {
+-        label: `❌ 模擬上局流局`,
+-        key: `force_draw`,
+-        toggle: true,
+-        debug_only: true,
+-      },
+-      {
+-        label: `📃 結束後產生記錄檔`,
+-        key: `write_game_log`,
+-        toggle: true,
+-        debug_only: true,
+-      },
+-      {
+-        // numerical values:
+-      },
+-      {
+-        label: `亂數種子`,
+-        key: `seed`,
+-        debug_only: true,
+-      },
+-      {
+-        label: `電腦快速出牌門檻`,
+-        key: `bot_chicken_threshold`,
+-        debug_only: true,
+-      },
+-      {
 -        label: `每手間隔 (毫秒)`,
-+        label: "叫牌等待（毫秒）",
-+        key: "claim_interval",
-+      },
-+      {
-+        label: "人機對局每手間隔（毫秒）",
-         key: `play_interval`,
-       },
-       {
-@@ -136,7 +207,7 @@ class SettingsModal {
-         key: `bot_delay_before_discard_ends`,
-       },
-       {
+-        key: `play_interval`,
+-      },
+-      {
+-        label: `每局間隔 (毫秒)`,
+-        key: `hand_interval`,
+-      },
+-      {
+-        label: `電腦反應延遲 (毫秒)`,
+-        key: `bot_delay_before_discard_ends`,
+-      },
+-      {
 -        label: `電腦自動打延遲 (毫秒)`,
-+        label: "觀戰每手間隔（毫秒）",
-         key: `bot_play_delay`,
-       },
-       // and debug hacking
-@@ -150,7 +221,12 @@ class SettingsModal {
+-        key: `bot_play_delay`,
+-      },
+-      // and debug hacking
+-      {
+-        label: `指定牌山`,
+-        key: `wall_hack`,
+-        options: [``, ...Object.keys(WallHack.hacks)],
+-        debug_only: true,
+-      },
+-    ];
++  makeField({ key, label, choices, min }, controls) {
++    const row = document.createElement("label");
++    row.className = "settings-field";
++    const caption = document.createElement("span");
++    caption.className = "settings-field-label";
++    caption.textContent = label;
  
-     options.forEach((entry) => {
-       const { key } = entry;
+-    options.forEach((entry) => {
+-      const { key } = entry;
 -      if (key) {
-+      if (key === "computer_speed") {
-+        entry.value = Object.keys(computerSpeedPresets).find(
-+          preset => computerSpeedPresets[preset] === config.PLAY_INTERVAL && computerSpeedPresets[preset] === config.BOT_PLAY_DELAY
-+        ) ?? "custom";
-+        entry.default_value = "normal";
-+      } else if (key) {
-         const CONFIG_KEY = key.toUpperCase();
-         entry.value = config[CONFIG_KEY];
-         entry.default_value = config.DEFAULT_CONFIG[CONFIG_KEY];
+-        const CONFIG_KEY = key.toUpperCase();
+-        entry.value = config[CONFIG_KEY];
+-        entry.default_value = config.DEFAULT_CONFIG[CONFIG_KEY];
++    if (key === "wall_hack") {
++      choices = Object.fromEntries([["", "不指定"], ...Object.keys(WallHack.hacks).map(name => [name, name])]);
++    }
++    const control = document.createElement(choices ? "select" : "input");
++    control.className = `settings-control ${key}`;
++    control.name = key;
++    if (choices) {
++      for (const [value, text] of Object.entries(choices)) {
++        const option = document.createElement("option");
++        option.value = value;
++        option.textContent = text;
++        control.append(option);
+       }
+-    });
+-    return options;
++    } else {
++      control.type = "number";
++      if (min !== undefined) control.min = String(min);
++      control.step = "any";
++      control.required = true;
++    }
++    if (key === "computer_speed") {
++      control.value = Object.keys(computerSpeedPresets).find(
++        preset => computerSpeedPresets[preset] === config.PLAY_INTERVAL && computerSpeedPresets[preset] === config.BOT_PLAY_DELAY
++      ) ?? "custom";
++    } else {
++      const current = config[key.toUpperCase()];
++      control.value = String(choices === toggleLabels ? Boolean(current) : current);
++    }
++    row.append(caption, control);
++    controls.set(key, control);
++    return row;
+   }
+ }
+ 
+diff --git a/src/js/page/modal/theming.js b/src/js/page/modal/theming.js
+index fc561e7a42f6b76c4380506328a951ded3e81b6d..7648e70eae301e467cb5ed24661ab297f83fefad 100644
+--- a/src/js/page/modal/theming.js
++++ b/src/js/page/modal/theming.js
+@@ -1,180 +1,133 @@
+ import { setStyleSheet, TileSetManager } from "../utils.js";
+ 
+-function fileLoader(evt) {
+-  return new Promise((resolve, reject) => {
+-    const file = evt.target.files[0];
+-    if (file) {
+-      const reader = new FileReader();
+-      reader.onload = (e) => {
+-        file.dataURL = e.target.result;
+-        if (file.size > 500000) {
+-          alert("不支援超過 500KB 的圖片");
+-          return reject();
+-        }
+-        resolve(file);
+-      };
+-      reader.readAsDataURL(file);
+-    } else reject();
+-  });
++const preferenceKey = "mahjongTableTheme";
++const themes = [
++  { id: "jade", name: "深翡翠" },
++  { id: "indigo", name: "深靛藍" },
++  { id: "classic", name: "經典山水" },
++];
++const legacyBackgrounds = {
++  mahjongBackground: ".board .discards",
++  mahjongSidebar: ".board .sidebar",
++  mahjongPlayerBanks: ".players .player",
++};
++const legacyKeys = [...Object.keys(legacyBackgrounds), "mahjongTileset", "mahjongCSS"];
++
++function readPreference(key) {
++  try {
++    return localStorage.getItem(key);
++  } catch {
++    return null;
++  }
++}
++
++function element(tag, className, text) {
++  const node = document.createElement(tag);
++  node.className = className;
++  if (text !== undefined) node.textContent = text;
++  return node;
+ }
+ 
+ class ThemeModal {
+   constructor(modal) {
+     this.modal = modal;
+-    this.init();
+-  }
+-
+-  init() {
+-    this.loadBackground();
+-    this.loadSidebar();
+-    this.loadPlayerBanks();
+-    this.loadTileset();
+-  }
+-
+-  reset() {
+-    [
+-      `mahjongBackground`,
+-      `mahjongSidebar`,
+-      `mahjongPlayerBanks`,
+-      `mahjongTileset`,
+-      `mahjongCSS`,
+-    ].forEach((key) => {
+-      localStorage.removeItem(key);
+-      const e = document.getElementById(`mahjongBackground`);
+-      if (e) {
+-        e.parentNode.removeChild(e);
++    const stored = readPreference(preferenceKey);
++    const savedTheme = themes.find(theme => theme.id === stored);
++    const legacy = savedTheme ? null : Object.fromEntries(legacyKeys.map(key => [key, readPreference(key)]));
++    this.usingLegacy = legacy !== null && Object.values(legacy).some(Boolean);
++    this.apply(savedTheme?.id ?? (this.usingLegacy ? "classic" : "jade"));
++    if (this.usingLegacy) {
++      for (const [key, selector] of Object.entries(legacyBackgrounds)) {
++        if (legacy[key]) setStyleSheet(key, `${selector} { background-image: url(${legacy[key]}); }`);
+       }
+-    });
+-    globalThis.location.reload();
+-  }
+-
+-  loadBackground() {
+-    const dataURL = localStorage.getItem("mahjongBackground");
+-    if (dataURL) {
+-      setStyleSheet(
+-        `mahjongBackground`,
+-        `.board .discards { background-image: url(${dataURL}); }`
+-      );
+     }
+-    return !!dataURL;
+-  }
+-
+-  saveBackground(background) {
+-    localStorage.setItem("mahjongBackground", background);
+-  }
+-
+-  loadSidebar() {
+-    const dataURL = localStorage.getItem("mahjongSidebar");
+-    if (dataURL) {
+-      setStyleSheet(
+-        `mahjongSidebar`,
+-        `.board .sidebar { background-image: url(${dataURL}); }`
+-      );
++    if (this.usingLegacy && legacy.mahjongTileset) {
++      TileSetManager.createTileSetCSS(legacy.mahjongTileset).then(css => {
++        if (this.usingLegacy) setStyleSheet("mahjongTileset", css);
++      });
++    } else {
++      TileSetManager.loadDefault();
+     }
+-    return !!dataURL;
+   }
+ 
+-  saveSidebar(background) {
+-    localStorage.setItem("mahjongSidebar", background);
++  apply(id) {
++    this.currentTheme = id;
++    document.documentElement.dataset.tableTheme = id;
+   }
+ 
+-  loadPlayerBanks() {
+-    const dataURL = localStorage.getItem("mahjongPlayerBanks");
+-    if (dataURL) {
+-      setStyleSheet(
+-        `mahjongPlayerBanks`,
+-        `.players .player { background-image: url(${dataURL}); }`
+-      );
++  select(id) {
++    if (!themes.some(theme => theme.id === id)) return;
++    if (this.usingLegacy) {
++      this.usingLegacy = false;
++      legacyKeys.forEach(key => document.getElementById(key)?.remove());
++      if (readPreference("mahjongTileset")) TileSetManager.loadDefault();
++    }
++    this.apply(id);
++    try {
++      localStorage.setItem(preferenceKey, id);
++    } catch {
++      // The selected theme still applies for the current page.
+     }
+-    return !!dataURL;
+-  }
+-
+-  savePlayerBanks(background) {
+-    localStorage.setItem("mahjongPlayerBanks", background);
+-  }
+-
+-  async loadTileset() {
+-    const dataURL = localStorage.getItem("mahjongTileset");
+-    if (dataURL) {
+-      setStyleSheet(
+-        `mahjongTileset`,
+-        await TileSetManager.createTileSetCSS(dataURL)
+-      );
+-    } else { TileSetManager.loadDefault(); }
+-    return !!dataURL;
+-  }
+-
+-  saveTileset(background) {
+-    localStorage.setItem("mahjongTileset", background);
+   }
+ 
+-  /**
+-   * Configure all the configurable options and
+-   * then relaunch the game on the appropriate URL.
+-   */
+   show() {
+-    const panel = this.modal.makePanel(`settings`);
+-    panel.innerHTML = `<h3>外觀主題</h3>`;
+-    const options = this.getOptions();
+-    const table = this.modal.buildPanelContent(options);
+-    this.addFormControls(panel, table, options);
+-    this.modal.addFooter(panel, "關閉");
+-  }
+-
+-  addFormControls(panel, table, options) {
+-    let row = document.createElement(`tr`);
+-    row.classList.add(`spacer-1`);
+-    row.innerHTML = `
+-      <td colspan="2">
+-        <input id="reset" type="reset" value="恢復預設">
+-      </td>
+-    `;
+-    table.appendChild(row);
+-
+-    let reset = table.querySelector(`#reset`);
+-    reset.addEventListener("click", () => this.reset());
+-  }
+-
+-  getOptions() {
+-    const handle = (fnName) => (entry, evt) =>
+-      fileLoader(evt).then((file) => {
+-        this[`save${fnName}`](file.dataURL);
+-        this[`load${fnName}`]();
++    const panel = this.modal.makePanel("table-theme-picker");
++    panel.setAttribute("role", "dialog");
++    panel.setAttribute("aria-modal", "true");
++    panel.setAttribute("aria-labelledby", "table-theme-title");
++
++    const title = element("h3", "table-theme-title", "外觀主題");
++    title.id = "table-theme-title";
++    const choices = element("div", "table-theme-choices");
++    const buttons = themes.map(({ id, name }) => {
++      const button = element("button", "table-theme-choice");
++      button.type = "button";
++      button.dataset.themeChoice = id;
++      button.setAttribute("aria-pressed", String(id === this.currentTheme));
++
++      const preview = element("span", "table-theme-preview");
++      preview.setAttribute("aria-hidden", "true");
++      const tiles = element("span", "table-theme-preview-tiles");
++      for (const face of [0, 13, 22]) {
++        const tile = element("span", "table-theme-preview-tile");
++        tile.setAttribute("tile", String(face));
++        tiles.append(tile);
++      }
++      preview.append(tiles);
++      button.append(preview, element("span", "table-theme-name", name));
++      button.addEventListener("click", () => {
++        this.select(id);
++        for (const choice of buttons) {
++          choice.setAttribute("aria-pressed", String(choice.dataset.themeChoice === this.currentTheme));
++        }
+       });
+-
+-    const options = [
+-      {
+-        label: "背景圖片",
+-        type: `file`,
+-        handler: handle("Background"),
+-      },
+-      {
+-        label: "側欄圖片",
+-        type: `file`,
+-        handler: handle("Sidebar"),
+-      },
+-      {
+-        label: "玩家區域",
+-        type: `file`,
+-        handler: handle("PlayerBanks"),
+-      },
+-      {
+-        label: "牌面圖案",
+-        type: `file`,
+-        handler: handle("Tileset"),
+-      },
+-      {
+-        label: "CSS 配色",
+-        button_label: "修改...",
+-        type: `button`,
+-        evtType: `click`,
+-        handler: (entry, evt) => {
+-          this.modal.pickColors();
++      return button;
++    });
++    choices.append(...buttons);
++
++    const close = element("button", "action-button table-theme-close", "關閉");
++    close.type = "button";
++    const dismiss = () => {
++      if (this.modal.panels.at(-1) === panel) this.modal.close();
++    };
++    close.addEventListener("click", dismiss);
++    panel.addEventListener("keydown", event => {
++      if (event.key === "Escape") {
++        event.preventDefault();
++        dismiss();
++      } else if (event.key === "Tab") {
++        const next = event.shiftKey && event.target === buttons[0] ? close
++          : !event.shiftKey && event.target === close ? buttons[0] : null;
++        if (next) {
++          event.preventDefault();
++          next.focus();
+         }
+       }
+-    ];
++    });
+ 
+-    return options;
++    panel.append(title, choices, close);
++    panel.gainFocus = () => buttons.find(button => button.dataset.themeChoice === this.currentTheme)?.focus();
++    panel.gainFocus();
+   }
+ }
+ 
 diff --git a/src/js/page/page-pause.js b/src/js/page/page-pause.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..1bb2d1f0adf2e633b93682734384ff5dca8fafad
@@ -6923,10 +7841,10 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +});
 diff --git a/test/computer-speed-settings.test.mjs b/test/computer-speed-settings.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c59448f3d731
+index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31ba3f31fb
 --- /dev/null
 +++ b/test/computer-speed-settings.test.mjs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,227 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +
@@ -6948,6 +7866,8 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +    this.tag = tag;
 +  }
 +
++  set className(value) { this.classes = new Set(value.split(" ")); }
++  get options() { return this.children; }
 +  setAttribute(name, value) { this.attributes.set(name, value); }
 +  append(...children) { children.forEach(child => this.appendChild(child)); }
 +  appendChild(child) {
@@ -6960,44 +7880,17 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +    child.parentNode = undefined;
 +  }
 +  focus() {}
-+  click() { this.dispatchEvent(new Event("click", { cancelable: true })); }
-+
-+  // The real settings renderer creates the field and footer inputs as table-row markup.
-+  set innerHTML(markup) {
-+    if (this.tag !== "tr") return;
-+    const label = markup.match(/data-toggle="([^"]+)"/)?.[1];
-+    if (label) {
-+      const cell = new Element("td");
-+      cell.setAttribute("data-toggle", label);
-+      this.append(cell);
-+    }
-+    const select = markup.match(/<select class="([^"]+)">([\s\S]*?)<\/select>/);
-+    const input = markup.match(/<input class="([^"]+)"[^>]*value="([^"]*)"/);
-+    if (select || input) {
-+      const cell = new Element("td");
-+      const field = new Element(select ? "select" : "input");
-+      (select ?? input)[1].split(" ").forEach(name => field.classList.add(name));
-+      if (select) {
-+        field.options = [...select[2].matchAll(/<option value="([^"]*)"( selected)?>(.*?)<\/option>/g)]
-+          .map(([, value, selected, label]) => ({ value, selected: Boolean(selected), label }));
-+        field.value = field.options.find(option => option.selected)?.value ?? field.options[0].value;
-+      } else field.value = input[2];
-+      cell.append(field);
-+      this.append(cell);
-+    }
-+    for (const [, id] of markup.matchAll(/<input id="([^"]+)"/g)) {
-+      const field = new Element("input");
-+      field.id = id;
-+      this.append(field);
-+    }
++  click() {
++    if (!this.dispatchEvent(new Event("click", { cancelable: true })) || this.type !== "submit") return;
++    let form = this.parentNode;
++    while (form && form.tag !== "form") form = form.parentNode;
++    form?.dispatchEvent(new Event("submit", { cancelable: true }));
 +  }
 +
 +  querySelector(selector) {
-+    const attribute = selector.match(/^\[data-toggle="([^"]+)"\]$/);
 +    for (const child of this.children) {
 +      if (selector.startsWith(".") ? child.classList.contains(selector.slice(1))
 +        : selector.startsWith("#") ? child.id === selector.slice(1)
-+        : attribute ? child.attributes.get("data-toggle") === attribute[1]
 +        : child.tag === selector) return child;
 +      const nested = child.querySelector(selector);
 +      if (nested) return nested;
@@ -7043,12 +7936,34 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +  assert.equal(config.CLAIM_INTERVAL, 5000);
 +  modal.pickPlaySettings();
 +  const form = overlay.querySelector("form");
++  const groups = form.querySelector(".settings-groups").children;
++  assert.deepEqual(groups.map(group => [group.tag, group.dataset.settingsGroup, group.children[0].tag, group.children[0].textContent]), [
++    ["fieldset", "game", "legend", "牌局"],
++    ["fieldset", "display", "legend", "顯示與聲音"],
++    ["fieldset", "timing", "legend", "時間"],
++    ["fieldset", "advanced", "legend", "進階"],
++  ]);
++  assert.equal(overlay.querySelector(".settings").attributes.get("role"), "dialog");
++  assert.deepEqual(form.querySelector(".settings-actions").children.map(button => [button.tag, button.type]), [
++    ["button", "button"], ["button", "button"], ["button", "submit"],
++  ]);
++  for (const key of ["play_interval", "bot_play_delay", "claim_interval", "hand_interval", "bot_delay_before_discard_ends"]) {
++    const field = form.querySelector(`.${key}`);
++    assert.deepEqual([field.tag, field.type, field.min, field.required], ["input", "number", "0", true]);
++    assert.equal(field.disabled, undefined);
++  }
++  for (const key of ["show_open_hands", "show_claim_suggestion", "show_bot_suggestion", "play_immediately", "pause_on_blur", "debug"]) {
++    const field = form.querySelector(`.${key}`);
++    assert.equal(field.tag, "select");
++    assert.deepEqual(field.options.map(option => option.textContent), ["開啟", "關閉"]);
++  }
 +  const select = form.querySelector(".computer_speed");
 +  const play = form.querySelector(".play_interval");
 +  const watch = form.querySelector(".bot_play_delay");
 +  const timing = () => [play.value, watch.value];
-+  assert.equal(select.attributes.get("aria-label"), "電腦出牌速度");
-+  assert.deepEqual(select.options.map(option => option.label), ["極快", "快速", "正常", "慢速（方便看牌）", "自訂"]);
++  assert.equal(select.parentNode.tag, "label");
++  assert.equal(select.parentNode.children[0].textContent, "電腦出牌速度");
++  assert.deepEqual(select.options.map(option => option.textContent), ["極快", "快速", "正常", "慢速（方便看牌）", "自訂"]);
 +  assert.equal(select.value, "normal");
 +  assert.deepEqual(timing(), ["1200", "1200"]);
 +
@@ -7066,7 +7981,7 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +  input(watch, "2500");
 +  assert.equal(select.value, "custom");
 +  assert.equal(stored.size, 0);
-+  form.dispatchEvent(new Event("submit", { cancelable: true }));
++  form.querySelector(".settings-apply").click();
 +  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 725, BOT_PLAY_DELAY: 2500 });
 +  const query = new URLSearchParams(location.search);
 +  assert.equal(query.get("play_interval"), "725");
@@ -7104,10 +8019,10 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +  let form = overlay.querySelector("form");
 +  let sound = form.querySelector(".use_sound");
 +  assert.equal(sound.value, "false");
-+  assert.equal(sound.attributes.get("aria-label"), "音效");
-+  assert.deepEqual(sound.options.map(option => option.label), ["開啟", "關閉"]);
++  assert.equal(sound.parentNode.children[0].textContent, "音效");
++  assert.deepEqual(sound.options.map(option => option.textContent), ["開啟", "關閉"]);
 +  input(sound, "true");
-+  overlay.querySelector(".action-button").click();
++  form.querySelector(".settings-cancel").click();
 +  assert.equal(config.USE_SOUND, false);
 +  assert.equal(stored.has("mahjongUseSound"), false);
 +
@@ -7115,12 +8030,47 @@ index 0000000000000000000000000000000000000000..d94f95e023e0e1b03416e278d748c594
 +  form = overlay.querySelector("form");
 +  sound = form.querySelector(".use_sound");
 +  assert.equal(sound.value, "false");
-+  form.dispatchEvent(new Event("submit", { cancelable: true }));
++  form.querySelector(".settings-apply").click();
 +  assert.equal(stored.get("mahjongUseSound"), "false");
 +  assert.equal(new URLSearchParams(location.search).get("use_sound"), "false");
 +  form.querySelector("#reset").click();
 +  assert.equal(stored.has("mahjongUseSound"), false);
 +  assert.equal((await import("../src/config.js?speed-case=sound-reset")).config.USE_SOUND, true);
++});
++
++test("applying keeps hidden debug settings and saves observation and advanced controls when available", t => {
++  const previous = { DEBUG: config.DEBUG, FORCE_DRAW: config.FORCE_DRAW, WALL_HACK: config.WALL_HACK };
++  t.after(() => { config.set(previous); modal.close(); });
++  config.set({ DEBUG: false, FORCE_DRAW: true, WALL_HACK: "open_mahjong_win_on_discard" });
++  modal.close();
++  modal.pickPlaySettings();
++  let form = overlay.querySelector("form");
++  assert.equal(form.querySelector(".force_draw"), null);
++  assert.equal(form.querySelector(".wall_hack"), null);
++  input(form.querySelector(".show_open_hands"), "true");
++  input(form.querySelector(".debug"), "true");
++  input(form.querySelector(".claim_interval"), "900");
++  form.querySelector(".settings-apply").click();
++  const applied = new URLSearchParams(location.search);
++  assert.equal(applied.get("wall_hack"), "open_mahjong_win_on_discard");
++  assert.equal(applied.get("force_draw"), "true");
++  assert.equal(applied.get("debug"), "true");
++  assert.equal(applied.get("claim_interval"), "900");
++  assert.equal(stored.get("mahjongShowOpenHands"), "true");
++
++  config.set({ DEBUG: true });
++  modal.close();
++  modal.pickPlaySettings();
++  form = overlay.querySelector("form");
++  assert.equal(form.querySelector(".wall_hack").value, "open_mahjong_win_on_discard");
++  assert.equal(form.querySelector(".force_draw").value, "true");
++  assert.equal(form.querySelector(".seed").type, "number");
++  assert.equal(form.querySelector(".bot_chicken_threshold").type, "number");
++  input(form.querySelector(".force_draw"), "false");
++  input(form.querySelector(".write_game_log"), "true");
++  form.querySelector(".settings-cancel").click();
++  assert.equal(location.search, `?${applied}`);
++  assert.equal(overlay.querySelector("form"), null);
 +});
 diff --git a/test/hand-result.test.mjs b/test/hand-result.test.mjs
 new file mode 100644
@@ -8315,4 +9265,256 @@ index 0000000000000000000000000000000000000000..40061d5b7e4820cc9b7ed5f8d81ecd31
 +    assert.equal(taiById[`${style}-ready`], undefined);
 +    assert.equal(taiById['declared-ready'], undefined);
 +  }
++});
+diff --git a/test/theme-presets.test.mjs b/test/theme-presets.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..77964280313eb9dbee15f67e33b071c97684dd9f
+--- /dev/null
++++ b/test/theme-presets.test.mjs
+@@ -0,0 +1,246 @@
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++import test from "node:test";
++import { TileSetManager } from "../src/js/page/utils.js";
++
++class Element extends EventTarget {
++  children = [];
++  attributes = new Map();
++  dataset = {};
++  style = {};
++  classes = new Set();
++  classList = {
++    add: name => this.classes.add(name),
++    remove: name => this.classes.delete(name),
++    contains: name => this.classes.has(name),
++  };
++
++  constructor(tag) {
++    super();
++    this.tag = tag;
++  }
++
++  set className(value) { this.classes = new Set(value.split(" ")); }
++  setAttribute(name, value) { this.attributes.set(name, String(value)); }
++  getAttribute(name) { return this.attributes.get(name) ?? null; }
++  append(...children) { children.forEach(child => this.appendChild(child)); }
++  appendChild(child) {
++    child.parentNode?.removeChild(child);
++    child.parentNode = this;
++    this.children.push(child);
++  }
++  removeChild(child) {
++    this.children.splice(this.children.indexOf(child), 1);
++    child.parentNode = undefined;
++  }
++  remove() { this.parentNode?.removeChild(this); }
++  focus() { document.activeElement = this; }
++  click() { return this.dispatchEvent(new Event("click", { cancelable: true })); }
++
++  find(predicate) {
++    if (predicate(this)) return this;
++    for (const child of this.children) {
++      const match = child.find(predicate);
++      if (match) return match;
++    }
++    return null;
++  }
++}
++
++const preferenceKey = "mahjongTableTheme";
++const presetIds = ["jade", "indigo", "classic"];
++const presetLabels = ["深翡翠", "深靛藍", "經典山水"];
++const legacy = {
++  mahjongBackground: "data:image/png;base64,dGFibGU=",
++  mahjongSidebar: "data:image/png;base64,c2lkZWJhcg==",
++  mahjongPlayerBanks: "data:image/png;base64,YmFua3M=",
++  mahjongTileset: "data:image/png;base64,dGlsZXM=",
++  mahjongCSS: ":root { --board-text-color: #eeeeee; }",
++};
++
++let instance = 0;
++
++async function openApp(stored, { denyWrite = false } = {}) {
++  const board = new Element("main");
++  const overlay = new Element("div");
++  const body = new Element("body");
++  board.className = "board";
++  overlay.className = "hidden modal";
++  body.append(board);
++  board.append(overlay);
++  Object.assign(globalThis, {
++    document: Object.assign(new EventTarget(), {
++      documentElement: { dataset: {} },
++      body,
++      createElement: tag => new Element(tag),
++      querySelector: selector => body.find(node => node.classList.contains(selector.slice(1))),
++      getElementById: id => body.find(node => node.id === id),
++    }),
++    localStorage: {
++      getItem: key => stored.get(key) ?? null,
++      setItem: (key, value) => {
++        if (denyWrite) throw new DOMException("Storage disabled", "SecurityError");
++        stored.set(key, String(value));
++      },
++    },
++    location: { search: "" },
++    HTMLElement: Element,
++    Image: class {},
++    customElements: { define() {} },
++  });
++
++  const { modal } = await import(`../src/js/page/modal/modal.js?theme-case=${instance++}`);
++  return { modal, board };
++}
++
++function openThemePicker(modal) {
++  modal.pickTheming();
++  const panel = modal.panels.at(-1);
++  const cards = panel.find(node => node.classList.contains("table-theme-choices")).children;
++  const close = panel.find(node => node.classList.contains("table-theme-close"));
++  return { panel, cards, close };
++}
++
++function escape(panel) {
++  const event = new Event("keydown", { cancelable: true });
++  Object.defineProperty(event, "key", { value: "Escape" });
++  panel.dispatchEvent(event);
++  assert.equal(event.defaultPrevented, true);
++}
++
++function assertSelected(cards, id) {
++  assert.equal(document.documentElement.dataset.tableTheme, id);
++  assert.deepEqual(cards.map(card => card.getAttribute("aria-pressed")), presetIds.map(value => String(value === id)));
++}
++
++test("fresh theme picker defaults to Jade and needs only the bundled tile artwork", async t => {
++  const loadDefault = t.mock.method(TileSetManager, "loadDefault", () => {});
++  const loadCustom = t.mock.method(TileSetManager, "createTileSetCSS", () => Promise.resolve(""));
++  const stored = new Map();
++  const { modal } = await openApp(stored);
++  const { panel, cards } = openThemePicker(modal);
++  assert.equal(loadDefault.mock.callCount(), 1);
++  assert.equal(loadCustom.mock.callCount(), 0);
++  assert.equal(stored.size, 0);
++  assert.equal(modal.isHidden(), false);
++  assert.equal(panel.getAttribute("role"), "dialog");
++  assert.equal(panel.getAttribute("aria-modal"), "true");
++  assert.equal(panel.children[0].id, panel.getAttribute("aria-labelledby"));
++  assert.deepEqual(cards.map(card => card.dataset.themeChoice), presetIds);
++  assert.deepEqual(cards.map(card => card.children[1].textContent), presetLabels);
++  assert.equal(panel.find(node => node.tag === "input" && node.type === "file"), null);
++  for (const card of cards) {
++    const [preview] = card.children;
++    assert.equal(preview.getAttribute("aria-hidden"), "true");
++    assert.deepEqual(preview.children[0].children.map(tile => tile.getAttribute("tile")), ["0", "13", "22"]);
++  }
++  assertSelected(cards, "jade");
++  assert.equal(document.activeElement, cards[0]);
++});
++
++test("the three cards persist each choice and neither Close nor Escape resets a chosen theme", async t => {
++  t.mock.method(TileSetManager, "loadDefault", () => {});
++  const stored = new Map();
++  const { modal, board } = await openApp(stored);
++
++  for (const [index, id] of presetIds.entries()) {
++    const { panel, cards, close } = openThemePicker(modal);
++    cards[index].click();
++    assertSelected(cards, id);
++    assert.equal(stored.get(preferenceKey), id);
++
++    if (index % 2 === 0) close.click();
++    else escape(panel);
++    assert.equal(modal.isHidden(), true);
++    assert.equal(document.activeElement, board);
++    assert.equal(document.documentElement.dataset.tableTheme, id);
++  }
++
++  const reopened = openThemePicker(modal);
++  assertSelected(reopened.cards, "classic");
++  reopened.close.click();
++
++  const { modal: next } = await openApp(stored);
++  const restarted = openThemePicker(next);
++  assertSelected(restarted.cards, "classic");
++  assert.equal(document.activeElement, restarted.cards[2]);
++});
++
++test("stored custom textures and styles load and stay in storage when switching to a preset", async t => {
++  const loadDefault = t.mock.method(TileSetManager, "loadDefault", () => {});
++  const tileCSS = '[tile="18"] { background-image: url(custom-tile); }';
++  const loadCustom = t.mock.method(TileSetManager, "createTileSetCSS", async () => tileCSS);
++  const stored = new Map(Object.entries(legacy));
++  const { modal } = await openApp(stored);
++  assert.equal(document.documentElement.dataset.tableTheme, "classic");
++  assert.equal(loadDefault.mock.callCount(), 0);
++  assert.deepEqual(loadCustom.mock.calls[0].arguments, [legacy.mahjongTileset]);
++  for (const key of ["mahjongBackground", "mahjongSidebar", "mahjongPlayerBanks", "mahjongCSS"]) {
++    assert.ok(document.getElementById(key)?.textContent.includes(legacy[key]));
++  }
++  assert.equal(document.getElementById("mahjongTileset")?.textContent, tileCSS);
++
++  const { cards } = openThemePicker(modal);
++  cards[1].click();
++  assertSelected(cards, "indigo");
++  assert.equal(loadDefault.mock.callCount(), 1);
++  for (const [key, original] of Object.entries(legacy)) {
++    assert.equal(document.getElementById(key), null);
++    assert.equal(stored.get(key), original);
++  }
++  const { modal: reopened } = await openApp(stored);
++  assertSelected(openThemePicker(reopened).cards, "indigo");
++  assert.equal(loadCustom.mock.callCount(), 1);
++  assert.equal(document.getElementById("mahjongCSS"), null);
++});
++
++test("classic fallback tokens retain equal specificity with legacy :root colors", () => {
++  const stylesheet = readFileSync(new URL("../src/css/table-themes.css", import.meta.url), "utf8");
++  assert.match(stylesheet, /:root:where\(\[data-table-theme\]\)\s*\{[^}]*--discard-pause-text-color:/);
++  assert.match(stylesheet, /:root:where\(\[data-table-theme="classic"\]\)\s*\{[^}]*--board-text-color:/);
++});
++
++test("a slow legacy tile image cannot overwrite the newly picked preset", async t => {
++  t.mock.method(TileSetManager, "loadDefault", () => {});
++  const pending = Promise.withResolvers();
++  t.mock.method(TileSetManager, "createTileSetCSS", () => pending.promise);
++  const stored = new Map([["mahjongTileset", legacy.mahjongTileset]]);
++  const { modal } = await openApp(stored);
++  const { cards } = openThemePicker(modal);
++  cards[0].click();
++  pending.resolve("legacy tile CSS arriving late");
++  await pending.promise;
++  assertSelected(cards, "jade");
++  assert.equal(document.getElementById("mahjongTileset"), null);
++});
++
++test("a failed storage write still applies the choice until the page is reloaded", async t => {
++  t.mock.method(TileSetManager, "loadDefault", () => {});
++  const stored = new Map([[preferenceKey, "classic"]]);
++  const { modal } = await openApp(stored, { denyWrite: true });
++  const { cards, close } = openThemePicker(modal);
++  assertSelected(cards, "classic");
++  cards[1].click();
++  assertSelected(cards, "indigo");
++  assert.equal(stored.get(preferenceKey), "classic");
++  close.click();
++  assertSelected(openThemePicker(modal).cards, "indigo");
++
++  const { modal: restarted } = await openApp(stored);
++  assertSelected(openThemePicker(restarted).cards, "classic");
++});
++
++test("an invalid saved value uses a compatible fallback and an invalid runtime choice is ignored", async t => {
++  t.mock.method(TileSetManager, "loadDefault", () => {});
++  const stored = new Map([[preferenceKey, "ultraviolet"]]);
++  const { modal } = await openApp(stored);
++  const { cards } = openThemePicker(modal);
++  modal.theming.select("unknown");
++  assertSelected(cards, "jade");
++  assert.equal(stored.get(preferenceKey), "ultraviolet");
++
++  stored.set("mahjongBackground", legacy.mahjongBackground);
++  const { modal: compatible } = await openApp(stored);
++  assertSelected(openThemePicker(compatible).cards, "classic");
++  assert.ok(document.getElementById("mahjongBackground"));
 +});
