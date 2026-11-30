@@ -33,7 +33,7 @@ index 28142b20d514429f040696b42b724f877a4a3302..a2c04f9d92c4acd93c3796dd5171e49a
  ## 技術
  
 diff --git a/index.html b/index.html
-index d3721a375aaec1b2500c7f66f2809d418f177a47..ac4d32303242d797b6ffd3cd8ff37b239a983e4d 100644
+index d3721a375aaec1b2500c7f66f2809d418f177a47..a305758c60a4ebca7d6b8e46cc8d5776b35d6bff 100644
 --- a/index.html
 +++ b/index.html
 @@ -11,12 +11,16 @@
@@ -53,7 +53,7 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..ac4d32303242d797b6ffd3cd8ff37b23
      <div class="players">
        <div class="player" id="0" data-wincount="0" data-score="2000"></div>
        <div class="player" id="1" data-wincount="0" data-score="2000"></div>
-@@ -25,26 +29,45 @@
+@@ -25,26 +29,49 @@
      </div>
  
      <div class="corner wall data"></div>
@@ -102,6 +102,10 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..ac4d32303242d797b6ffd3cd8ff37b23
 -      <div class="hand-counter"></div>
 -    </div>
 -
++    <section class="ready-waits" lang="zh-Hant" aria-label="聽張" aria-live="polite" hidden>
++      <span class="ready-waits-label"></span>
++      <div class="ready-waits-tiles"></div>
++    </section>
      <div class="hidden modal"></div>
    </main>
  
@@ -110,7 +114,7 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..ac4d32303242d797b6ffd3cd8ff37b23
      台灣十六張改版：<strong>Mike Chen</strong> ｜
      開源原作：<a target="_blank" nofollow href="https://mastodon.social/@TheRealPomax">Pomax</a> ｜
      台灣麻將改版
-@@ -116,4 +139,4 @@
+@@ -116,4 +143,4 @@
  
  </body>
  
@@ -389,7 +393,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
 +  text-underline-offset: 0.18em;
 +}
 diff --git a/src/css/board.css b/src/css/board.css
-index bde65c1fbe596c1e3627addd1f2cfafd5933b098..a04cfff7ee9dba6340caa02b27b453b53ae2746d 100644
+index bde65c1fbe596c1e3627addd1f2cfafd5933b098..ee88942b65c77070766863ab3e63f3a5b3dc5bb2 100644
 --- a/src/css/board.css
 +++ b/src/css/board.css
 @@ -23,6 +23,17 @@
@@ -410,7 +414,7 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..a04cfff7ee9dba6340caa02b27b453b5
  .board .corner {
    position: absolute;
    width: 7.5rem;
-@@ -44,16 +55,132 @@
+@@ -44,16 +55,178 @@
    top: calc(var(--ph) * 1.5);
  }
  
@@ -553,6 +557,52 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..a04cfff7ee9dba6340caa02b27b453b5
 +  border-color: #527178;
 +  color: #c8d9da;
 +  background: #202e33;
++}
++
++.ready-waits:not([hidden]) {
++  position: absolute;
++  inset-block-start: 100%;
++  inset-inline: 0;
++  block-size: 2rem;
++  box-sizing: border-box;
++  display: flex;
++  align-items: center;
++  gap: 0.65rem;
++  padding-inline: 0.65rem;
++  color: var(--cream);
++  font: 600 0.82rem/1 system-ui, sans-serif;
++  font-variant-numeric: tabular-nums;
++}
++
++.ready-waits-label {
++  display: inline-flex;
++  flex: none;
++  align-items: center;
++  gap: .25rem;
++  white-space: nowrap;
++}
++
++.ready-waits-tiles {
++  display: flex;
++  align-items: center;
++  min-width: 0;
++  gap: 0.65rem;
++  max-height: 100%;
++  overflow-x: auto;
++  scrollbar-width: thin;
++}
++
++.ready-wait-entry {
++  display: inline-flex;
++  align-items: center;
++  gap: 0.25rem;
++  white-space: nowrap;
++}
++
++.ready-wait-face[tile] {
++  --lw: 1.1rem;
++  --lh: 1.5rem;
++  margin: 0;
 +}
 diff --git a/src/css/index.css b/src/css/index.css
 index 88f1560f6ed153773a66a26bf1f5f61da8d85018..fe98a75ae71aaf65cffe154c95bc682c0af89812 100644
@@ -1690,10 +1740,10 @@ index 0000000000000000000000000000000000000000..e96fa2d9a34543be45f6ee2a59514bf2
 +
 +export { createHandResult };
 diff --git a/src/js/core/game/wall/wall-hack.js b/src/js/core/game/wall/wall-hack.js
-index 25496d5e2e33e532e794526d797b5e7d07d6b3bd..f3c64abdfa5c65d3a23526544e1318372a92ccb1 100644
+index 25496d5e2e33e532e794526d797b5e7d07d6b3bd..38efdccaf54650bc3b39075fcab3f7819aefcfb1 100644
 --- a/src/js/core/game/wall/wall-hack.js
 +++ b/src/js/core/game/wall/wall-hack.js
-@@ -1,10 +1,121 @@
+@@ -1,10 +1,128 @@
  import { config } from "../../../../config.js";
  
 +const openMahjongFinishDeal = [
@@ -1794,6 +1844,13 @@ index 25496d5e2e33e532e794526d797b5e7d07d6b3bd..f3c64abdfa5c65d3a23526544e131837
 +      22,27,24,13,12,23,23,29,8,17,11,7,5,24,26,28,
 +      25, // 8-dot has six outs. Discarding 1- or 4-dot has three outs each.
 +    ],
++    open_mahjong_ready_chow_counts: [
++      0,1,2,3,4,5,9,10,11,32,32,32,18,19,20,21, // Keep 1234-dot when declaring.
++      0,1,2,6,7,8,12,13,14,27,27,27,22,22,20,30, // Right discards isolated 3-dot after pairing North.
++      2,33,9,18,17,31,6,12,19,24,3,8,28,16,26,5, // Opposite can chow only 123-dot.
++      22,27,24,13,12,23,23,29,8,17,11,7,5,24,26,28,
++      25,30, // Declare by discarding 8-dot; right draws North.
++    ],
 +    open_mahjong_multiple_chows: [
 +      0,1,2,3,4,5,12,13,15,16,21,22,23,27,27,18, // Player 0
 +      3,19,14,24,8,20,7,18,31,29,4,12,10,23,33,6, // Player 1
@@ -1815,7 +1872,7 @@ index 25496d5e2e33e532e794526d797b5e7d07d6b3bd..f3c64abdfa5c65d3a23526544e131837
      self_drawn_win_clean: [
        1,1,1,   2,2,2,   3,3,3,   4,4,4,      5, // p0
        16,16,16,17,17,17,18,18,18,19,19,19,  27, // p1
-@@ -216,14 +327,15 @@ const WallHack = {
+@@ -216,14 +334,15 @@ const WallHack = {
      // PRNG is seeded with a known value. If there is a
      // config object as element [0], use its seed value,
      // use that. If not, seed it with the value 1.
@@ -2114,7 +2171,7 @@ index 0000000000000000000000000000000000000000..adfa8bc4fb411b8d32a348c676369e12
 +
 +export { chowTypes, blockedDiscardsAfterClaim, exposedKongReason, legalDiscardMelds };
 diff --git a/src/js/core/players/human.js b/src/js/core/players/human.js
-index e43ad6c53d91258909f1e12b9fc5a71ccdd3a227..c2d001e62898ffd72fe6abe5ca19e091d6b8f533 100644
+index e43ad6c53d91258909f1e12b9fc5a71ccdd3a227..66e562b5bbd217ce1a7c1e211985658652275d22 100644
 --- a/src/js/core/players/human.js
 +++ b/src/js/core/players/human.js
 @@ -1,4 +1,5 @@
@@ -2267,7 +2324,7 @@ index e43ad6c53d91258909f1e12b9fc5a71ccdd3a227..c2d001e62898ffd72fe6abe5ca19e091
 +      const kong = declaresKong && this.ownKongOptions().find(option => option.tiles.includes(discard) &&
 +        option.tiles.length === discard.kong?.length && option.tiles.every(tile => discard.kong.includes(tile)));
 +      if (declaresKong && !kong || discard && !declaresKong && !this.canDiscardTile(discard)) return;
-+      const readyOffer = declareReady && discard && readyDiscards.get(discard.getTileFace());
++      const readyOffer = declareReady ? readyDiscards.get(discard?.getTileFace()) : undefined;
 +      if (declareReady && (this.declaredReady || !readyOffer?.waits?.length || discard.exception)) return;
 +      finished = true;
 +      this.readyAutoDiscard = readyAutoDiscard ? discard : null;
@@ -2744,10 +2801,10 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..86993fbfdb94bd43c5e05adb47013dcb
      bank.append(create(-1));
      this.sortTiles(bank);
 diff --git a/src/js/core/players/ui/client-ui.js b/src/js/core/players/ui/client-ui.js
-index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b278a856230 100644
+index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b17f3b83fa 100644
 --- a/src/js/core/players/ui/client-ui.js
 +++ b/src/js/core/players/ui/client-ui.js
-@@ -1,8 +1,31 @@
+@@ -1,8 +1,38 @@
  import { config, CLAIM } from "../../../../config.js";
 +import { unhash } from "../../algorithm/hash-printing.js";
 +import { chowTypes, exposedKongReason } from "../discard-rules.js";
@@ -2766,6 +2823,13 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 +  return face < 27 ? `${face % 9 + 1}${suitedTileNames[Math.floor(face / 9)]}` : '東南西北發中白'[face - 27];
 +}
 +
++function readyTileIcon(face) {
++  const tile = document.createElement('span');
++  tile.className = 'ready-wait-face';
++  tile.setAttribute('tile', String(face));
++  return tile;
++}
++
 +function chowOption(face, type) {
 +  const discardedIndex = chowTypes.indexOf(type);
 +  const firstRank = face % 9 + 1 - discardedIndex;
@@ -2779,13 +2843,16 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
  
  /**
   * This is a graphical interface that players can use
-@@ -15,6 +38,25 @@ class ClientUI extends ClientUIMaster {
+@@ -15,6 +45,44 @@ class ClientUI extends ClientUIMaster {
      super(player, tracker);
      this.listeners = [];
      this.longPressTimeout = false;
 +    this.readyButton = this.gameBoard.querySelector('.ready-button');
 +    this.kongButton = this.gameBoard.querySelector('.own-kong-button');
 +    this.readyStatus = this.gameBoard.querySelector('.ready-status');
++    this.readyWaits = document.querySelector('.ready-waits');
++    this.readyWaitsLabel = this.readyWaits?.querySelector('.ready-waits-label');
++    this.readyWaitsTiles = this.readyWaits?.querySelector('.ready-waits-tiles');
 +  }
 +
 +  reset(...args) {
@@ -2795,17 +2862,33 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 +  }
 +
 +  activate(id) {
-+    if (id !== this.player.id && this.readyBadges?.length) this.clearDiscardInteraction();
++    if (id !== this.player.id && this.discardTiles?.length) this.clearDiscardInteraction();
 +    return super.activate(id);
 +  }
 +
 +  endOfHand(...args) {
-+    if (this.readyBadges?.length) this.clearDiscardInteraction();
++    if (this.discardTiles?.length) this.clearDiscardInteraction();
++    this.renderReadyWaits();
 +    return super.endOfHand(...args);
++  }
++
++  append(tile) {
++    super.append(tile);
++    this.refreshDeclaredReadyWaits();
++  }
++
++  playerDiscarded(...args) {
++    super.playerDiscarded(...args);
++    this.refreshDeclaredReadyWaits();
++  }
++
++  see(...args) {
++    super.see(...args);
++    this.refreshDeclaredReadyWaits();
    }
  
    listen(target, event, handler) {
-@@ -47,47 +89,52 @@ class ClientUI extends ClientUIMaster {
+@@ -47,47 +115,54 @@ class ClientUI extends ClientUIMaster {
      return () => removals.forEach(data => this.listen(data.target, data.event, data.handler));
    }
  
@@ -2851,6 +2934,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 -    // tag all tiles to allow for CSS highlighting
 -    tiles.forEach(tile => tile.mark('selectable'));
 +  listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt = false, readyDiscards, selectingReady = false } = {}) {
++    const initialTile = selectingReady ? this.currentTile : this.player.latest;
 +    this.clearDiscardInteraction();
 +    const hand = [...this.getAvailableTiles()];
 +    if (!hand.length || lastClaim?.claimtype === CLAIM.WIN) return resolve(undefined);
@@ -2866,7 +2950,8 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 +    const tiles = this.discardTiles = this.player.declaredReady ? legal.filter(tile => tile === this.player.latest)
 +      : selectingReady ? readyTiles : legal;
 +    if (!tiles.length) return;
-+    this.markCurrentTile(Math.max(0, tiles.indexOf(this.player.latest)));
++    this.readyPreviewOffers = this.player.declaredReady ? null : readyDiscards;
++    this.markCurrentTile(Math.max(0, tiles.indexOf(initialTile)));
 +    if (!this.player.declaredReady && !selectingReady) this.highlightBotSuggestions(suggestions);
 +    tiles.forEach(tile => {
 +      tile.mark('selectable');
@@ -2895,20 +2980,52 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
  
      // Add keyboard and mouse event listening for navigating
      // the selectable tiles and picking a discard.
-@@ -107,9 +154,10 @@ class ClientUI extends ClientUIMaster {
+@@ -99,6 +174,13 @@ class ClientUI extends ClientUIMaster {
+    * Mouse/touch interaction for discard selection.
+    */
+   listenForDiscardFromMouse(tiles, suggestions, resolve) {
++    this.listen(this.el, "mouseover", ({ target }) => {
++      if (!this.discardTiles.includes(target.closest?.('game-tile'))) this.clearOrdinaryReadyPreview();
++    });
++    this.listen(this.el, "mouseleave", () => this.clearOrdinaryReadyPreview());
++    this.listen(this.el, "focusout", ({ relatedTarget }) => {
++      if (!relatedTarget || !this.el.contains(relatedTarget)) this.clearOrdinaryReadyPreview();
++    });
+     tiles.forEach(tile => this.addMouseEventsToTile(tile, suggestions, resolve));
+   }
+ 
+@@ -107,17 +189,34 @@ class ClientUI extends ClientUIMaster {
     * (discardable) tiles in the player's tilebank.
     */
    addMouseEventsToTile(tile, suggestions, resolve) {
 -    console.log(tile, suggestions);
-     this.listen(tile, "mouseover", evt => this.highlightTile(tile));
+-    this.listen(tile, "mouseover", evt => this.highlightTile(tile));
 -    this.listen(tile, "click", evt => this.discardCurrentHighlightedTile(suggestions, resolve));
-+    this.listen(tile, "click", ({ currentTarget }) => {
-+      if (modal.isHidden() && this.highlightTile(currentTarget)) this.discardCurrentHighlightedTile(suggestions, resolve);
++    tile.setAttribute('tabindex', '-1');
++    this.listen(tile, "mouseover", () => this.highlightTile(tile, true));
++    this.listen(tile, "focus", () => this.highlightTile(tile, true));
++    this.listen(tile, "click", ({ currentTarget, pointerType }) => {
++      const touch = pointerType ? pointerType === "touch" : this.readyTouchStarted === currentTarget;
++      this.readyTouchStarted = undefined;
++      if (!modal.isHidden() || !this.highlightTile(currentTarget)) return;
++      if (this.selectingReady && touch && this.readyTouchTile !== currentTarget) {
++        this.readyTouchTile = currentTarget;
++        this.showRoundStatus();
++        return;
++      }
++      this.discardCurrentHighlightedTile(suggestions, resolve);
 +    });
      this.listen(tile, "mousedown", evt => this.initiateLongPress(evt, suggestions, resolve));
-     this.listen(tile, "touchstart", evt => this.initiateLongPress(evt, suggestions, resolve));
+-    this.listen(tile, "touchstart", evt => this.initiateLongPress(evt, suggestions, resolve));
++    this.listen(tile, "touchstart", evt => {
++      if (!this.selectingReady) return this.initiateLongPress(evt, suggestions, resolve);
++      this.readyTouchStarted = tile;
++      this.highlightTile(tile);
++    });
++    this.listen(tile, "touchcancel", () => { this.readyTouchStarted = undefined; });
    }
-@@ -118,6 +166,7 @@ class ClientUI extends ClientUIMaster {
+ 
+   /**
     * Keyboard interaction for discard selection.
     */
    listenForDiscardFromKeys(evt, tiles, suggestions, resolve) {
@@ -2916,41 +3033,55 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
      let code = evt.keyCode;
      let willBeHandled = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SIGNAL, VK_START, VK_END].some(supported => supported[code]);
      if (!willBeHandled) return;
-@@ -134,6 +183,7 @@ class ClientUI extends ClientUIMaster {
+@@ -133,7 +232,8 @@ class ClientUI extends ClientUIMaster {
+     if (VK_RIGHT[code]) curid = (currentTile === false) ? 0 : (curid === tlen - 1) ? 0 : curid + 1;
      if (VK_START[code]) curid = 0;
      if (VK_END[code]) curid = tlen - 1;
-     currentTile = this.markCurrentTile(curid);
+-    currentTile = this.markCurrentTile(curid);
++    currentTile = this.markCurrentTile(curid, true);
 +    if (!currentTile) return;
  
      // "up"/"signal" is the discard action.
      if (VK_UP[code] || VK_SIGNAL[code]) {
-@@ -152,20 +202,18 @@ class ClientUI extends ClientUIMaster {
+@@ -151,22 +251,28 @@ class ClientUI extends ClientUIMaster {
+   /**
     * Highlight a particular tile
     */
-   highlightTile(tile) {
+-  highlightTile(tile) {
 -    let tiles = this.getAvailableTiles();
 -    let curid = Array.from(tiles).indexOf(tile);
 -    this.markCurrentTile(curid);
-+    return this.markCurrentTile(this.discardTiles.indexOf(tile));
++  highlightTile(tile, showReadyPreview) {
++    return this.markCurrentTile(this.discardTiles.indexOf(tile), showReadyPreview);
    }
  
    /**
     * Highlight a particular tile
     */
-   markCurrentTile(curid) {
+-  markCurrentTile(curid) {
 -    let tiles = this.getAvailableTiles();
 -    if (tiles.length === 0) return;
++  markCurrentTile(curid, showReadyPreview = this.selectingReady) {
 +    const tile = this.discardTiles[curid];
 +    if (!tile) return;
++    if (tile !== this.currentTile && this.readyTouchTile) {
++      this.readyTouchTile = undefined;
++      this.showRoundStatus();
++    }
      this.curid = curid;
 -    this.currentTile = tiles[curid];
 -    tiles.forEach(tile => tile.unmark('highlight'));
 +    this.currentTile = tile;
 +    this.discardTiles.forEach(tile => tile.unmark('highlight'));
      this.currentTile.mark('highlight');
++    if (showReadyPreview && this.readyPreviewOffers) {
++      const face = tile.getTileFace();
++      this.renderReadyWaits('preview', this.readyPreviewOffers.get(face), face);
++    }
      return this.currentTile;
    };
-@@ -176,14 +224,17 @@ class ClientUI extends ClientUIMaster {
+ 
+@@ -176,14 +282,17 @@ class ClientUI extends ClientUIMaster {
     * the discard action, as well as by touch-up events.
     */
    initiateLongPress(evt, suggestions, resolve) {
@@ -2969,7 +3100,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
          this.spawnDeclarationModal(suggestions, resolve, restoreClickHandling);
        }, 1000);
      }
-@@ -222,29 +273,88 @@ class ClientUI extends ClientUIMaster {
+@@ -222,29 +331,148 @@ class ClientUI extends ClientUIMaster {
    /**
     * The user can win with the tiles they currently have. Do they want to?
     */
@@ -3026,11 +3157,71 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 +      const earlyReady = this.player.passedLegalWinSinceReady ? null : this.player.earlyReady;
 +      const label = earlyReady === 'heaven' ? '（天聽）' : earlyReady === 'earth' ? '（地聽）' : '';
 +      status.push(`已聽牌${label}，非胡牌時自動打出摸牌`);
-+    } else if (this.selectingReady) status.push('選一張有標記的牌，打出後宣告聽牌');
++    } else if (this.selectingReady) {
++      status.push(this.readyTouchTile ? '再點一次目前的牌確認聽牌' : '選一張有標記的牌，打出後宣告聽牌');
++    }
 +    if (this.maximumReadyWait !== undefined) status.push(`最多 ${this.maximumReadyWait} 張`);
 +    if (this.player.passedWin) status.push('過水中，打出非胡牌後解除');
 +    this.readyStatus.textContent = status.join(' · ');
 +    this.readyStatus.hidden = !status.length;
++    if (this.player.declaredReady) this.refreshDeclaredReadyWaits();
++    else if (!this.readyPreviewOffers) this.renderReadyWaits();
++  }
++
++  clearOrdinaryReadyPreview() {
++    if (!this.selectingReady && !this.player.declaredReady) this.renderReadyWaits();
++  }
++
++  refreshDeclaredReadyWaits() {
++    if (this.readyWaits && this.player.declaredReady) {
++      this.renderReadyWaits('declared', this.player.declaredReadyWaits());
++    }
++  }
++
++  renderReadyWaits(mode, offer, discardFace) {
++    if (!this.readyWaits) return;
++    if (!offer?.waits?.length) {
++      this.readyWaits.hidden = true;
++      delete this.readyWaits.dataset.mode;
++      this.readyWaitsTiles.replaceChildren();
++      this.readyWaitsSignature = undefined;
++      return;
++    }
++
++    const signature = JSON.stringify([mode, discardFace, offer.waits]);
++    if (signature === this.readyWaitsSignature) return;
++    this.readyWaitsSignature = signature;
++    this.readyWaits.dataset.mode = mode;
++    this.readyWaitsLabel.replaceChildren();
++    if (mode === 'preview') {
++      const discard = readyTileIcon(discardFace);
++      discard.setAttribute('role', 'img');
++      discard.setAttribute('aria-label', tileFaceName(discardFace));
++      discard.setAttribute('title', tileFaceName(discardFace));
++      const wait = document.createElement('span');
++      wait.textContent = '聽';
++      this.readyWaitsLabel.textContent = '打';
++      this.readyWaitsLabel.append(discard, wait);
++    } else {
++      this.readyWaitsLabel.textContent = '聽';
++    }
++    const entries = offer.waits.map(({ face, remaining }) => {
++      const entry = document.createElement('span');
++      entry.className = 'ready-wait-entry';
++      const description = `${tileFaceName(face)}，未見 ${remaining} 張`;
++      entry.setAttribute('role', 'img');
++      entry.setAttribute('aria-label', description);
++      entry.setAttribute('title', description);
++      const tile = readyTileIcon(face);
++      tile.setAttribute('aria-hidden', 'true');
++      const label = document.createElement('span');
++      label.textContent = `×${remaining}`;
++      label.setAttribute('aria-hidden', 'true');
++      entry.append(tile, label);
++      return entry;
++    });
++    this.readyWaitsTiles.replaceChildren(...entries);
++    this.readyWaits.hidden = false;
 +  }
 +
 +  renderReadyBadges(tiles, offers, selectingReady) {
@@ -3073,7 +3264,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
      this.cancelLongPress();
      suggestions.forEach(suggestion => {
        if (suggestion) {
-@@ -252,11 +362,15 @@ class ClientUI extends ClientUIMaster {
+@@ -252,11 +480,19 @@ class ClientUI extends ClientUIMaster {
          suggestion.setTitle('');
        }
      })
@@ -3081,11 +3272,15 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
 -    if (latest) latest.unmark('latest');
 -    tiles.forEach(tile => tile.unmark('selectable', 'highlight', 'suggestion'));
 +    this.getAvailableTiles().forEach(tile => tile.unmark('selectable', 'highlight', 'suggestion', 'ready-discard'));
++    this.discardTiles?.forEach(tile => tile.removeAttribute('tabindex'));
      this.removeAllListeners();
 -    resolve(this.currentTile);
 +    this.discardTiles = [];
 +    this.currentTile = undefined;
 +    this.selectingReady = false;
++    this.readyPreviewOffers = null;
++    this.readyTouchStarted = undefined;
++    this.readyTouchTile = undefined;
 +    this.readyButton.hidden = true;
 +    this.kongButton.hidden = true;
 +    this.readyButton.setAttribute('aria-pressed', 'false');
@@ -3093,7 +3288,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
    }
  
    /**
-@@ -265,46 +379,30 @@ class ClientUI extends ClientUIMaster {
+@@ -265,46 +501,30 @@ class ClientUI extends ClientUIMaster {
     * form a kong or that they have won on their own turn.
     */
    spawnDeclarationModal(suggestions, resolve, restore) {
@@ -3153,7 +3348,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..72ea6cd5300931804c69e55274937b27
        }
      });
    }
-@@ -314,264 +412,203 @@ class ClientUI extends ClientUIMaster {
+@@ -314,264 +534,203 @@ class ClientUI extends ClientUIMaster {
     * lets the user decide whether or not to claim the discard
     * in order to form a specific set, or even win.
     */
@@ -5080,10 +5275,10 @@ index 0000000000000000000000000000000000000000..46965e1f5d0c8b41ad60919437efe49e
 +setInterval(() => { if (turn !== null) log('heartbeat', visibleState()); }, 10000);
 diff --git a/src/js/test/open-mahjong-round-rules.test.mjs b/src/js/test/open-mahjong-round-rules.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af62426cec2
+index 0000000000000000000000000000000000000000..e9ab38a53fe81debb91d7b56efbe351d4f3963ec
 --- /dev/null
 +++ b/src/js/test/open-mahjong-round-rules.test.mjs
-@@ -0,0 +1,899 @@
+@@ -0,0 +1,942 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +
@@ -5270,6 +5465,46 @@ index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af6
 +  assert.equal(second.fullDisclosure[0].opening.earlyReady, 'earth');
 +  assert.ok(second.scores[0].patterns.some(pattern => pattern.id === 'earth-ready' && pattern.tai === 4));
 +  assert.ok(second.scores[0].patterns.some(pattern => pattern.id === 'self-draw' && pattern.tai === 2));
++});
++
++test('a real 123-dot chow reduces only the newly revealed waits after declaring', { timeout: 6000 }, async t => {
++  const bothThree = { waits: [{ face: 18, remaining: 3 }, { face: 21, remaining: 3 }], count: 6, kinds: 2 };
++  const { game, discards, playHand } = openingFixture(t, 'open_mahjong_ready_chow_counts', (_game, own, choose, readyDiscards) => {
++    assert.equal(own.latest.getTileFace(), 25);
++    assert.deepEqual(readyDiscards.get(25), bothThree);
++    choose(own.latest, true);
++    assert.deepEqual(own.declaredReadyWaits(), bothThree);
++  });
++  const [own, right, opposite] = game.players;
++  const observed = [];
++  const playerDiscarded = own.playerDiscarded.bind(own);
++  t.mock.method(own, 'playerDiscarded', (player, tile, turn) => {
++    playerDiscarded(player, tile, turn);
++    if (player === right && tile.getTileFace() === 20) {
++      observed.push('3-dot on river');
++      assert.deepEqual(own.declaredReadyWaits(), bothThree);
++      assert.equal(own.knownTileCounts()[20], 2);
++    }
++  });
++  const finished = new Error('fixture recorded the claimed three-dot');
++  const seeClaim = own.seeClaim.bind(own);
++  t.mock.method(own, 'seeClaim', (tiles, player, tile, claim) => {
++    seeClaim(tiles, player, tile, claim);
++    assert.equal(player, opposite);
++    assert.equal(claim.claimtype, CLAIM.CHOW3);
++    assert.deepEqual(tiles.map(value => value.getTileFace()).sort((a, b) => a - b), [18, 19, 20]);
++    assert.equal(right.discards.at(-1), tile);
++    assert.ok(opposite.locked.at(-1).includes(tile));
++    assert.equal(own.knownTileCounts()[20], 2);
++    assert.deepEqual(own.declaredReadyWaits(), {
++      waits: [{ face: 18, remaining: 2 }, { face: 21, remaining: 3 }], count: 5, kinds: 2,
++    });
++    observed.push('123-dot shown in meld');
++    throw finished;
++  });
++  await assert.rejects(playHand(), error => error === finished);
++  assert.deepEqual(discards, [[1, 0, 25], [1, 1, 20]]);
++  assert.deepEqual(observed, ['3-dot on river', '123-dot shown in meld']);
 +});
 +
 +test('opening ready fixture offers three legal discards with public totals of 3, 3 and 6', () => {
@@ -5788,6 +6023,7 @@ index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af6
 +      handScreens.push(own.latest.getTileFace());
 +      assert.ok(readyDiscards.has(30));
 +      choose(own.latest, true);
++      assert.deepEqual(own.declaredReadyWaits(), { waits: [{ face: 18, remaining: 3 }], count: 3, kinds: 1 });
 +    },
 +    listenForClaim(_pid, discard, _suggestion, resolve, interrupt) {
 +      assert.equal(own.canWinOnDiscard(discard), false);
@@ -5813,6 +6049,7 @@ index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af6
 +  const choose = await prompt.promise;
 +  assert.equal(own.latest.getTileFace(), 18);
 +  assert.equal(own.declaredReady, true);
++  assert.deepEqual(own.declaredReadyWaits(), { waits: [{ face: 18, remaining: 2 }], count: 2, kinds: 1 });
 +  assert.deepEqual(handScreens, [30]);
 +  assert.deepEqual(actions.filter(action => action.type === 'discard' && action.details.seat === 0).map(action => action.details), [
 +    { seat: 0, face: 30, declaredReady: true }, { seat: 0, face: 29, declaredReady: true, automaticReady: true },
@@ -5825,6 +6062,7 @@ index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af6
 +  assert.equal(game.scoreHistory[0].result.source.kind, 'self-draw');
 +  assert.equal(game.scoreHistory[0].result.winningTile, 18);
 +  assert.equal(game.scoreHistory[0].fullDisclosure[0].opening.earlyReady, 'heaven');
++  assert.deepEqual(own.declaredReadyWaits(), { waits: [{ face: 18, remaining: 2 }], count: 2, kinds: 1 });
 +});
 +
 +test('passing a declared self-draw submits the physical drawn duplicate only once', async () => {
@@ -7109,10 +7347,10 @@ index 0000000000000000000000000000000000000000..0cfc921eb03c733b5606fee1eb3d98fa
 +});
 diff --git a/test/ready-and-passed-win.test.mjs b/test/ready-and-passed-win.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a207b2588b8
+index 0000000000000000000000000000000000000000..694db89b0cb1a98d1661fce749cd1ae4ed742a51
 --- /dev/null
 +++ b/test/ready-and-passed-win.test.mjs
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,736 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +
@@ -7123,8 +7361,8 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  children = [];
 +  classList = {
 +    contains: name => this.marked.has(name),
-+    add: name => this.mark(name),
-+    remove: name => this.unmark(name),
++    add: name => this.marked.add(name),
++    remove: name => this.marked.delete(name),
 +  };
 +
 +  constructor(face) {
@@ -7135,9 +7373,26 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  mark(...names) { for (const name of names) this.marked.add(name); }
 +  unmark(...names) { for (const name of names) this.marked.delete(name); }
 +  getAttribute(name) { return this.attributes.get(name) ?? null; }
-+  setAttribute(name, value) { this.attributes.set(name, value); }
-+  removeAttribute(name) { this.attributes.delete(name); }
++  setAttribute(name, value) {
++    const previous = this.getAttribute(name);
++    this.attributes.set(name, value);
++    if (this.constructor.observedAttributes?.includes(name)) this.attributeChangedCallback(name, previous, String(value));
++  }
++  removeAttribute(name) {
++    const previous = this.getAttribute(name);
++    this.attributes.delete(name);
++    if (this.constructor.observedAttributes?.includes(name)) this.attributeChangedCallback(name, previous, null);
++  }
++  get lastChild() { return this.children.at(-1); }
 +  appendChild(child) { this.children.push(child); child.parentNode = this; }
++  append(...children) { children.forEach(child => this.appendChild(child)); }
++  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
++  removeChild(child) { child.remove(); }
++  replaceChildren(...children) {
++    this.children.forEach(child => { child.parentNode = null; });
++    this.children = [];
++    this.append(...children);
++  }
 +  remove() {
 +    if (!this.parentNode) return;
 +    this.parentNode.children = this.parentNode.children.filter(child => child !== this);
@@ -7170,7 +7425,7 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  customElements: { define() {} },
 +});
 +
-+const [{ readyDiscardsFor }, { HumanPlayer }, { BotPlayer }, { ClientUI }, { TaiwanClassical }, { CLAIM, config }, { modal }, { ClientUIMaster }] = await Promise.all([
++const [{ readyDiscardsFor }, { HumanPlayer }, { BotPlayer }, { ClientUI }, { TaiwanClassical }, { CLAIM, config }, { modal }, { ClientUIMaster }, { Game }] = await Promise.all([
 +  import('../src/js/core/algorithm/tiles-needed.js'),
 +  import('../src/js/core/players/human.js'),
 +  import('../src/js/core/players/bot.js'),
@@ -7179,12 +7434,49 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  import('../src/config.js'),
 +  import('../src/js/page/modal/modal.js'),
 +  import('../src/js/core/players/ui/client-ui-master.js'),
++  import('../src/js/core/game/game.js'),
 +]);
 +
 +const completeSets = [0, 1, 2, 3, 4, 5, 9, 10, 11, 18, 19, 20, 27, 27, 27];
 +const declareHand = completeSets.concat(31, 33);
 +const twoWaits = [0, 1, 2, 3, 4, 5, 9, 10, 11, 27, 27, 27, 19, 20, 33, 33];
 +const readyBadge = tile => tile.children.find(child => child.className === 'ready-wait-badge');
++const shownWaits = ui => ui.readyWaitsTiles.children.map(entry => [
++  entry.children[0].getAttribute('tile'), entry.children[1].textContent,
++]);
++
++test('the waiting rack shows compact multipliers and exposes each tile name and unseen count', () => {
++  const ui = Object.assign(Object.create(ClientUI.prototype), {
++    readyWaits: new Element(), readyWaitsLabel: new Element(), readyWaitsTiles: new Element(),
++  });
++  ui.renderReadyWaits('declared', { waits: [{ face: 18, remaining: 3 }, { face: 21, remaining: 1 }, { face: 25, remaining: 0 }] });
++  assert.deepEqual(shownWaits(ui), [['18', '×3'], ['21', '×1'], ['25', '×0']]);
++  for (const [index, description] of ['1筒，未見 3 張', '4筒，未見 1 張', '8筒，未見 0 張'].entries()) {
++    const entry = ui.readyWaitsTiles.children[index];
++    assert.equal(entry.getAttribute('aria-label'), description);
++    assert.equal(entry.getAttribute('title'), description);
++  }
++});
++
++test('the discard preview uses the same tile artwork as waits and clears it on declaration', () => {
++  const ui = Object.assign(Object.create(ClientUI.prototype), {
++    readyWaits: new Element(), readyWaitsLabel: new Element(), readyWaitsTiles: new Element(),
++  });
++  const offer = { waits: [{ face: 25, remaining: 3 }] };
++  for (const [face, name] of [[18, '1筒'], [21, '4筒']]) {
++    ui.renderReadyWaits('preview', offer, face);
++    const [discard, wait] = ui.readyWaitsLabel.children;
++    assert.equal(discard.className, ui.readyWaitsTiles.children[0].children[0].className);
++    assert.equal(discard.getAttribute('tile'), String(face));
++    assert.equal(discard.getAttribute('aria-label'), name);
++    assert.equal(discard.getAttribute('role'), 'img');
++    assert.equal(wait.textContent, '聽');
++    assert.deepEqual(shownWaits(ui), [['25', '×3']]);
++  }
++  ui.renderReadyWaits('declared', offer);
++  assert.equal(ui.readyWaitsLabel.textContent, '聽');
++  assert.equal(ui.readyWaitsLabel.children.length, 0);
++});
 +
 +function playerFixture(faces = []) {
 +  const player = Object.create(HumanPlayer.prototype);
@@ -7195,9 +7487,11 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +    rules: new TaiwanClassical(), tracker: { reset() {} }, el: new Element(), ui,
 +  });
 +  Object.assign(ui, {
-+    player, listeners: [], readyButton: new Element(), kongButton: new Element(), readyStatus: new Element(), gameBoard: board,
++    player, el: player.el, listeners: [], readyButton: new Element(), kongButton: new Element(), readyStatus: new Element(), gameBoard: board,
++    readyWaits: Object.assign(new Element(), { hidden: true }), readyWaitsLabel: new Element(), readyWaitsTiles: new Element(),
 +    getAvailableTiles: () => player.tiles,
 +  });
++  ui.el.append(...tiles);
 +  return { player, ui, tiles };
 +}
 +
@@ -7279,6 +7573,88 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  assert.equal(player.readyDiscardsFor().has(25), false);
 +});
 +
++test('declared wait faces stay fixed as the selected discard and later copies become public', () => {
++  const { player } = playerFixture(twoWaits.concat(18));
++  player.ui = { showRoundStatus() {}, reset() {} };
++  const opponent = { discards: [], locked: [] };
++  player.discards = [];
++  player.game = { players: [player, opponent] };
++
++  assert.equal(player.declaredReadyWaits(), null);
++  const offers = player.readyDiscardsFor();
++  const selected = player.latest;
++  player.discardHandler(discard => {
++    assert.equal(discard, selected);
++    player.tiles.pop();
++    player.discards.push(discard);
++  }, offers)(selected, true);
++  const initiallyVisible = { waits: [{ face: 18, remaining: 3 }, { face: 21, remaining: 4 }], count: 7, kinds: 2 };
++  assert.deepEqual(player.declaredReadyWaits(), initiallyVisible);
++  offers.get(18).waits[0].face = 33;
++
++  opponent.locked.push([selected, new Element(18), new Element(18)]);
++  opponent.discards.push(...Array.from({ length: 4 }, () => new Element(21)));
++  assert.deepEqual(player.declaredReadyWaits(), {
++    waits: [{ face: 18, remaining: 1 }, { face: 21, remaining: 0 }], count: 1, kinds: 2,
++  });
++  player.tiles.push(new Element(18));
++  assert.deepEqual(player.declaredReadyWaits(), {
++    waits: [{ face: 18, remaining: 0 }, { face: 21, remaining: 0 }], count: 0, kinds: 2,
++  });
++
++  player.reset(0, 0, 2, 0);
++  assert.equal(player.declaredReadyWaits(), null);
++});
++
++test('real chow notifications update declared waits for newly shown tiles and never count a claimed discard twice', async t => {
++  const originalSound = config.USE_SOUND;
++  config.USE_SOUND = false;
++  t.after(() => { config.USE_SOUND = originalSound; });
++  for (const [face, type] of [[18, CLAIM.CHOW1], [19, CLAIM.CHOW2], [20, CLAIM.CHOW3]]) {
++    const { player, ui } = playerFixture(twoWaits.concat(18));
++    const discarder = new BotPlayer(1, true);
++    const caller = new BotPlayer(2, true);
++    const game = new Game([player, discarder, caller]);
++    Object.assign(game, { currentPlayerId: 1, hand: 1, counter: 1 });
++    player.game = game;
++    player.discards = [];
++    player.tracker.seen = () => {};
++    const banks = Array.from({ length: 3 }, () => Object.assign(new Element(), {
++      querySelector: () => null, querySelectorAll: () => [],
++    }));
++    Object.assign(ui, { id: 0, playerbanks: banks, discards: new Element(),
++      activate() {}, announceTableAction() {}, renderClaimAnnouncement() {} });
++
++    // Our declared discard of 1-dot is already in the river. The 1-dot wait still has three unseen copies.
++    player.discardHandler(discard => {
++      player.tiles.pop();
++      player.discards.push(discard);
++      ui.discards.appendChild(new Element(discard.getTileFace()));
++    }, player.readyDiscardsFor())(player.latest, true);
++    const earlierDiscard = ui.discards.lastChild;
++    assert.deepEqual(shownWaits(ui), [['18', '×3'], ['21', '×4']]);
++
++    discarder.append(face);
++    [18, 19, 20].filter(candidate => candidate !== face).forEach(candidate => caller.append(candidate));
++    discarder.determineDiscard = (_, choose) => choose(discarder.latest);
++    game.discard = await new Promise(resolve => discarder.getDiscard(game.wall.remaining, resolve));
++    const claimed = game.discard;
++    await game.processDiscard(discarder);
++    assert.equal(ui.discards.lastChild.getTileFace(), face);
++    assert.deepEqual(shownWaits(ui), [['18', face === 18 ? '×2' : '×3'], ['21', '×4']]);
++
++    const reachedNextDiscard = new Error('chow completed before next discard');
++    caller.getDiscard = () => { throw reachedNextDiscard; };
++    await assert.rejects(game.play({ p: caller.id, claimtype: type }), error => error === reachedNextDiscard);
++    assert.equal(caller.locked[0][0], claimed);
++    assert.deepEqual(ui.discards.children, [earlierDiscard]);
++    assert.deepEqual(banks[caller.id].children.filter(tile => tile.getTileFace() >= 0)
++      .map(tile => tile.getTileFace()).sort((a, b) => a - b), [18, 19, 20]);
++    assert.deepEqual(shownWaits(ui), [['18', '×2'], ['21', '×4']]);
++    assert.equal(ui.readyWaitsTiles.children[0].getAttribute('aria-label'), '1筒，未見 2 張');
++  }
++});
++
 +test('the visible listening selection filters tiles, commits the clicked tile without hover and locks exact tile identity', () => {
 +  const { player, ui, tiles } = playerFixture(declareHand);
 +  const outcomes = [];
@@ -7288,6 +7664,8 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  assert.equal(ui.currentTile, tiles.at(-1));
 +  ui.readyButton.click();
 +  assert.equal(ui.readyButton.attributes.get('aria-pressed'), 'true');
++  assert.equal(ui.readyWaits.dataset.mode, 'preview');
++  assert.deepEqual(shownWaits(ui), [['31', '×3']]);
 +  assert.equal(tiles[0].marked.has('selectable'), false);
 +  tiles[0].click();
 +  assert.deepEqual(outcomes, []);
@@ -7298,6 +7676,8 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  assert.deepEqual(outcomes, [declaredDiscard]);
 +  assert.equal(player.declaredReady, true);
 +  assert.equal(ui.readyButton.hidden, true);
++  assert.equal(ui.readyWaits.dataset.mode, 'declared');
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
 +  assert.match(ui.readyStatus.textContent, /已聽牌/u);
 +
 +  const drawn = new Element(27);
@@ -7317,6 +7697,7 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  ui.reset = () => {};
 +  player.reset(0, 0, 2, 0);
 +  assert.equal(player.declaredReady, false);
++  assert.equal(player.declaredReadyWaits(), null);
 +  assert.equal(player.passedWin, false);
 +});
 +
@@ -7328,6 +7709,48 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  tiles[0].click();
 +  assert.equal(discarded, tiles[0]);
 +  assert.equal(player.declaredReady, false);
++});
++
++test('ordinary rack navigation previews existing wait offers only after player interaction', () => {
++  const { player, ui, tiles } = playerFixture(declareHand);
++  const [green, white] = tiles.slice(-2);
++  const outcomes = [];
++  ui.listenForDiscard(player.discardHandler(tile => outcomes.push(tile)));
++  assert.equal(ui.currentTile, white);
++  assert.equal(ui.readyWaits.hidden, true);
++  assert.equal(white.getAttribute('tabindex'), '-1');
++
++  white.dispatchEvent(new Event('mouseover'));
++  assert.equal(ui.readyWaits.dataset.mode, 'preview');
++  assert.deepEqual(shownWaits(ui), [['31', '×3']]);
++  tiles[0].dispatchEvent(new Event('mouseover'));
++  assert.equal(ui.readyWaits.hidden, true);
++  green.dispatchEvent(new Event('focus'));
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
++  ui.el.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: white }));
++  assert.equal(ui.readyWaits.hidden, false);
++  ui.el.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: board }));
++  assert.equal(ui.readyWaits.hidden, true);
++
++  const key = keyCode => document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { keyCode }));
++  key(35);
++  assert.deepEqual(shownWaits(ui), [['31', '×3']]);
++  key(36);
++  assert.equal(ui.readyWaits.hidden, true);
++  green.dispatchEvent(new Event('mouseover'));
++  ui.el.dispatchEvent(new Event('mouseleave'));
++  assert.equal(ui.readyWaits.hidden, true);
++  green.dispatchEvent(new Event('mouseover'));
++  ui.el.dispatchEvent(new Event('mouseover'));
++  assert.equal(ui.readyWaits.hidden, true);
++  assert.deepEqual(outcomes, []);
++
++  green.dispatchEvent(new Event('mouseover'));
++  green.click();
++  assert.deepEqual(outcomes, [green]);
++  assert.equal(player.declaredReady, false);
++  assert.equal(ui.readyWaits.hidden, true);
++  assert.equal(white.getAttribute('tabindex'), null);
 +});
 +
 +test('every eligible ready discard shows its remaining count and all maximum ties before and during keyboard selection', () => {
@@ -7354,9 +7777,17 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +
 +  ui.readyButton.click();
 +  assert.deepEqual(ui.discardTiles, [green, white]);
++  assert.equal(ui.readyWaits.dataset.mode, 'preview');
++  assert.deepEqual(shownWaits(ui), [['31', '×3']]);
++  green.dispatchEvent(new Event('mouseover'));
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
++  ui.el.dispatchEvent(new Event('mouseleave'));
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
++  assert.deepEqual(outcomes, []);
 +  assert.equal(badge(tiles[6]), undefined);
 +  assert.equal(badge(green).textContent, '3張');
 +  ui.readyButton.click();
++  assert.equal(ui.readyWaits.hidden, true);
 +  assert.equal(badge(green).textContent, '3張');
 +  assert.equal(green.children.length, 1);
 +  ui.readyButton.click();
@@ -7364,6 +7795,8 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  const key = (type, keyCode) => document.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { keyCode }));
 +  key('keydown', 36);
 +  assert.equal(ui.currentTile, green);
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
++  assert.deepEqual(outcomes, []);
 +  key('keydown', 13);
 +  key('keyup', 13);
 +  assert.deepEqual(outcomes, [green]);
@@ -7371,6 +7804,52 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +  assert([green, white].every(tile => !badge(tile)));
 +  assert.equal(green.getAttribute('title'), 'Original title');
 +  assert.doesNotMatch(ui.readyStatus.textContent, /最多/u);
++});
++
++test('touch previews different wait faces and confirms one discard on a deliberate second tap', t => {
++  const { player, ui, tiles } = playerFixture(declareHand);
++  const [green, white] = tiles.slice(-2);
++  const opponent = { discards: [], locked: [] };
++  player.discards = [];
++  player.game = { players: [player, opponent] };
++  const outcomes = [];
++  const offers = player.readyDiscardsFor();
++  ui.listenForDiscard(player.discardHandler(tile => {
++    outcomes.push(tile);
++    player.tiles = player.tiles.filter(member => member !== tile);
++    player.discards.push(tile);
++  }, offers), undefined, undefined, { readyDiscards: offers });
++  ui.readyButton.click();
++  const tap = tile => {
++    tile.dispatchEvent(new Event('touchstart'));
++    tile.click();
++  };
++  tap(white);
++  assert.deepEqual(outcomes, []);
++  assert.match(ui.readyStatus.textContent, /再點一次/u);
++  tap(green);
++  assert.deepEqual(shownWaits(ui), [['33', '×3']]);
++  assert.deepEqual(outcomes, []);
++  tap(green);
++  assert.deepEqual(outcomes, [green]);
++  assert.equal(ui.readyWaits.dataset.mode, 'declared');
++  assert.equal(ui.readyWaitsLabel.textContent, '聽');
++
++  t.mock.method(ClientUIMaster.prototype, 'playerDiscarded', () => {});
++  opponent.discards.push(new Element(33));
++  ui.playerDiscarded(opponent, 33, 3);
++  assert.deepEqual(shownWaits(ui), [['33', '×2']]);
++  ui.clearDiscardInteraction();
++  assert.equal(ui.readyWaits.hidden, false);
++  t.mock.method(ClientUIMaster.prototype, 'endOfHand', () => {});
++  ui.endOfHand([]);
++  assert.equal(ui.readyWaits.hidden, true);
++  assert.deepEqual(shownWaits(ui), []);
++
++  t.mock.method(ClientUIMaster.prototype, 'reset', () => {});
++  player.reset(0, 0, 2, 0);
++  assert.equal(ui.readyWaits.hidden, true);
++  assert.deepEqual(shownWaits(ui), []);
 +});
 +
 +test('ordinary discards show only real positive waits and the picker distinguishes a dead wait', t => {
@@ -7476,6 +7955,7 @@ index 0000000000000000000000000000000000000000..e376d4e8b769d217a1f4ec144b5b7a20
 +    chosen.click();
 +    assert.deepEqual(outcomes, [chosen]);
 +    assert.equal(player.declaredReady, true);
++    assert.deepEqual(player.declaredReadyWaits(), eligible);
 +  }
 +});
 +
