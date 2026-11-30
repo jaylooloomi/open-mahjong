@@ -33,7 +33,7 @@ index 28142b20d514429f040696b42b724f877a4a3302..a2c04f9d92c4acd93c3796dd5171e49a
  ## 技術
  
 diff --git a/index.html b/index.html
-index d3721a375aaec1b2500c7f66f2809d418f177a47..38fd78be97968b6f70484c1cfe5e5c53a4aa9701 100644
+index d3721a375aaec1b2500c7f66f2809d418f177a47..ac4d32303242d797b6ffd3cd8ff37b239a983e4d 100644
 --- a/index.html
 +++ b/index.html
 @@ -11,12 +11,16 @@
@@ -53,7 +53,7 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..38fd78be97968b6f70484c1cfe5e5c53
      <div class="players">
        <div class="player" id="0" data-wincount="0" data-score="2000"></div>
        <div class="player" id="1" data-wincount="0" data-score="2000"></div>
-@@ -25,26 +29,37 @@
+@@ -25,26 +29,45 @@
      </div>
  
      <div class="corner wall data"></div>
@@ -72,8 +72,16 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..38fd78be97968b6f70484c1cfe5e5c53
 +          <g fill="currentColor" stroke="none"><circle cx="7.3" cy="11.5" r="1.2"/><circle cx="10.3" cy="7.5" r="1.2"/><circle cx="15" cy="8" r="1.2"/></g>
 +        </svg>
 +      </button>
++      <button type="button" class="table-sound" data-table-sound data-sound-state="off"
++              aria-pressed="false" aria-label="音效已關閉" title="開啟並試播音效">
++        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
++          <path d="M3 9h4l5-4v14l-5-4H3z"/>
++          <path data-sound-icon="on" d="M15 9a4.2 4.2 0 0 1 0 6m3-9a8.4 8.4 0 0 1 0 12"/>
++          <path data-sound-icon="off" d="m16 9 5 6m0-6-5 6"/>
++          <path data-sound-icon="pending" d="M18 8.5v4.5m0 2.9h.01"/>
++        </svg>
++      </button>
 +    </div>
-+    <button type="button" class="table-sound" data-table-sound aria-pressed="false">音效：關</button>
      <div class="discards"></div>
 +    <output class="turn-instruction" aria-live="polite"></output>
 +    <div class="ready-controls">
@@ -102,7 +110,7 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..38fd78be97968b6f70484c1cfe5e5c53
      台灣十六張改版：<strong>Mike Chen</strong> ｜
      開源原作：<a target="_blank" nofollow href="https://mastodon.social/@TheRealPomax">Pomax</a> ｜
      台灣麻將改版
-@@ -116,4 +131,4 @@
+@@ -116,4 +139,4 @@
  
  </body>
  
@@ -381,7 +389,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
 +  text-underline-offset: 0.18em;
 +}
 diff --git a/src/css/board.css b/src/css/board.css
-index bde65c1fbe596c1e3627addd1f2cfafd5933b098..72bfbee3f51816d7c1480003583c8700d39ae8bd 100644
+index bde65c1fbe596c1e3627addd1f2cfafd5933b098..a04cfff7ee9dba6340caa02b27b453b53ae2746d 100644
 --- a/src/css/board.css
 +++ b/src/css/board.css
 @@ -23,6 +23,17 @@
@@ -402,21 +410,27 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..72bfbee3f51816d7c1480003583c8700
  .board .corner {
    position: absolute;
    width: 7.5rem;
-@@ -44,16 +55,141 @@
+@@ -44,16 +55,132 @@
    top: calc(var(--ph) * 1.5);
  }
  
 -.board .corner.settings {
+-  cursor: pointer;
+-  color: var(--board-secondary-text-color);
+-  left: 2rem;
+-  bottom: calc(var(--ph) * 1.5);
 +.table-tools {
 +  position: absolute;
 +  inset-block-start: -2rem;
 +  inset-inline-end: 0;
++  z-index: 101;
 +  display: flex;
 +  align-items: center;
 +  gap: 0.25rem;
 +  block-size: 2rem;
-+}
-+
+ }
+ 
+-.board .corner.theming {
 +.table-tools button {
 +  display: grid;
 +  place-items: center;
@@ -429,11 +443,12 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..72bfbee3f51816d7c1480003583c8700
 +  color: var(--cream);
    cursor: pointer;
 -  color: var(--board-secondary-text-color);
--  left: 2rem;
+-  right: 5rem;
 -  bottom: calc(var(--ph) * 1.5);
- }
- 
--.board .corner.theming {
+-}
+\ No newline at end of file
++}
++
 +.table-tools button:hover,
 +.table-tools button:focus-visible {
 +  background: rgb(0 0 0 / 0.22);
@@ -455,36 +470,21 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..72bfbee3f51816d7c1480003583c8700
 +  pointer-events: none;
 +}
 +
-+.board:has(.modal:not(.hidden)) .table-tools {
++.board:has(.modal:not(.hidden)) .table-tools button:not(.table-sound) {
 +  visibility: hidden;
 +}
 +
-+.board .table-sound {
-+  position: absolute;
-+  inset-inline-end: 0.45rem;
-+  inset-block-end: calc(1.5 * var(--ph));
-+  z-index: 11;
-+  padding: 0.24rem 0.38rem;
-+  border: 1px solid currentColor;
-+  border-radius: 0.3rem;
-+  color: var(--cream);
-+  background: var(--board-background);
-+  font: 600 0.72rem/1.2 system-ui, sans-serif;
-+  white-space: nowrap;
-   cursor: pointer;
--  color: var(--board-secondary-text-color);
--  right: 5rem;
--  bottom: calc(var(--ph) * 1.5);
--}
-\ No newline at end of file
++.table-sound [data-sound-icon] {
++  display: none;
 +}
 +
-+.board .table-sound:focus-visible {
-+  outline: 2px solid #ffebba;
-+  outline-offset: 2px;
++.table-sound[data-sound-state="on"] [data-sound-icon="on"],
++.table-sound[data-sound-state="off"] [data-sound-icon="off"],
++.table-sound[data-sound-state="pending"] [data-sound-icon="pending"] {
++  display: inline;
 +}
 +
-+.board .table-sound[aria-pressed="true"] {
++.table-tools .table-sound[data-sound-state="pending"] {
 +  color: #ffebba;
 +}
 +
@@ -4078,7 +4078,7 @@ index 7a63268e011344da826b89bdd04a6eb48948d8fb..a9b007fabf31419472d710f31a62b0d4
  
          // Convert tai to total score: 底 + 台 × 台數
 diff --git a/src/js/page/audio.js b/src/js/page/audio.js
-index d91bdab55fad2f203fabb2330949c38225a2d5a2..1a8ff1f23d49792e50d33acafe6f5dffd4437bef 100644
+index d91bdab55fad2f203fabb2330949c38225a2d5a2..6464fbded669ad18c3b1bff28dde66628a984ae0 100644
 --- a/src/js/page/audio.js
 +++ b/src/js/page/audio.js
 @@ -1,4 +1,4 @@
@@ -4175,7 +4175,7 @@ index d91bdab55fad2f203fabb2330949c38225a2d5a2..1a8ff1f23d49792e50d33acafe6f5dff
  
    // cloneNode is used here to make sure that the same
    // clip can be played "while it is already playing",
-@@ -78,4 +125,62 @@ function playClip(name, id) {
+@@ -78,4 +125,69 @@ function playClip(name, id) {
    // off" playback of that same file.
  }
  
@@ -4202,9 +4202,11 @@ index d91bdab55fad2f203fabb2330949c38225a2d5a2..1a8ff1f23d49792e50d33acafe6f5dff
 +  if (!button) return;
 +  renderSoundControl = () => {
 +    const enabled = Boolean(config.USE_SOUND);
-+    button.textContent = enabled ? awaitingGesture ? "音效：待播" : "音效：開" : "音效：關";
++    const pending = enabled && awaitingGesture;
++    button.dataset.soundState = pending ? "pending" : enabled ? "on" : "off";
++    button.setAttribute("aria-label", pending ? "音效待播" : enabled ? "音效已開啟" : "音效已關閉");
 +    button.setAttribute("aria-pressed", String(enabled));
-+    button.title = awaitingGesture && enabled ? "在牌桌操作後試播。按此關閉音效" : enabled ? "關閉音效" : "開啟並試播音效";
++    button.title = pending ? "待播，操作牌桌後試播" : enabled ? "關閉音效" : "開啟並試播音效";
 +  };
 +  const preview = () => {
 +    awaitingGesture = false;
@@ -4215,6 +4217,11 @@ index d91bdab55fad2f203fabb2330949c38225a2d5a2..1a8ff1f23d49792e50d33acafe6f5dff
 +    const enabled = config.USE_SOUND = !config.USE_SOUND;
 +    saveSoundPreference(enabled);
 +    clearSoundUrlOverride();
++    const soundSetting = document.querySelector(".modal .settings .use_sound");
++    if (soundSetting && soundSetting.value !== String(enabled)) {
++      soundSetting.value = String(enabled);
++      soundSetting.dispatchEvent(new Event("input"));
++    }
 +    playbackGeneration++;
 +    if (enabled) preview();
 +    else {
@@ -5978,10 +5985,10 @@ index 0000000000000000000000000000000000000000..ee308a44ee9de7bbb7699dcd853a4af6
 +});
 diff --git a/test/audio.test.mjs b/test/audio.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5d02d39e5ce2f49289ac75cb5071aee00a809946
+index 0000000000000000000000000000000000000000..a5ed2de597c5cb622436f954c8f8c455acd950c1
 --- /dev/null
 +++ b/test/audio.test.mjs
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,241 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +
@@ -6149,17 +6156,31 @@ index 0000000000000000000000000000000000000000..5d02d39e5ce2f49289ac75cb5071aee0
 +  assert.deepEqual(replacements, [[18, false, true]]);
 +});
 +
-+test('the board toggle honors legacy mute, previews immediately, and persists without changing other URL keys', async () => {
++test('the board toggle previews, synchronizes an open form, and persists without changing other URL keys', async t => {
 +  attempts.length = 0;
 +  pauses.length = 0;
 +  mediaOutcomes.clear();
 +  const button = new Element();
++  const setting = new Element();
++  setting.value = 'false';
++  const settingChanges = [];
++  setting.addEventListener('input', () => settingChanges.push(setting.value));
++  const originalQuery = document.querySelector;
++  document.querySelector = selector => selector === '.modal .settings .use_sound' ? setting : originalQuery(selector);
++  t.after(() => { document.querySelector = originalQuery; });
++  button.textContent = 'icon stays in place';
 +  bindTableSound(button);
 +  assert.equal(config.USE_SOUND, false);
-+  assert.equal(button.textContent, '音效：關');
++  assert.equal(button.dataset.soundState, 'off');
++  assert.equal(button.getAttribute('aria-label'), '音效已關閉');
++  assert.equal(button.title, '開啟並試播音效');
 +  button.dispatchEvent(new Event('click'));
 +  assert.equal(config.USE_SOUND, true);
-+  assert.equal(button.textContent, '音效：開');
++  assert.equal(button.dataset.soundState, 'on');
++  assert.equal(button.getAttribute('aria-label'), '音效已開啟');
++  assert.equal(button.title, '關閉音效');
++  assert.equal(button.textContent, 'icon stays in place');
++  assert.deepEqual(settingChanges, ['true']);
 +  assert.equal(button.getAttribute('aria-pressed'), 'true');
 +  assert.equal(saved.get('mahjongUseSound'), 'true');
 +  assert.equal(location.searchParams.get('seed'), '1');
@@ -6168,8 +6189,10 @@ index 0000000000000000000000000000000000000000..5d02d39e5ce2f49289ac75cb5071aee0
 +  assert.deepEqual(attempts, ['click-01.mp3']);
 +
 +  button.dispatchEvent(new Event('click'));
-+  assert.equal(button.textContent, '音效：關');
++  assert.equal(button.dataset.soundState, 'off');
++  assert.equal(button.getAttribute('aria-label'), '音效已關閉');
 +  assert.equal(button.getAttribute('aria-pressed'), 'false');
++  assert.deepEqual(settingChanges, ['true', 'false']);
 +  assert.equal(saved.get('mahjongUseSound'), 'false');
 +  assert(pauses.includes('click-01.mp3'));
 +  assert.equal((await import('../src/config.js?audio-case=persisted')).config.USE_SOUND, false);
@@ -6191,7 +6214,9 @@ index 0000000000000000000000000000000000000000..5d02d39e5ce2f49289ac75cb5071aee0
 +  playClip('start', 0);
 +  await Promise.resolve();
 +  assert.deepEqual(attempts, ['start.mp3']);
-+  assert.equal(button.textContent, '音效：待播');
++  assert.equal(button.dataset.soundState, 'pending');
++  assert.equal(button.getAttribute('aria-label'), '音效待播');
++  assert.equal(button.getAttribute('aria-pressed'), 'true');
 +
 +  document.dispatchEvent(new Event('click'));
 +  assert.deepEqual(attempts, ['start.mp3']);
@@ -6200,7 +6225,8 @@ index 0000000000000000000000000000000000000000..5d02d39e5ce2f49289ac75cb5071aee0
 +  document.dispatchEvent(gesture);
 +  await Promise.resolve();
 +  assert.deepEqual(attempts, ['start.mp3', 'click-01.mp3']);
-+  assert.equal(button.textContent, '音效：開');
++  assert.equal(button.dataset.soundState, 'on');
++  assert.equal(button.getAttribute('aria-label'), '音效已開啟');
 +  playTableCue('self-draw');
 +  assert.deepEqual(attempts.slice(-2), ['win.mp3', 'zimo.mp3']);
 +});
