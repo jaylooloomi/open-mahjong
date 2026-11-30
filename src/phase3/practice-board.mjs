@@ -296,7 +296,7 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
       return tile && along > 7 * scale && Math.abs(across) < 5 * scale && !alreadyPlaced(bounds);
     });
     if (contours.length === 1) {
-      all.push({ tile: contours[0].tile, position, count, aligned, tailAnchored });
+      all.push({ tile: contours[0].tile, bounds: contours[0].bounds, position, count, aligned, tailAnchored });
       continue;
     }
     if (contours.length > 1) continue;
@@ -308,10 +308,11 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
           bounds.y < board.y + 91 * scale || bounds.y + bounds.height > board.y + 694 * scale) break;
       if (alreadyPlaced(bounds) || !riverTileBody(frame, bounds)) continue;
       const tile = riverFace(frame, bounds, matchTile);
-      if (tile) fits.push({ tile, distance });
+      if (tile) fits.push({ tile, distance, bounds });
     }
     if (fits.length && fits.every(fit => fit.tile === fits[0].tile && Math.abs(fit.distance - fits[0].distance) <= 8)) {
-      all.push({ tile: fits[0].tile, position, count, aligned, tailAnchored });
+      const match = fits[Math.floor(fits.length / 2)];
+      all.push({ tile: match.tile, bounds: match.bounds, position, count, aligned, tailAnchored });
     }
   }
   all.sort((a, b) => b.aligned - a.aligned);
