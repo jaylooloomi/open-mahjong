@@ -63,6 +63,18 @@ function evidenceSeats(state) {
   });
 }
 
+function publicWaitSeat(seat) {
+  // Three-face melds are revealed chi/pon. A four-face observation does
+  // not establish whether the other players saw the kong's faces.
+  return {
+    position: seat.position,
+    hand: null,
+    discards: seat.discards,
+    melds: knownMelds(seat)?.filter(group => group.length === 3) ?? null,
+    visibleMeldGroups: knownGroupCount(seat),
+  };
+}
+
 function exactWaits(seat, analyzer) {
   const melds = knownMelds(seat);
   const hand = tileCounts(seat.hand);
@@ -85,6 +97,10 @@ function tileRow(tile, probability, probabilityKind, evidence = []) {
   return { tile, priority: probability, estimatedProbability: probability, probabilityKind, evidence };
 }
 
+function unknownWaits(position, evidenceCount = 0) {
+  return { position, evidenceCount, tiles: FACE_ORDER.map(tile => tileRow(tile, null, null)) };
+}
+
 function discardClues(discards) {
   const clues = new Map();
   for (const discard of new Set(discards)) {
@@ -103,22 +119,13 @@ function pretty(tile) {
   return tile[0] + ({ m: '萬', p: '筒', s: '索' })[tile[1]];
 }
 
-function inferSeat(seat, observed, counts, publicState, calibration, analyzer) {
+function inferShapeWaits(seat, observed, counts) {
   const currentDiscards = knownFaces(seat.discards);
   const groups = knownGroupCount(seat);
   const evidenceCount = Math.max(observed.length, currentDiscards.length) + (groups ?? 0);
-  const complete = exactWaits(seat, analyzer);
-  if (complete !== null) return { position: seat.position, evidenceCount, tiles: FACE_ORDER.map(tile =>
-    tileRow(tile, Number(complete.includes(tile)), 'observed-shape', ['同一影格的完整手牌及牌組'])) };
-  const measured = calibration && FACE_ORDER.map(tile => calibration.estimate('wait', publicState, tile, seat.position));
-  if (measured && measured.every(value => value !== null)) return { position: seat.position, evidenceCount,
-    tiles: FACE_ORDER.map((tile, index) => tileRow(tile, measured[index], 'calibrated', ['已通過保留集驗證的觀測模型'])) };
-
   const numbers = Array.from(new Set([...observed, ...currentDiscards]));
   const clues = discardClues(numbers);
-  if (counts === null || evidenceCount === 0) return {
-    position: seat.position, evidenceCount, tiles: FACE_ORDER.map(tile => tileRow(tile, null, null)),
-  };
+  if (counts === null || evidenceCount === 0) return unknownWaits(seat.position, evidenceCount);
   const remaining = counts.map(count => 4 - count);
   const open = tileCounts((knownMelds(seat) ?? []).flat());
   const weights = Array(34).fill(0);
@@ -141,6 +148,17 @@ function inferSeat(seat, observed, counts, publicState, calibration, analyzer) {
   }) };
 }
 
+function inferSeat(seat, observed, counts, publicState, calibration, analyzer) {
+  const complete = exactWaits(seat, analyzer);
+  const measured = complete === null && calibration &&
+    FACE_ORDER.map(tile => calibration.estimate('wait', publicState, tile, seat.position));
+  if (complete === null && (!measured || measured.some(value => value === null))) return inferShapeWaits(seat, observed, counts);
+  const evidenceCount = Math.max(observed.length, knownFaces(seat.discards).length) + (knownGroupCount(seat) ?? 0);
+  return { position: seat.position, evidenceCount, tiles: FACE_ORDER.map((tile, index) => complete === null
+    ? tileRow(tile, measured[index], 'calibrated', ['已通過保留集驗證的觀測模型'])
+    : tileRow(tile, Number(complete.includes(tile)), 'observed-shape', ['同一影格的完整手牌及牌組'])) };
+}
+
 export function createOpponentWaitTracker({ calibrationModel = null } = {}) {
   const calibration = compileRiskCalibration(calibrationModel);
   const analyzer = createHandAnalyzer();
@@ -150,6 +168,8 @@ export function createOpponentWaitTracker({ calibrationModel = null } = {}) {
   let fingerprint = null;
   let lastGroups = null;
   let lastWall = null;
+  let selfFingerprint = null;
+  let selfRead = null;
 
   function observe(message) {
     const identity = JSON.stringify([message.runId, message.matchId, message.roundId]);
@@ -158,6 +178,7 @@ export function createOpponentWaitTracker({ calibrationModel = null } = {}) {
       knownDiscards.clear();
       pending = [];
       fingerprint = lastGroups = lastWall = null;
+      selfFingerprint = selfRead = null;
     }
     if (message.type === 'discard') {
       const { id, tile, position } = message.discard;
@@ -176,36 +197,48 @@ export function createOpponentWaitTracker({ calibrationModel = null } = {}) {
     const { state, runId, matchId, roundId, source, availableAtMs } = message;
     const blocked = state.observation !== 'table' || roundId === null;
     const seats = evidenceSeats(state);
-    const opponents = seats.filter(seat => seat.position !== message.turn.selfSeat);
+    const self = message.turn.selfSeat;
+    const opponents = seats.filter(seat => seat.position !== self);
     const publicState = calibrationPublicState(message);
     if (!blocked && lastWall !== null && publicState.remainingTiles !== null && lastWall !== publicState.remainingTiles) {
       pending.push({ type: 'wall-change', position: null, tile: null, timeMs: source.timeMs, source });
     }
-    const groups = opponents.map(knownGroupCount);
+    const groups = seats.map(knownGroupCount);
     if (!blocked && lastGroups !== null) {
       for (const [index, count] of groups.entries()) {
         if (count === null || lastGroups[index] === null || count <= lastGroups[index]) continue;
-        pending.push({ type: 'meld', position: opponents[index].position, tile: null, timeMs: source.timeMs, source });
+        pending.push({ type: 'meld', position: seats[index].position, tile: null, timeMs: source.timeMs, source });
       }
     }
     lastGroups = blocked ? null : groups;
     lastWall = blocked ? null : publicState.remainingTiles;
     const counts = blocked ? null : knownVisibleCounts(seats);
-    const confirmed = opponents.map(seat => [...knownDiscards.values()]
-      .filter(discard => discard.position === seat.position).map(discard => discard.tile));
+    const discardsBySeat = Object.fromEntries(seats.map(seat => [seat.position, []]));
+    for (const discard of knownDiscards.values()) discardsBySeat[discard.position]?.push(discard.tile);
+    const confirmed = opponents.map(seat => discardsBySeat[seat.position]);
+    const shared = seats.map(publicWaitSeat);
+    const ownPublic = shared.find(seat => seat.position === self);
+    const publicCounts = blocked ? null : knownVisibleCounts(shared);
+    const publicHistoryComplete = state.discardHistoryComplete === true && !blocked;
+    const nextSelf = JSON.stringify([blocked, publicCounts, ownPublic, discardsBySeat[self], publicHistoryComplete]);
     const next = JSON.stringify([blocked, publicState.remainingTiles, counts, confirmed,
-      opponents.map(seat => [seat.hand, seat.melds, seat.discards, seat.visibleMeldGroups])]);
+      opponents.map(seat => [seat.hand, seat.melds, seat.discards, seat.visibleMeldGroups]), nextSelf]);
     if (fingerprint === next && pending.length === 0) return null;
     fingerprint = next;
     const events = pending;
     pending = [];
-    const evaluated = opponents.map((seat, index) => blocked ? {
-      position: seat.position, evidenceCount: 0, tiles: FACE_ORDER.map(tile => tileRow(tile, null, null)),
-    } : inferSeat(seat, confirmed[index], counts, publicState, calibration, analyzer));
+    const event = events.findLast(item => item.type === 'discard' || item.type === 'meld') ?? events.at(-1) ?? null;
+    if (selfFingerprint !== nextSelf || events.length > 0) {
+      const forecast = blocked ? unknownWaits(self) : inferShapeWaits(ownPublic, discardsBySeat[self], publicCounts);
+      selfRead = { target: self, visibility: 'public-only', observers: opponents.map(seat => seat.position),
+        evidenceCount: forecast.evidenceCount, tiles: forecast.tiles, source, availableAtMs, event,
+        historyComplete: publicHistoryComplete };
+      selfFingerprint = nextSelf;
+    }
+    const evaluated = opponents.map((seat, index) => blocked ? unknownWaits(seat.position) :
+      inferSeat(seat, confirmed[index], counts, publicState, calibration, analyzer));
     return { schemaVersion: 1, type: 'opponent-waits', model: WAIT_SHAPE_MODEL, runId, matchId, roundId, source, availableAtMs,
-      historyComplete: state.discardHistoryComplete === true && !blocked,
-      event: events.findLast(item => item.type === 'discard' || item.type === 'meld') ?? events.at(-1) ?? null,
-      events, seats: evaluated };
+      historyComplete: publicHistoryComplete, event, events, seats: evaluated, selfRead };
   }
   return { observe };
 }

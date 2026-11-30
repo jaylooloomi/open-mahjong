@@ -63,10 +63,18 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
       <p id="phase2-opponent-waits-event" class="phase2-wait-event"></p>
       <div id="phase2-opponent-waits-seats" class="phase2-wait-seats"></div>
     </section>
+    <section id="phase2-self-read" class="phase2-opponent-waits" aria-labelledby="phase2-self-read-title" hidden>
+      <h3 id="phase2-self-read-title">別人怎麼讀我</h3>
+      <p class="phase2-wait-scope">左家、對家、右家可見的共同牌桌資訊</p>
+      <p id="phase2-self-read-event" class="phase2-wait-event"></p>
+      <div id="phase2-self-read-waits" class="phase2-wait-seats"></div>
+    </section>
   `;
   const section = root.querySelector('#phase2-opponent-waits');
   const eventLabel = section.querySelector('#phase2-opponent-waits-event');
   const seatList = section.querySelector('#phase2-opponent-waits-seats');
+  const selfReadSection = root.querySelector('#phase2-self-read');
+  const selfReadEvent = selfReadSection.querySelector('#phase2-self-read-event');
   const listeners = new AbortController();
   const listen = (target, type, callback) => target.addEventListener(type, callback, { signal: listeners.signal });
   let visible = true;
@@ -78,24 +86,29 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     return element;
   }
 
-  const waitPanels = opponentPositions.map(position => {
+  function createWaitPanel(listRoot, position, title, listLabel) {
     const detail = node('details');
     detail.dataset.position = position;
     const summary = node('summary');
     const cue = node('span', '證據不足');
     cue.className = 'phase2-wait-cue';
-    summary.append(node('strong', seats[position]), cue);
+    summary.append(node('strong', title), cue);
     const count = node('p');
     count.className = 'phase2-wait-count';
     const list = node('ul');
     list.className = 'phase2-wait-list';
-    list.setAttribute('aria-label', seats[position] + '的 34 種可能等牌');
+    list.setAttribute('aria-label', listLabel);
     detail.append(summary, count, list);
-    seatList.append(detail);
+    listRoot.append(detail);
     const panel = { position, detail, cue, count, list, seat: null, tiles: null, renderedKey: null };
     listen(detail, 'toggle', () => renderWaitTiles(panel));
     return panel;
-  });
+  }
+
+  const waitPanels = opponentPositions.map(position =>
+    createWaitPanel(seatList, position, seats[position], seats[position] + '的 34 種可能等牌'));
+  const selfReadPanel = createWaitPanel(selfReadSection.querySelector('#phase2-self-read-waits'), 'bottom',
+    '公開推估', '從公開牌桌資訊推估我的 34 種可能等牌');
 
   function renderWaitTiles(panel) {
     if (!panel.detail.open || !panel.tiles) return;
@@ -116,34 +129,53 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     panel.list.replaceChildren(...rows);
   }
 
+  function updateVisibility() {
+    section.hidden = !opponentWaits || !visible;
+    selfReadSection.hidden = !selfReadPanel.seat || !visible;
+  }
+
+  function updateWaitPanel(panel, seat, publicOnly = false) {
+    if (seat === panel.seat && panel.tiles) return;
+    panel.seat = seat;
+    const tiles = Array.isArray(seat?.tiles) ? seat.tiles : [];
+    // This panel represents what observers can infer. Never display an exact self-shape result here.
+    panel.tiles = sortWaitTiles(publicOnly
+      ? tiles.map(entry => entry.probabilityKind === 'observed-shape' ? { tile: entry.tile } : entry)
+      : tiles);
+    const top = panel.tiles.filter(entry => (waitValue(entry) ?? entry.priority ?? 0) > 0).slice(0, 3);
+    const shortlist = top.map(entry => {
+      const value = waitValue(entry);
+      const showRate = entry.probabilityKind === 'shape-model' || entry.probabilityKind === 'calibrated';
+      return tileLabel(entry.tile) + (showRate && value !== null ? ' ' + waitRate(value) : '');
+    }).join('、');
+    const kinds = new Set(top.map(entry => entry.probabilityKind));
+    const condition = kinds.has('shape-model') ? ' · 若已聽牌的推估'
+      : kinds.has('calibrated') ? ' · 校準估計' : kinds.has('observed-shape') ? ' · 牌型可證' : '';
+    const observedNone = panel.tiles.length > 0 && panel.tiles.every(entry => entry.probabilityKind === 'observed-shape' && waitValue(entry) === 0);
+    const summary = shortlist ? shortlist + condition : observedNone ? '牌型未聽牌' : '證據不足';
+    if (panel.cue.textContent !== summary) panel.cue.textContent = summary;
+    const count = Number.isInteger(seat?.evidenceCount) ? `已確認 ${seat.evidenceCount} 筆出牌或副露證據` : '';
+    panel.count.hidden = count === '';
+    if (panel.count.textContent !== count) panel.count.textContent = count;
+    renderWaitTiles(panel);
+  }
+
   function setReport(report) {
     if (report === opponentWaits) return;
     opponentWaits = report;
-    section.hidden = !report || !visible;
+    const selfRead = report?.selfRead;
+    const publicSelf = selfRead?.target === 'bottom' && selfRead.visibility === 'public-only' ? selfRead : null;
+    updateWaitPanel(selfReadPanel, publicSelf, true);
+    const visibleEvent = publicSelf?.event ?? (publicSelf?.source ? { timeMs: publicSelf.source.timeMs } : null);
+    const publicLabel = visibleEvent ? waitEventLabel(visibleEvent, tileLabel, timestamp) : '';
+    if (selfReadEvent.textContent !== publicLabel) selfReadEvent.textContent = publicLabel;
+    updateVisibility();
     if (!report) return;
     const sourceEvent = waitEventLabel(report.event, tileLabel, timestamp);
     if (eventLabel.textContent !== sourceEvent) eventLabel.textContent = sourceEvent;
     for (const panel of waitPanels) {
-      const seat = report.seats.find(entry => entry.position === panel.position) ?? null;
-      if (seat === panel.seat && panel.tiles) continue;
-      panel.seat = seat;
-      panel.tiles = sortWaitTiles(seat?.tiles);
-      const top = panel.tiles.filter(entry => (waitValue(entry) ?? entry.priority ?? 0) > 0).slice(0, 3);
-      const shortlist = top.map(entry => {
-        const value = waitValue(entry);
-        const displayRate = entry.probabilityKind === 'shape-model' || entry.probabilityKind === 'calibrated';
-        return tileLabel(entry.tile) + (displayRate && value !== null ? ' ' + waitRate(value) : '');
-      }).join('、');
-      const kinds = new Set(top.map(entry => entry.probabilityKind));
-      const condition = kinds.has('shape-model') ? ' · 若已聽牌的推估'
-        : kinds.has('calibrated') ? ' · 校準估計' : kinds.has('observed-shape') ? ' · 牌型可證' : '';
-      const observedNone = panel.tiles.length > 0 && panel.tiles.every(entry => entry.probabilityKind === 'observed-shape' && waitValue(entry) === 0);
-      const summary = shortlist ? shortlist + condition : observedNone ? '牌型未聽牌' : '證據不足';
-      if (panel.cue.textContent !== summary) panel.cue.textContent = summary;
-      const count = Number.isInteger(seat?.evidenceCount) ? `已確認 ${seat.evidenceCount} 筆出牌或副露證據` : '';
-      panel.count.hidden = count === '';
-      if (panel.count.textContent !== count) panel.count.textContent = count;
-      renderWaitTiles(panel);
+      const seat = report.seats?.find(entry => entry.position === panel.position) ?? null;
+      updateWaitPanel(panel, seat);
     }
   }
 
@@ -152,7 +184,7 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     setVisible(value) {
       if (visible === (value === true)) return;
       visible = value === true;
-      section.hidden = !opponentWaits || !visible;
+      updateVisibility();
     },
     dispose() {
       listeners.abort();

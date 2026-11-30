@@ -238,11 +238,19 @@ export async function acceptPhaseTwo(options) {
         positionEstimates: ['left', 'top', 'right'].every(position => reports.some(report =>
           report.seats.some(seat => seat.position === position &&
             seat.tiles.some(entry => entry.probabilityKind === 'shape-model' && Number.isFinite(entry.estimatedProbability))))),
+        publicSelf: reports.every(report => report.selfRead?.visibility === 'public-only' &&
+          report.selfRead.target === 'bottom' && report.selfRead.tiles.length === 34 &&
+          report.selfRead.tiles.every(tile => tile.probabilityKind === 'shape-model' || tile.probabilityKind === null) &&
+          report.selfRead.availableAtMs <= report.availableAtMs),
+        ownDiscardUpdate: discardReports.some(report => report.events.some(event => event.type === 'discard' &&
+          event.position === 'bottom') && report.selfRead.source.frameIndex === report.source.frameIndex &&
+          report.selfRead.tiles.some(tile => tile.probabilityKind === 'shape-model')),
         causal: discardReports.every(report => report.events.every(event => event.timeMs <= report.source.timeMs)),
       };
     });
-    assert.ok(waits.reports > 0 && waits.discardReports > 0 && waits.withThreeSeats && waits.positionEstimates && waits.causal,
-      'Confirmed discards must update three opponent wait reports at their available frame.');
+    assert.ok(waits.reports > 0 && waits.discardReports > 0 && waits.withThreeSeats && waits.positionEstimates &&
+      waits.publicSelf && waits.ownDiscardUpdate && waits.causal,
+    'Confirmed discards must update both wait perspectives at their available frame.');
     cases.push({ id: 'opponent-waits-event-stream', covers: ['U2'], ...waits });
     const roundWindows = await readRoundDiscardTiming(page);
     cases.push({ id: 'all-round-discard-windows', covers: ['U2', 'U3'], windows: roundWindows });

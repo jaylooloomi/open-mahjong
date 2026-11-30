@@ -18,6 +18,7 @@ const discard = (frame, id, position, tile) => ({
   ...base('discard', frame, 'round-1'), discard: { id, position, tile },
 });
 const row = (report, position, tile) => report.seats.find(opponent => opponent.position === position).tiles.find(entry => entry.tile === tile);
+const selfTile = (report, tile) => report.selfRead.tiles.find(entry => entry.tile === tile);
 
 test('initial estimates stay unknown and known discard changes only the relevant history with provenance', () => {
   const tracker = createOpponentWaitTracker();
@@ -83,4 +84,66 @@ test('public meld and gap change outputs without converting unknowns or carrying
   const reset = tracker.observe(table(4, {}, 'round-2'));
   assert.equal(row(reset, 'left', '2p').estimatedProbability, null);
   assert.equal(reset.event, null);
+});
+
+test('the reverse perspective uses one common public view and our own discard updates it', () => {
+  const tracker = createOpponentWaitTracker();
+  const exposed = seats();
+  exposed[0].discards = ['E'];
+  const first = tracker.observe(table(1, { seats: exposed }));
+  assert.deepEqual(first.selfRead.observers, ['left', 'top', 'right']);
+  assert.equal(first.selfRead.target, 'bottom');
+  assert.equal(first.selfRead.visibility, 'public-only');
+  assert.equal(first.selfRead.tiles.length, 34);
+  tracker.observe(discard(2, 'own-five', 'bottom', '5m'));
+  const after = tracker.observe(table(2, { seats: exposed }));
+  assert.equal(after.selfRead.event.tile, '5m');
+  assert.equal(after.selfRead.event.position, 'bottom');
+  assert.equal(after.selfRead.availableAtMs, 80);
+  assert.ok(selfTile(after, '8m').estimatedProbability < selfTile(first, '8m').estimatedProbability);
+  assert.ok(selfTile(after, '8m').estimatedProbability > 0);
+  assert.match(selfTile(after, '8m').evidence[0], /5萬/u);
+  assert.equal(after.selfRead.tiles.every(entry => entry.probabilityKind === 'shape-model'), true);
+});
+
+test('private hands, actual waits, and unrevealed kong faces cannot change the reverse perspective', () => {
+  const tracker = createOpponentWaitTracker();
+  const sample = seats();
+  sample[0].discards = ['3m'];
+  sample[0].hand = ['3s'];
+  sample[0].melds = [['4m', '5m', '6m'], ['E', 'E', 'E'], ['P', 'P', 'P'], ['2p', '2p', '2p'], ['F', 'F', 'F', 'F']];
+  sample[0].visibleMeldGroups = 5;
+  const report = tracker.observe(table(0, { seats: sample }));
+  const changed = structuredClone(sample);
+  changed[0].hand = ['8p'];
+  changed[0].melds[4] = ['9s', '9s', '9s', '9s'];
+  changed[1].hand = ['S', 'S', 'S'];
+  // The normal opponent calculation can change since we know our own hand.
+  const samePublic = tracker.observe(table(1, { seats: changed }));
+  assert.ok(samePublic);
+  assert.equal(samePublic.selfRead, report.selfRead);
+  assert.ok(report.selfRead.tiles.every(entry => entry.probabilityKind === 'shape-model'));
+  const revised = createOpponentWaitTracker().observe(table(0, { seats: changed }));
+  assert.deepEqual(revised.selfRead, report.selfRead);
+});
+
+test('public melds and gaps update or clear the reverse perspective without carrying it across rounds', () => {
+  const tracker = createOpponentWaitTracker();
+  const first = tracker.observe(table(0));
+  assert.ok(first.selfRead.tiles.every(entry => entry.estimatedProbability === null));
+  const own = seats();
+  own[0].melds = [['4m', '5m', '6m']];
+  own[0].visibleMeldGroups = 1;
+  const meld = tracker.observe(table(1, { seats: own }));
+  assert.equal(meld.selfRead.event.type, 'meld');
+  assert.equal(meld.selfRead.event.position, 'bottom');
+  assert.equal(meld.selfRead.evidenceCount, 1);
+  assert.ok(selfTile(meld, '5m').evidence.includes('畫面至少確認 1 張同牌'));
+  tracker.observe({ ...base('gap', 2, 'round-1'), gap: { status: 'open' } });
+  const gap = tracker.observe(table(2, { observation: 'unknown' }));
+  assert.equal(gap.selfRead.event.type, 'gap');
+  assert.ok(gap.selfRead.tiles.every(entry => entry.estimatedProbability === null));
+  const next = tracker.observe(table(3, {}, 'round-2'));
+  assert.equal(next.selfRead.event, null);
+  assert.equal(next.selfRead.evidenceCount, 0);
 });
