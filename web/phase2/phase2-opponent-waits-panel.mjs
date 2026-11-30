@@ -124,9 +124,9 @@ export function mountOpponentSeatOverlay(root, { formatTile = defaultTileLabel }
       const seat = report.seats?.find(entry => entry.position === panel.position);
       const grouped = waitGroups(seat);
       const legacy = grouped ? null : legacySeatSummary(sortWaitTiles(seat?.tiles));
-      const total = grouped?.entries.length ?? 0;
-      const entries = grouped ? grouped.entries.slice(0, 3) : legacy.entries;
-      const kind = grouped ? grouped.kind + (total > 3 ? ` · ${total}組` : '') : legacy.kind;
+      const entries = grouped?.entries ?? legacy.entries;
+      const groupRate = grouped?.equal ? entries[0].rate : '';
+      const kind = groupRate ? `${entries.length}組 · 各${groupRate}` : grouped?.kind ?? legacy.kind;
       const key = JSON.stringify([Boolean(grouped), kind, entries]);
       if (key === panel.key) continue;
       panel.key = key;
@@ -143,7 +143,7 @@ export function mountOpponentSeatOverlay(root, { formatTile = defaultTileLabel }
         }
         const label = tiles ? groupTileLabel(tiles, formatTile, true) : formatTile(tile);
         row.append(element('span', 'phase2-seat-wait-tile', label));
-        if (rate) row.append(element('strong', 'phase2-seat-wait-rate', rate));
+        if (rate && !groupRate) row.append(element('strong', 'phase2-seat-wait-rate', rate));
         return row;
       }));
     }

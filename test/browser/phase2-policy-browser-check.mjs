@@ -229,7 +229,13 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
           expanded: groupRows(left), open: left.open, notReady: cardKind(1), self: groupRows(publicDetail),
           privateGroupHidden: !self.querySelector('[data-wait-group="PRIVATE-WAIT-GROUP-SENTINEL"]'),
         };
-        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, overlay, fixture: groupFixture,
+        const allGroups = ['m', 'p', 's'].flatMap(suit => ['147', '258', '369']
+          .map(family => candidate([...family].map(rank => rank + suit), 1 / 16)))
+          .concat(['E', 'S', 'W', 'N', 'C', 'F', 'P'].map(honor => candidate([honor], 1 / 16)));
+        const denseFixture = { ...fixture, seats: fixture.seats.map((seat, index) => ({
+          ...seat, waitGroups: { basis: 'equal-candidates', groups: [...allGroups.slice(index), ...allGroups.slice(0, index)] },
+        })) };
+        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, overlay, fixture: denseFixture,
           groupDisplay, groupChanged,
           onBoard: { firstCards, onBoardBeforeOwnTurn, goneSeat, clearOnGap }, selfRead: {
           selfInitiallyHidden, oldFormatCompatible, selfVisible, selfOutline, publicOnly, rejectsPrivateReport,
@@ -245,26 +251,52 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         waits.onBoard.clearOnRun = overlay.hidden;
         if (!view.video.videoWidth) await new Promise(resolve => view.video.addEventListener('loadedmetadata', resolve, { once: true }));
         const stage = element('stage');
-        stage.style.width = '320px';
         stage.style.height = '270px';
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         view.setOpponentWaits(fixture);
-        const stageBox = stage.getBoundingClientRect();
-        const image = overlay.getBoundingClientRect();
-        const scale = Math.min(stageBox.width / view.video.videoWidth, stageBox.height / view.video.videoHeight);
-        waits.onBoard.fitted = Math.abs(image.width - view.video.videoWidth * scale) < 1 &&
-          Math.abs(image.height - view.video.videoHeight * scale) < 1 &&
-          Math.abs(image.top - stageBox.top - (stageBox.height - image.height) / 2) < 1;
         waits.onBoard.pointerTransparent = getComputedStyle(overlay).pointerEvents === 'none';
-        waits.onBoard.anchors = [...overlay.querySelectorAll('[data-position]')].map(card => {
-          const { left, top, right, bottom, width } = card.getBoundingClientRect();
-          return { position: card.dataset.position, x: (left + width / 2 - image.left) / image.width,
-            y: (top - image.top) / image.height, inside: left >= image.left && top >= image.top &&
-              right <= image.right && bottom <= image.bottom && card.scrollWidth <= card.clientWidth };
-        });
-        const [leftBadge, topBadge, rightBadge] = [...overlay.querySelectorAll('[data-position]')]
-          .map(card => card.getBoundingClientRect());
-        waits.onBoard.groupsSeparate = leftBadge.right < topBadge.left && topBadge.right < rightBadge.left;
+        const within = (inner, outer) => inner.left >= outer.left - 1 && inner.top >= outer.top - 1 &&
+          inner.right <= outer.right + 1 && inner.bottom <= outer.bottom + 1;
+        const fullyRendered = node => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1;
+        const clipsContent = node => getComputedStyle(node).overflow !== 'visible';
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        waits.onBoard.mobile = [];
+        for (const width of [296, 320, 390]) {
+          stage.style.width = `${width}px`;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const stageBox = stage.getBoundingClientRect();
+          const image = overlay.getBoundingClientRect();
+          const scale = Math.min(stageBox.width / view.video.videoWidth, stageBox.height / view.video.videoHeight);
+          const cards = [...overlay.querySelectorAll('.phase2-seat-wait')];
+          const [leftBox, topBox, rightBox] = cards.map(card => card.getBoundingClientRect());
+          const seats = cards.map(card => {
+            const box = card.getBoundingClientRect();
+            const list = card.querySelector('.phase2-seat-wait-list');
+            const listBox = list.getBoundingClientRect();
+            const rows = [...list.querySelectorAll('[data-wait-group]')];
+            return { position: card.dataset.position, x: (box.left + box.width / 2 - image.left) / image.width,
+              y: (box.top - image.top) / image.height, inside: within(box, image) && fullyRendered(card),
+              bottomClearance: image.bottom - box.bottom,
+              kind: card.querySelector('.phase2-seat-wait-kind').textContent,
+              tiles: rows.map(row => row.textContent),
+              unclipped: fullyRendered(list) && within(listBox, box) && rows.every(row => {
+                const range = document.createRange();
+                const rowBox = row.getBoundingClientRect();
+                range.selectNodeContents(row);
+                const textBox = range.getBoundingClientRect();
+                return rowBox.width > 0 && rowBox.height > 0 && within(rowBox, listBox) &&
+                  within(textBox, box) && textBox.left >= rowBox.left - 1 && textBox.right <= rowBox.right + 1 &&
+                  (!clipsContent(list) || within(textBox, listBox)) && (!clipsContent(row) || within(textBox, rowBox)) &&
+                  fullyRendered(row);
+              }),
+            };
+          });
+          waits.onBoard.mobile.push({ width, imageWidth: image.width, imageHeight: image.height, seats,
+            fitted: Math.abs(image.width - view.video.videoWidth * scale) < 1 &&
+              Math.abs(image.height - view.video.videoHeight * scale) < 1 &&
+              Math.abs(image.top - stageBox.top - (stageBox.height - image.height) / 2) < 1,
+            separate: !overlaps(leftBox, topBox) && !overlaps(topBox, rightBox) && !overlaps(leftBox, rightBox),
+          });
+        }
         stage.style.removeProperty('width');
         stage.style.removeProperty('height');
         view.video.muted = true;
@@ -330,17 +362,27 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(waits.changed.rankedFirst, '3m');
     const onBoard = waits.onBoard;
     assert.ok(onBoard.onBoardBeforeOwnTurn && onBoard.goneSeat && onBoard.clearOnGap && onBoard.clearOnRun &&
-      onBoard.clearOnSettlement && onBoard.fitted && onBoard.pointerTransparent && onBoard.groupsSeparate);
+      onBoard.clearOnSettlement && onBoard.pointerTransparent);
     assert.deepEqual(onBoard.firstCards, [
       { position: 'left', kind: '若已聽牌', entries: [['8m', '8萬35.6%']] },
       { position: 'top', kind: '牌型可證', entries: [['F', '發']] },
       { position: 'right', kind: '校準估計', entries: [['2p', '2筒25.0%']] },
     ]);
     assert.equal(waits.changed.onBoardFirst, '3m');
-    const [left, across, right] = onBoard.anchors;
-    assert.ok(onBoard.anchors.every(card => card.inside));
-    assert.ok(left.x < .25 && right.x > .75 && across.x > .5 && across.x < .8 &&
-      across.y < left.y && left.y === right.y);
+    const groupLabels = ['147萬', '258萬', '369萬', '147筒', '258筒', '369筒', '147條', '258條', '369條',
+      '東', '南', '西', '北', '中', '發', '白'];
+    assert.deepEqual(onBoard.mobile.map(layout => layout.width), [296, 320, 390]);
+    for (const layout of onBoard.mobile) {
+      const [left, across, right] = layout.seats;
+      assert.ok(Math.abs(layout.imageWidth - layout.width) < 1 && layout.fitted && layout.separate, JSON.stringify(layout));
+      assert.ok(layout.seats.every(card => card.inside && card.unclipped), JSON.stringify(layout));
+      assert.ok(left.x < .25 && right.x > .75 && across.x > .45 && across.x < .8 &&
+        across.y < left.y && Math.abs(left.y - right.y) < .001, JSON.stringify(layout));
+      for (const [index, seat] of layout.seats.entries()) {
+        assert.equal(seat.kind, '16組 · 各6.3%');
+        assert.deepEqual(seat.tiles, [...groupLabels.slice(index), ...groupLabels.slice(0, index)]);
+      }
+    }
     const selfRead = waits.selfRead;
     assert.ok(selfRead.selfInitiallyHidden && selfRead.oldFormatCompatible && selfRead.selfVisible && selfRead.clearOnRun);
     assert.match(selfRead.selfOutline, /4索 50.0%、7索 34.0%、6筒 28.0%.*若已聽牌/u);
@@ -353,8 +395,8 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.ok(selfRead.publicOnly.privateFieldsHidden && selfRead.rejectsPrivateReport &&
       selfRead.preservesOpen && selfRead.oldFormatHidesPriorReport);
     const { groupDisplay, groupChanged } = waits;
-    assert.equal(groupDisplay.kind, '分組均分');
-    assert.deepEqual(groupDisplay.cards, [['258萬33.3%', '147條33.3%', '369條33.3%'], ['發'], []]);
+    assert.equal(groupDisplay.kind, '3組 · 各33.3%');
+    assert.deepEqual(groupDisplay.cards, [['258萬', '147條', '369條'], ['發'], []]);
     assert.deepEqual(groupDisplay.expanded, ['2萬、5萬、8萬33.3%', '1條、4條、7條33.3%', '3條、6條、9條33.3%']);
     assert.match(groupDisplay.cue, /2萬、5萬、8萬 33.3% 等 3 組 · 分組均分/u);
     assert.match(groupDisplay.note, /假設已聽牌.*組合占比/u);
@@ -363,8 +405,8 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(groupDisplay.legacyRows, 34);
     assert.deepEqual(groupDisplay.self, groupDisplay.expanded);
     assert.match(groupChanged.event, /00:17.*右家.*捨7索/u);
-    assert.equal(groupChanged.kind, '分組均分 · 4組');
-    assert.deepEqual(groupChanged.card, ['147萬25.0%', '258萬25.0%', '147條25.0%']);
+    assert.equal(groupChanged.kind, '4組 · 各25.0%');
+    assert.deepEqual(groupChanged.card, ['147萬', '258萬', '147條', '369條']);
     assert.deepEqual(groupChanged.expanded, ['1萬、4萬、7萬25.0%', '2萬、5萬、8萬25.0%', '1條、4條、7條25.0%', '3條、6條、9條25.0%']);
     assert.equal(groupChanged.notReady, '牌型未聽牌');
     assert.ok(groupChanged.open && groupChanged.privateGroupHidden);
