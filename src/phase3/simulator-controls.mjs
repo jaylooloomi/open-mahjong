@@ -206,20 +206,37 @@ export function controlGlyphSignature(pixels, bounds) {
   return { width: inkWidth, height: inkHeight, signature };
 }
 
-function classify(pixels, bounds, allowed) {
+function glyphError(reference, observed) {
+  const differences = Int16Array.from(reference, (value, index) => value - observed[index]);
+  const raw = differences.reduce((sum, difference) => sum + Math.abs(difference), 0) / (255 * glyphSize);
+  let pooled = 0;
+  for (let y = 1; y < glyphHeight - 1; y++) {
+    for (let x = 1; x < glyphWidth - 1; x++) {
+      let sum = 0;
+      for (let yy = y - 1; yy <= y + 1; yy++) {
+        for (let xx = x - 1; xx <= x + 1; xx++) sum += differences[yy * glyphWidth + xx];
+      }
+      pooled += Math.abs(sum);
+    }
+  }
+  // Nearby samples compensate for subpixel font placement when Windows
+  // captures the same Chinese glyph at a different device scale.
+  const smoothed = pooled / (9 * 255 * (glyphWidth - 2) * (glyphHeight - 2));
+  return (raw + smoothed) / 2;
+}
+
+function classify(pixels, bounds, allowed, { maxError = 0.22, minGap = 0.024 } = {}) {
   const glyph = controlGlyphSignature(pixels, bounds);
   if (!glyph) return null;
   const candidates = new Map();
   for (const [label, width, height, reference] of controlGlyphs) {
     if (!allowed.includes(label) || Math.abs(glyph.height - height) > 5 ||
         Math.abs(glyph.width - width) > Math.max(6, width * 0.2)) continue;
-    let distance = 0;
-    for (let i = 0; i < glyphSize; i++) distance += Math.abs(reference[i] - glyph.signature[i]);
-    const loss = distance / (255 * glyphSize);
+    const loss = glyphError(reference, glyph.signature);
     candidates.set(label, Math.min(candidates.get(label) ?? 1, loss));
   }
   const [first, second] = [...candidates].sort((a, b) => a[1] - b[1]);
-  if (!first || first[1] > 0.22 || second && second[1] - first[1] < 0.035) return null;
+  if (!first || first[1] > maxError || second && second[1] - first[1] < minGap) return null;
   return { label: first[0], confidence: Math.round((1 - first[1]) * 100) / 100 };
 }
 
@@ -307,7 +324,11 @@ export function locateSimulatorControls(frame, { board: selected } = {}) {
   const row = lit.filter(b => b.y >= 570 && b.y + b.height <= 674 && b.width <= 240).sort((a, b) => a.x - b.x);
   if (stableClaimRow(row)) {
     const controls = row.map((bounds, i) => {
-      const match = classify(pixels, bounds, [calls[i]]);
+      // A complete row gives a second independent check on the action. Allow
+      // more raster variation only when the best glyph is unambiguously the
+      // action at this position.
+      const glyph = classify(pixels, bounds, calls, { maxError: 0.27, minGap: 0.055 });
+      const match = glyph?.label === calls[i] ? glyph : null;
       const control = outputControl(pixels, board, bounds, match);
       return match || bounds.color !== disabledFill ? control : { ...control, action: textActions.get(calls[i]), label: calls[i] };
     });
