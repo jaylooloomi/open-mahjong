@@ -217,8 +217,8 @@ export function matchGamesofaDesktopTile(frame, glyphBounds) {
   return match(describe(frame, glyphBounds, 'tile'), liveHandTiles, 0.2, 0.035);
 }
 
-export function matchGamesofaDesktopDigit(frame, glyphBounds) {
-  return match(describe(frame, glyphBounds, 'yellow'), digits, 0.18, 0.035);
+export function matchGamesofaDesktopDigit(frame, glyphBounds, mode = 'yellow') {
+  return match(describe(frame, glyphBounds, mode), digits, mode === 'white' ? 0.21 : 0.18, 0.035);
 }
 
 export const hasGamesofaDesktopTileTemplates = () => liveHandTiles.length > 0;

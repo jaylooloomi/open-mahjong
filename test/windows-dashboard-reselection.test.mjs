@@ -141,7 +141,7 @@ test('the dashboard journals capture transitions and accepted controls without r
     const messages = [{ ...table, source: { ...table.source, frameIndex: frames }, state: { ...table.state, observation } }];
     if (condition === 'occluded') return { messages, blocked: 'capture-region-occluded' };
     const action = source.auto ? { performed: false, reason: 'click-deadline-passed' } : null;
-    return { ...outcome, messages, action };
+    return { ...outcome, messages, action, recognitionProfile: condition === 'table' ? 'fixture-board' : null };
   };
   const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
     createLive: () => source, selectTarget: async () => null,
@@ -175,6 +175,11 @@ test('the dashboard journals capture transitions and accepted controls without r
       .map(({ status, reason, observation }) => [status, reason, observation]), [
       ['live', null, 'table'], ['live', null, 'unknown'], ['blocked', 'capture-region-occluded', 'unknown'],
       ['blocked', 'worker-failed', undefined], ['live', null, 'table'],
+    ]);
+    assert.deepEqual(written.filter(entry => entry.type === 'capture-status' && entry.status === 'live')
+      .map(entry => entry.recognition), [
+      { profile: 'fixture-board', width: 1, height: 1 }, { profile: null, width: 1, height: 1 },
+      { profile: 'fixture-board', width: 1, height: 1 },
     ]);
     assert.deepEqual(written.filter(entry => entry.type === 'control').map(({ command, enabled }) => [command, enabled]),
       [['auto', true], ['pause', true], ['select-target', undefined]]);

@@ -29,6 +29,7 @@ export function describeLiveEvent(event, formatTile) {
   };
   case 'gap': return { label: event.status === 'close' ? '牌局證據已恢復' : '牌局資料有缺口' };
   case 'active-seat': return { label: event.position === 'bottom' ? '輪到你' : `輪到${seat}` };
+  case 'countdown': return { label: `${seat}倒數 ${event.countdownSeconds} 秒` };
   case 'wall-count': return { label: `牌牆剩餘 ${event.remainingTiles} 張` };
   case 'meld': return { label: `${seat}副露 ${event.count} 組` };
   case 'river-evidence': return {

@@ -93,7 +93,8 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
     }
 
     lastTimeMs = Math.max(frame.observedAtMs - start, lastTimeMs + 0.001);
-    const messages = frameMessages(frame, recognizePhaseTwoFrame(frame));
+    const recognition = recognizePhaseTwoFrame(frame);
+    const messages = frameMessages(frame, recognition);
     const table = messages.at(-1);
     const at = now();
     const cutoff = phaseTwoAdviceDeadline(table);
@@ -120,6 +121,7 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
       }
     }
     return { frame, messages, decision, action, blocked: null, armed, strategy: strategy.status(),
+      recognitionProfile: recognition.state.observation === 'unknown' ? null : recognition.evidence?.profile ?? null,
       opponentWaitUpdate: observeWaits(messages), opponentWaits };
   }
 

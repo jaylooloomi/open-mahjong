@@ -1,5 +1,8 @@
 import { locateGamesofaDesktop, readGamesofaOwn } from './gamesofa-desktop.mjs';
 import { readGamesofaRivers } from './gamesofa-desktop-rivers.mjs';
+import { locateGamesofaPurple, readGamesofaPurpleOwn } from './gamesofa-purple.mjs';
+import { readGamesofaPurpleClock, readGamesofaPurpleWall } from './gamesofa-purple-hud.mjs';
+import { readGamesofaPurpleRivers } from './gamesofa-purple-rivers.mjs';
 
 const seats = ['bottom', 'left', 'top', 'right'];
 const windBadges = [[478, 418], [399, 386], [478, 354], [560, 386]];
@@ -49,11 +52,12 @@ export function readGamesofaWall(frame, matchDigit) {
 }
 
 export function recognizeGamesofaDesktop(input, { matchTile, matchDigit, calibrated }) {
-  const frame = locateGamesofaDesktop(input);
+  const desktop = locateGamesofaDesktop(input);
+  const frame = desktop ?? locateGamesofaPurple(input);
   if (!frame) return null;
 
-  const { handSlots, melds } = readGamesofaOwn(frame, matchTile);
-  const rivers = readGamesofaRivers(frame, matchTile);
+  const { handSlots, melds } = desktop ? readGamesofaOwn(frame, matchTile) : readGamesofaPurpleOwn(frame, matchTile);
+  const rivers = desktop ? readGamesofaRivers(frame, matchTile) : readGamesofaPurpleRivers(frame, matchTile);
   const issues = [];
   const seatStates = seats.map((position, index) => {
     const bottom = position === 'bottom';
@@ -74,16 +78,18 @@ export function recognizeGamesofaDesktop(input, { matchTile, matchDigit, calibra
     }
     return seat;
   });
-  const activeSeat = readGamesofaActiveSeat(frame);
-  const remainingTiles = readGamesofaWall(frame, matchDigit);
-  const state = { observation: 'table', activeSeat, remainingTiles, countdownSeconds: null,
+  const { activeSeat, countdownSeconds } = desktop ? { activeSeat: readGamesofaActiveSeat(frame), countdownSeconds: null } :
+    readGamesofaPurpleClock(frame, matchDigit);
+  const remainingTiles = desktop ? readGamesofaWall(frame, matchDigit) : readGamesofaPurpleWall(frame, matchDigit);
+  const state = { observation: 'table', activeSeat, remainingTiles, countdownSeconds,
     roundWind: null, roundDealerWind: null, seatWind: null, discardAnimation: null, discardMarker: null,
     actionPrompts: null, settlement: null, seats: seatStates, issues };
   for (const [key, value] of Object.entries(state)) if (value === null) issues.push({ path: `/${key}`, reason: 'unknown' });
   const discardCounts = seats.map(position => rivers[position].issue ? null : rivers[position].discards?.length ?? null);
   return { state, handSlots, signals: { boardVisible: true, gap: false, discardCounts,
     discardCount: discardCounts.every(count => count === null) ? null : discardCounts.reduce((sum, count) => sum + (count ?? 0), 0),
-    discardEligibilityUnknown: true, countdownVisible: false, discardAnimation: null, roundResult: null,
+    discardEligibilityUnknown: true, countdownVisible: !desktop && activeSeat !== null, discardAnimation: null, roundResult: null,
     visibleRiverSlots: Object.fromEntries(seats.map(position => [position, rivers[position].slots])),
-  }, evidence: { profile: 'gamesofa-desktop-v1', recognitionRevision: 1, calibrated, tableBounds: frame.tableBounds } };
+  }, evidence: { profile: desktop ? 'gamesofa-desktop-v1' : 'gamesofa-purple-v1', recognitionRevision: 1,
+    calibrated, tableBounds: frame.tableBounds } };
 }

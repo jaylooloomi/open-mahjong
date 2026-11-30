@@ -151,14 +151,15 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     }
   }
 
-  function captureTransition(status, reason, table, foreground = null) {
+  function captureTransition(status, reason, table, foreground = null, recognition = null) {
     if (!record || journalFailed) return null;
     const observation = table?.state?.observation;
-    const key = JSON.stringify([status, reason, foreground, observation]);
+    const key = JSON.stringify([status, reason, foreground, observation, recognition]);
     if (key === lastRecordedCapture) return null;
     lastRecordedCapture = key;
     return { type: 'capture-status', at: new Date().toISOString(), status, reason,
-      ...(typeof foreground === 'boolean' && { foreground }), ...(observation && { observation }), ...locator(table) };
+      ...(typeof foreground === 'boolean' && { foreground }), ...(observation && { observation }),
+      ...(recognition && { recognition }), ...locator(table) };
   }
 
   function preIntentRefusal(action, table) {
@@ -271,7 +272,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
                 boardEvidence: summarizeBoardEvidence(table?.state),
                 opponentWaits: table?.state?.observation === 'table' ? outcome.opponentWaits ?? null : null };
               status = 'live';
-              captureStatus = captureTransition(status, null, table, frame.geometry.foreground);
+              captureStatus = captureTransition(status, null, table, frame.geometry.foreground,
+                { profile: outcome.recognitionProfile ?? null, width: frame.width, height: frame.height });
               if (action?.performed) lastAction = action;
               for (const event of messages.filter(event => event.type === 'settlement')) lastResult = event.settlement;
             }

@@ -75,6 +75,8 @@ export function createWindowsEventTimeline() {
     }
     const { source, state } = table;
     stableValue('active', 'active-seat', source, state.activeSeat ? { position: state.activeSeat } : null);
+    stableValue('countdown', 'countdown', source, state.activeSeat && Number.isSafeInteger(state.countdownSeconds)
+      ? { position: state.activeSeat, countdownSeconds: state.countdownSeconds } : null);
     stableValue('wall', 'wall-count', source, Number.isSafeInteger(state.remainingTiles) ? { remainingTiles: state.remainingTiles } : null);
     for (const seat of state.seats) {
       const { position } = seat;

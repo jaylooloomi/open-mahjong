@@ -10,15 +10,16 @@ import { chooseWindowsTarget } from './windows-target-picker.mjs';
 const usage = `npm run phase2:dashboard -- [--open] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
   不指定視窗即開啟框選工具。
   --open 框選後自動開啟分析面板，預設將日誌寫入 output/windows-sessions/。
+  --open 使用預設連接埠時，如遭占用會自動改用可用的本機連接埠。
   --list-windows 可列出可選視窗。
   --title <完整視窗標題> 或 --handle=<HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
   --handle=<HWND> 可加 --process-id <PID> 核對視窗程序。`;
-const { values } = parseArgs({ options: {
+const cliOptions = {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
   title: { type: 'string' }, 'whole-client': { type: 'boolean' }, 'list-windows': { type: 'boolean' },
   'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, events: { type: 'string' },
   port: { type: 'string' }, open: { type: 'boolean' }, help: { type: 'boolean' },
-} });
+};
 
 async function exists(path) {
   try {
@@ -78,7 +79,19 @@ async function recordSessionError(log, stage, error) {
   }
 }
 
-async function chooseInitialTarget(resolveWindowsTarget, explicitTarget) {
+export async function startWindowsDashboard(serve, options, { open, log } = {}) {
+  try {
+    return await serve(options);
+  } catch (error) {
+    if (!open || options.port !== undefined || error.code !== 'EADDRINUSE') throw error;
+    await recordSession(log, 'session-retry', {
+      stage: 'dashboard-start', reason: 'port-in-use', port: error.port, fallback: 'automatic-port',
+    });
+    return serve({ ...options, port: 0 });
+  }
+}
+
+async function chooseInitialTarget(resolveWindowsTarget, explicitTarget, values) {
   if (!explicitTarget) {
     if (values.open) console.log('切到影片或牌桌視窗，按 Ctrl + Shift + F8，拖曳框住畫面後按 Enter。');
     return chooseWindowsTarget();
@@ -94,6 +107,7 @@ async function chooseInitialTarget(resolveWindowsTarget, explicitTarget) {
 }
 
 async function main() {
+  const { values } = parseArgs({ options: cliOptions });
   if (values.help) {
     console.log(usage);
     return;
@@ -120,7 +134,7 @@ async function main() {
     stage = 'profile-source';
     const profileSource = values['profile-source'] ?? (values.open ? await launcherProfileSource() : null);
     stage = 'select-target';
-    const target = await chooseInitialTarget(resolveWindowsTarget, explicitTarget);
+    const target = await chooseInitialTarget(resolveWindowsTarget, explicitTarget, values);
     if (!target) {
       await recordSession(log, 'session-end', { reason: 'selection-cancelled' });
       await log?.close();
@@ -139,8 +153,9 @@ async function main() {
     const calibrationModel = values.calibration === undefined ? null : JSON.parse(await readFile(values.calibration, 'utf8'));
     stage = 'dashboard-start';
     const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
-    dashboard = await serveWindowsDashboard({ ...target, profile, port, record: log?.record, calibrationModel,
-      selectTarget: chooseWindowsTarget });
+    dashboard = await startWindowsDashboard(serveWindowsDashboard, {
+      ...target, profile, port, record: log?.record, calibrationModel, selectTarget: chooseWindowsTarget,
+    }, { open: values.open, log });
   } catch (error) {
     await recordSessionError(log, stage, error);
     await log?.close();
@@ -169,4 +184,4 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main ?? (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]))) await main();

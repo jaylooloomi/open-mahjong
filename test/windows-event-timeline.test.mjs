@@ -5,7 +5,7 @@ import { createWindowsEventTimeline } from '../src/phase2/windows-event-timeline
 
 function at(timeMs) {
   return { ...table, source: { ...table.source, timeMs }, state: { ...table.state, observation: 'table',
-    activeSeat: 'left', remainingTiles: 27, seats: table.state.seats.map(seat => seat.position === 'top'
+    activeSeat: 'left', countdownSeconds: 5, remainingTiles: 27, seats: table.state.seats.map(seat => seat.position === 'top'
       ? { ...seat, visibleDiscards: ['5m'], discards: ['5m', null] } : seat) } };
 }
 
@@ -17,9 +17,10 @@ test('Windows timeline separates confirmed events from stable board evidence and
   timeline.observe([confirmedDiscard, confirmedDiscard, at(290)]);
   timeline.observe([], 'capture-region-occluded');
   const { events, latest } = timeline.read(0);
-  assert.deepEqual(events.map(({ type }) => type), ['capture', 'round-start', 'active-seat', 'wall-count',
+  assert.deepEqual(events.map(({ type }) => type), ['capture', 'round-start', 'active-seat', 'countdown', 'wall-count',
     'river-evidence', 'river-evidence', 'discard', 'discard', 'capture']);
   assert.equal(events.find(event => event.type === 'round-start').historyComplete, false);
+  assert.equal(events.find(event => event.type === 'countdown').countdownSeconds, 5);
   assert.deepEqual(events.find(event => event.position === 'top').tiles, ['5m']);
   assert.equal(events.find(event => event.refinement).tile, '9p');
   assert.equal(events.find(event => event.refinement).timeMs, confirmedDiscard.source.timeMs);
