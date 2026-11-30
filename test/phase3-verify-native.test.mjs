@@ -84,6 +84,18 @@ for (const draw of [false, true]) test(`verifies native opening, play, cursor, $
   assert.ok(result.cursor.every(row => row.status === 'stationary'));
 });
 
+test('verifies the interleaved capture and action records from the Windows practice runner', () => {
+  const evidence = fixture();
+  evidence.nativeRows = evidence.nativeRows.flatMap(row => row.type === 'action-outcome'
+    ? [{ type: 'frame', at: row.at, frame: structuredClone(row.frame), events: [] }, row]
+    : [row]);
+  const result = verifyNativePractice(evidence);
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  const capture = evidence.nativeRows.find(row => row.type === 'frame');
+  capture.frame.image = 'frames/000001.ppm';
+  assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+});
+
 test('declines headless, observation-only, and unreconciled native evidence', () => {
   for (const source of ['headless-practice-screenshots', 'windows-physical-practice-observation']) {
     const evidence = fixture();

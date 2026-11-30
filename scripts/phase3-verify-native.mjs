@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { parseNdjson } from './verify-local-table-log.mjs';
 
 const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
@@ -78,6 +78,7 @@ function inspectNativeRows(rows, images, errors) {
   const matchIds = new Set();
   let previousTime = -Infinity;
   let previousFrame = -1;
+  let lastCapturedFrame = null;
   let windowHandle;
   let windowProcess;
   let refused = 0;
@@ -104,6 +105,17 @@ function inspectNativeRows(rows, images, errors) {
       active.set(intent.intentId, row);
       continue;
     }
+    if (row.type === 'frame') {
+      const frame = row.frame;
+      if (!integer(frame?.index) || frame.index < 0 || frame.index <= (lastCapturedFrame?.index ?? -1) ||
+          !isImagePath(frame.image) || typeof frame.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(frame.sha256) ||
+          row.action != null) {
+        errors.push(`Native row ${index + 1}: invalid capture frame record.`);
+      } else {
+        lastCapturedFrame = frame;
+      }
+      continue;
+    }
     const action = row.action;
     const request = active.get(action?.intentId);
     if (row.type !== 'action-outcome' || !request) {
@@ -127,6 +139,7 @@ function inspectNativeRows(rows, images, errors) {
       .every(field => intent[field] === action[field]);
     if (!validAction || !identity || steps.has(key) || action.frameIndex <= previousFrame ||
         action.clickMode !== 'window' || !integer(action.tickMs) || action.tickMs > intent.untilTickMs ||
+        lastCapturedFrame !== null && !isDeepStrictEqual(lastCapturedFrame, row.frame) ||
         !validFrame(row, intent, action, images)) {
       errors.push(`Native step ${intent.stepId}: invalid, duplicate, expired, or unverified frame/input evidence.`);
       continue;
