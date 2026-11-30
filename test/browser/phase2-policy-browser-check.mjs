@@ -120,6 +120,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
       async function opponentWaitPanel() {
         const panel = element('opponent-waits');
         const self = element('self-read');
+        const overlay = element('opponent-seat-overlay');
         const publicDetail = self.querySelector('details');
         const left = panel.querySelector('[data-position="left"]');
         const top = panel.querySelector('[data-position="top"]');
@@ -137,7 +138,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         const initiallyHidden = panel.hidden;
         const selfInitiallyHidden = self.hidden;
         const evidenceCount = 2;
-        const fixture = { event: { type: 'discard', position: 'left', tile: '5m', timeMs: 14100 }, seats: [
+        const fixture = { roundId: 'wait-fixture', event: { type: 'discard', position: 'left', tile: '5m', timeMs: 14100 }, seats: [
           { position: 'left', evidenceCount, tiles: allFaces([model('8m', .356, 4, ['公開牌局形狀及捨牌']), model('5m', 0, 0)]) },
           { position: 'top', evidenceCount, tiles: allFaces([observed('F', 1), observed('S', 0)]) },
           { position: 'right', evidenceCount, tiles: allFaces([{ tile: '2p', priority: 1, estimatedProbability: .25, probabilityKind: 'calibrated' }]) },
@@ -145,6 +146,13 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         view.setOpponentWaits(fixture);
         const oldFormatCompatible = self.hidden && !panel.hidden;
         const visibleBeforeOwnTurn = !panel.hidden && !view.readSession().observation;
+        const seatCards = [...overlay.querySelectorAll('[data-position]')];
+        const firstCards = seatCards.map(card => ({
+          position: card.dataset.position,
+          kind: card.querySelector('.phase2-seat-wait-kind').textContent,
+          entries: [...card.querySelectorAll('[data-tile]')].map(row => [row.dataset.tile, row.textContent]),
+        }));
+        const onBoardBeforeOwnTurn = !overlay.hidden && visibleBeforeOwnTurn;
         await Promise.all([open(left), open(top), open(right)]);
         const tileText = (detail, tile) => detail.querySelector(`[data-tile="${tile}"]`).textContent;
         const first = {
@@ -162,7 +170,13 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
           seats: [{ ...fixture.seats[0], evidenceCount: 3, tiles: allFaces([model('3m', .4, 5), ...fixture.seats[0].tiles]) },
             ...fixture.seats.slice(1)] });
         const changed = { event: element('opponent-waits-event').textContent, cue: cue(left), expanded: left.open,
-          rankedFirst: left.querySelector('[data-tile]').dataset.tile };
+          rankedFirst: left.querySelector('[data-tile]').dataset.tile,
+          onBoardFirst: seatCards[0].querySelector('[data-tile]').dataset.tile };
+        view.setOpponentWaits({ ...fixture, seats: fixture.seats.slice(0, 2) });
+        const goneSeat = seatCards[2].querySelector('.phase2-seat-wait-kind').textContent === '證據不足' &&
+          seatCards[2].querySelector('[data-tile]') === null;
+        view.setOpponentWaits({ ...fixture, events: [{ type: 'gap' }] });
+        const clearOnGap = overlay.hidden;
         const selfRead = { target: 'bottom', visibility: 'public-only', evidenceCount: 3, hand: ['PRIVATE-HAND-SENTINEL'],
           tiles: allFaces([model('4s', .5, 5, ['底家曾捨兩張索子']), model('7s', .34, 4), model('6p', .28, 3),
             model('4m', .11, 2), { ...observed('S', 1), priority: 10, evidence: ['PRIVATE-WAIT-SENTINEL'] }]) };
@@ -186,23 +200,47 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         view.setOpponentWaits(fixture);
         const oldFormatHidesPriorReport = self.hidden && !panel.hidden && publicDetail.querySelectorAll('[data-tile]').length === 0;
         view.setOpponentWaits({ ...fixture, selfRead });
-        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, selfRead: {
+        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, overlay, fixture,
+          onBoard: { firstCards, onBoardBeforeOwnTurn, goneSeat, clearOnGap }, selfRead: {
           selfInitiallyHidden, oldFormatCompatible, selfVisible, selfOutline, publicOnly, rejectsPrivateReport,
           preservesOpen, oldFormatHidesPriorReport,
         } };
       }
 
       try {
-        const { panel, self, ...waits } = await opponentWaitPanel();
+        const { panel, self, overlay, fixture, ...waits } = await opponentWaitPanel();
         await view.open({ src: videoUrl, mediaId });
         waits.clearOnRun = panel.hidden;
         waits.selfRead.clearOnRun = self.hidden;
+        waits.onBoard.clearOnRun = overlay.hidden;
+        if (!view.video.videoWidth) await new Promise(resolve => view.video.addEventListener('loadedmetadata', resolve, { once: true }));
+        const stage = element('stage');
+        stage.style.width = '320px';
+        stage.style.height = '270px';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        view.setOpponentWaits(fixture);
+        const stageBox = stage.getBoundingClientRect();
+        const image = overlay.getBoundingClientRect();
+        const scale = Math.min(stageBox.width / view.video.videoWidth, stageBox.height / view.video.videoHeight);
+        waits.onBoard.fitted = Math.abs(image.width - view.video.videoWidth * scale) < 1 &&
+          Math.abs(image.height - view.video.videoHeight * scale) < 1 &&
+          Math.abs(image.top - stageBox.top - (stageBox.height - image.height) / 2) < 1;
+        waits.onBoard.pointerTransparent = getComputedStyle(overlay).pointerEvents === 'none';
+        waits.onBoard.anchors = [...overlay.querySelectorAll('[data-position]')].map(card => {
+          const { left, top, right, bottom, width } = card.getBoundingClientRect();
+          return { position: card.dataset.position, x: (left + width / 2 - image.left) / image.width,
+            y: (top - image.top) / image.height, inside: left >= image.left && top >= image.top &&
+              right <= image.right && bottom <= image.bottom && card.scrollWidth <= card.clientWidth };
+        });
+        stage.style.removeProperty('width');
+        stage.style.removeProperty('height');
         view.video.muted = true;
         await view.video.play();
         const startedAt = view.video.currentTime;
         sync();
         await turn('outcome-1', 'outcome-turn-1');
         await result('outcome-1', 'loss', -100);
+        waits.onBoard.clearOnSettlement = overlay.hidden;
         const afterLoss = display();
         await turn('outcome-2', 'outcome-turn-2');
         const afterNextRound = display();
@@ -257,6 +295,19 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(waits.changed.expanded, true);
     assert.match(waits.changed.cue, /3萬 40.0%、8萬 35.6%/u);
     assert.equal(waits.changed.rankedFirst, '3m');
+    const onBoard = waits.onBoard;
+    assert.ok(onBoard.onBoardBeforeOwnTurn && onBoard.goneSeat && onBoard.clearOnGap && onBoard.clearOnRun &&
+      onBoard.clearOnSettlement && onBoard.fitted && onBoard.pointerTransparent);
+    assert.deepEqual(onBoard.firstCards, [
+      { position: 'left', kind: '若已聽牌', entries: [['8m', '8萬35.6%']] },
+      { position: 'top', kind: '牌型可證', entries: [['F', '發']] },
+      { position: 'right', kind: '校準估計', entries: [['2p', '2筒25.0%']] },
+    ]);
+    assert.equal(waits.changed.onBoardFirst, '3m');
+    const [left, across, right] = onBoard.anchors;
+    assert.ok(onBoard.anchors.every(card => card.inside));
+    assert.ok(left.x < .25 && right.x > .75 && across.x > .5 && across.x < .8 &&
+      across.y < left.y && left.y === right.y);
     const selfRead = waits.selfRead;
     assert.ok(selfRead.selfInitiallyHidden && selfRead.oldFormatCompatible && selfRead.selfVisible && selfRead.clearOnRun);
     assert.match(selfRead.selfOutline, /4索 50.0%、7索 34.0%、6筒 28.0%.*若已聽牌/u);

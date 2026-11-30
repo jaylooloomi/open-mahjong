@@ -1,5 +1,5 @@
 import { phaseTwoAdviceDeadline } from '../../src/phase2/phase2-contract.mjs';
-import { mountOpponentWaitsPanel } from './phase2-opponent-waits-panel.mjs';
+import { mountOpponentSeatOverlay, mountOpponentWaitsPanel } from './phase2-opponent-waits-panel.mjs';
 import { createPhaseTwoMockController, projectPhaseTwoSlot } from '../../src/phase2/phase2-mock.mjs';
 
 const unknown = '未知';
@@ -51,6 +51,7 @@ function mountMarkup(root) {
         <div>
           <div id="phase2-stage" class="phase2-stage">
             <video id="phase2-video" controls playsinline preload="metadata" disablepictureinpicture></video>
+            <div id="phase2-opponent-seat-overlay" class="phase2-opponent-seat-overlay" hidden></div>
             <div id="phase2-markers" class="phase2-markers"></div>
           </div>
           <p id="phase2-status" class="phase2-status" role="status">等待影片。</p>
@@ -98,6 +99,8 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
   const video = item('video');
   const stage = item('stage');
   const opponents = mountOpponentWaitsPanel(item('opponent-waits-host'), { formatTile: tileLabel, formatTime: timestamp });
+  const opponentOverlay = item('opponent-seat-overlay');
+  const setOpponentOverlay = mountOpponentSeatOverlay(opponentOverlay, { formatTile: tileLabel });
   const document = root.ownerDocument;
   const window = document.defaultView;
   const listeners = new AbortController();
@@ -310,6 +313,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
     firstActiveFrameAtMs = 0;
     outcomes = new Map();
     opponents.setReport(null);
+    setOpponentOverlay(null);
     clock = window.performance.now();
     mock.beginRun(runId, mediaId, { preserveAuto });
     text('outcome', '尚無可確認的原片結算。');
@@ -354,11 +358,19 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
     hud.style.top = `${Math.max(0, Math.min(Number.parseFloat(hud.style.top), workbench.clientHeight - hud.offsetHeight))}px`;
   }
 
+  function fitOpponentOverlay() {
+    const { videoWidth: width, videoHeight: height } = video;
+    const area = projectPhaseTwoSlot([0, 0, width, height], { width, height }, viewport);
+    if (!area) return;
+    for (const [property, value] of Object.entries(area)) opponentOverlay.style[property] = value + 'px';
+  }
+
   function geometryChanged() {
     const next = { width: stage.clientWidth, height: stage.clientHeight };
     if (next.width === viewport.width && next.height === viewport.height) return;
     viewport = next;
     geometryNumber++;
+    fitOpponentOverlay();
     preserveHudPosition();
     mock.invalidate('geometry-changed');
   }
@@ -392,9 +404,11 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
   });
 
   listen(video, 'loadedmetadata', () => {
+    fitOpponentOverlay();
     if (pendingStart !== null && pendingStart > 0) video.currentTime = pendingStart / 1000;
     pendingStart = null;
   });
+  listen(video, 'resize', fitOpponentOverlay);
   listen(video, 'playing', () => {
     firstActiveFrameAtMs = now();
     selectedHistory = null;
@@ -495,6 +509,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
         (message.geometry && message.geometry.version !== 'geometry-' + geometryNumber))) return false;
       if (!mock.receiveObservation(message)) return false;
       if (message.type === 'settlement') {
+        setOpponentOverlay(null);
         const result = message.settlement;
         const previous = outcomes.get(result.id);
         const updated = { outcome: result.outcome ?? previous?.outcome, selfResult: result.selfResult ?? previous?.selfResult,
@@ -525,7 +540,10 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
       item('style').replaceChildren(...styles.map(name => { const option = node('option', name); option.value = name; return option; }));
       item('style').value = selected;
     },
-    setOpponentWaits: opponents.setReport,
+    setOpponentWaits(report) {
+      opponents.setReport(report);
+      setOpponentOverlay(report);
+    },
     setStatus(value) { currentStatus = value; render(); },
     readSession() {
       const value = mock.readState();

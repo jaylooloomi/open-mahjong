@@ -1,4 +1,4 @@
-import { mountOpponentWaitsPanel } from '../phase2/phase2-opponent-waits-panel.mjs';
+import { mountOpponentSeatOverlay, mountOpponentWaitsPanel } from '../phase2/phase2-opponent-waits-panel.mjs';
 
 const $ = id => document.getElementById(id);
 const unknown = '未知';
@@ -41,6 +41,8 @@ const canvas = globalThis.document?.getElementById('board');
 const graphics = canvas?.getContext('2d');
 const waitHost = globalThis.document?.getElementById('opponent-waits');
 const waitPanel = waitHost ? mountOpponentWaitsPanel(waitHost, { formatTile: tileText }) : null;
+const seatOverlay = globalThis.document?.getElementById('opponent-seat-overlay');
+const setSeatOverlay = seatOverlay ? mountOpponentSeatOverlay(seatOverlay, { formatTile: tileText }) : null;
 let config;
 let preferenceKey;
 let stream;
@@ -210,13 +212,15 @@ async function paint() {
   if (fetchPreview) return;
   const preview = latest?.preview;
   if (!preview || painted?.index === preview.index) return;
+  const report = latest.opponentWaits;
   const abort = new AbortController();
   fetchPreview = abort;
   try {
     const response = await fetch(`/preview/${preview.index}`, { signal: abort.signal });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error('影格暫時無法顯示。');
     const rgb = new Uint8Array(await response.arrayBuffer());
-    if (!latest?.preview || abort.signal.aborted || rgb.length !== preview.width * preview.height * 3) return;
+    if (!latest?.preview || abort.signal.aborted) return;
+    if (rgb.length !== preview.width * preview.height * 3) throw new Error('影格尺寸不符。');
     const rgba = new Uint8ClampedArray(preview.width * preview.height * 4);
     for (let source = 0, target = 0; source < rgb.length; source += 3, target += 4) {
       rgba[target] = rgb[source];
@@ -233,11 +237,19 @@ async function paint() {
     painted = preview;
     canvas.dataset.frame = String(preview.index);
     $('empty-view').hidden = true;
+    setSeatOverlay?.(report);
     renderMarkers(latest);
   } catch {
-    if (!abort.signal.aborted) $('empty-view').hidden = false;
+    if (!abort.signal.aborted && latest?.preview?.index === preview.index) {
+      painted = null;
+      setSeatOverlay?.(null);
+      renderMarkers(latest);
+      setText('empty-view', '影格暫時無法顯示。');
+      $('empty-view').hidden = false;
+    }
   } finally {
     fetchPreview = null;
+    if (latest?.preview && latest.preview.index !== preview.index) void paint();
   }
 }
 
@@ -309,6 +321,7 @@ function render(state) {
   if (!state?.preview) {
     fetchPreview?.abort();
     painted = null;
+    setSeatOverlay?.(null);
     $('empty-view').hidden = false;
     setText('empty-view', status.textContent);
   } else {
