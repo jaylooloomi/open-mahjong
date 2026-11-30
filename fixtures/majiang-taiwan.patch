@@ -33,10 +33,10 @@ index 28142b20d514429f040696b42b724f877a4a3302..a2c04f9d92c4acd93c3796dd5171e49a
  ## 技術
  
 diff --git a/index.html b/index.html
-index d3721a375aaec1b2500c7f66f2809d418f177a47..46c1e9c75100ace419cf95919b0f39f5b6b34f7b 100644
+index d3721a375aaec1b2500c7f66f2809d418f177a47..cc8dc32815290471ccc21560704b72c0c5419f9c 100644
 --- a/index.html
 +++ b/index.html
-@@ -11,6 +11,7 @@
+@@ -11,12 +11,16 @@
    <link rel="stylesheet" href="src/css/index.css">
    <script src="src/js/page/tiles-locknum.js" async></script>
    <script src="src/js/page/play-or-watch.js" type="module"></script>
@@ -44,7 +44,16 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..46c1e9c75100ace419cf95919b0f39f5
  </head>
  
  <body>
-@@ -28,6 +29,12 @@
+   <br> <!-- because in rare cases, padding-top is overkill -->
+ 
+   <main class="board" tabindex="0">
++    <div class="table-status" lang="zh-Hant" role="status" aria-atomic="true" hidden>
++      <span data-table-round></span>
++    </div>
+     <div class="players">
+       <div class="player" id="0" data-wincount="0" data-score="2000"></div>
+       <div class="player" id="1" data-wincount="0" data-score="2000"></div>
+@@ -28,23 +32,21 @@
      <div class="corner settings">設定...</div>
      <div class="corner theming">主題</div>
      <div class="discards"></div>
@@ -57,7 +66,17 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..46c1e9c75100ace419cf95919b0f39f5
      <div class="sidebar">
        <div class="knowledge"></div>
      </div>
-@@ -45,6 +52,7 @@
+ 
+-    <div class="windicator">
+-      <div class="player-wind tc e">西</div>
+-      <div class="player-wind rc">南</div>
+-      <div class="player-wind bc">東</div>
+-      <div class="player-wind lc">北</div>
+-      <div class="wind-of-the-round">東　南　西　北</div>
+-      <div class="hand-counter"></div>
+-    </div>
+-
+     <div class="hidden modal"></div>
    </main>
  
    <footer>
@@ -65,7 +84,7 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..46c1e9c75100ace419cf95919b0f39f5
      台灣十六張改版：<strong>Mike Chen</strong> ｜
      開源原作：<a target="_blank" nofollow href="https://mastodon.social/@TheRealPomax">Pomax</a> ｜
      台灣麻將改版
-@@ -116,4 +124,4 @@
+@@ -116,4 +118,4 @@
  
  </body>
  
@@ -641,10 +660,22 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..1260aeeeb75b37615d4490e35944a8e4
 \ No newline at end of file
 +}
 diff --git a/src/css/players.css b/src/css/players.css
-index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..e9baf49e1d182cb3fd19daadd29f226f38db0d1c 100644
+index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..d0cf1e6ff26a20ec603ba716313722fbc62ea817 100644
 --- a/src/css/players.css
 +++ b/src/css/players.css
-@@ -88,10 +88,11 @@
+@@ -20,9 +20,10 @@
+ 
+ .player.winner {
+   background: var(--player-winner);
++  --seat-win-mark: "✧ ";
+ }
+ 
+-.player.winner:before {
++.player.winner:not([data-seat-wind])::before {
+   content: '✧';
+ }
+ 
+@@ -88,10 +89,11 @@
    transform: rotate(var(--p1)) translate(var(--xp), 0);
  }
  
@@ -658,7 +689,7 @@ index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..e9baf49e1d182cb3fd19daadd29f226f
  }
  
  .player:nth-child(3) {
-@@ -99,7 +100,17 @@
+@@ -99,7 +101,17 @@
    transform: rotate(var(--p3)) translate(0, var(--yp));
  }
  
@@ -681,36 +712,171 @@ index fddd654d4f1f532850e8bfb65683cdf6a3ba7089..e9baf49e1d182cb3fd19daadd29f226f
 +  --seat-offset: calc(-2 * var(--ph));
 +}
 diff --git a/src/css/windicator.css b/src/css/windicator.css
-index a492a236b81d602f81576f14a4db41eb2c9b9b35..f5e31c77263a04afe70ff402f6a443ca64598f67 100644
+index a492a236b81d602f81576f14a4db41eb2c9b9b35..3bb5feefead195eb68983a9ab8bf25ee9f1d2e4e 100644
 --- a/src/css/windicator.css
 +++ b/src/css/windicator.css
-@@ -77,7 +77,8 @@
-   top: 0;
- }
- 
+@@ -1,139 +1,31 @@
+-.windicator {
+-  --wi: 1.2em;
+-  --slide: 0em;
+-  --speed: 0.3s;
+-  --fade-speed: 0.5s;
+-  --wotr-dim: 5.5em;
+-  --inner-dim: calc(var(--wotr-dim) / 6);
+-  --offset: -11.5em;
+-
+-  font-family: Hiragina, 'MS Mincho', sans-serif;
+-  border: 3px solid var(--windicator-border);
+-  background: var(--windicator-background);
+-  width: var(--wotr-dim);
+-  height: var(--wotr-dim);
+-  position: absolute;
+-  z-index: 2;
+-  top: calc(50% - calc(var(--wotr-dim) / 2));
+-  left: calc(50% - calc(var(--wotr-dim) / 2));
+-  transform: rotate(45deg);
+-  box-shadow: 3px 3px 13px 3px var(--windicator-shadow);
+-  margin-top: var(--offset);
+-  margin-left: var(--offset);
+-}
+-
+-.finished .windicator {
+-  z-index: 10;
+-}
+-
+-.windicator .wind-of-the-round {
+-  white-space: nowrap;
+-  display: flex;
+-  align-items: center;
+-  text-indent: calc(calc(1em / 8) - var(--slide));
+-  transition: text-indent;
+-  transition-duration: var(--speed);
+-  transition-timing-function: ease-in-out;
+-  color: white;
+-  font-size: calc(var(--wotr-dim) / 2.5);
++.table-status {
+   position: absolute;
+-  left: calc(50% - calc(var(--inner-dim) / 1.8));
+-  top: calc(50% - calc(var(--inner-dim) / 1.8));
+-  width: var(--inner-dim);
+-  height: var(--inner-dim);
+-  overflow: hidden;
+-  background: var(--windicator-wotr-background);
+-  border: 3px solid var(--windicator-wotr-border);
+-  transform: rotate(-45deg);
+-  box-shadow: 3px 3px 13px 3px var(--windicator-wotr-shadow);
+-}
+-
+-.windicator .player-wind {
++  inset-block-start: -2rem;
++  inset-inline-start: 0.65rem;
++  block-size: 2rem;
+   display: flex;
+-  font-weight: 400;
+-  justify-content: center;
+   align-items: center;
+-  color: var(--windicator-player-wind);
+-  background: var(--windicator-player-wind-background);
+-  border: 1px solid var(--windicator-player-wind-border);
+-  box-shadow: 0 0 4px 1px var(--windicator-player-wind-border);
+-  border-radius: 50%;
+-  margin: 3px;
+-  position: absolute;
+-  width: var(--wi);
+-  height: var(--wi);
+-  transform: rotate(-45deg);
+-  transition: left, top, right, bottom;
+-  transition-duration: var(--speed);
+-  transition-timing-function: linear;
+-}
+-
+-.windicator .e {
+-  text-indent: 1px;
+-}
+-
+-.windicator .tc {
+-  left: 0;
+-  top: 0;
+-}
+-
 -.windicator .rc {
-+:root[data-turn-direction="clockwise"] .windicator .lc,
-+:root:not([data-turn-direction="clockwise"]) .windicator .rc {
-   top: 0;
-   left: calc(100% - calc(1.35 * var(--wi)));
- }
-@@ -87,7 +88,8 @@
-   left: calc(100% - calc(1.35 * var(--wi)));
- }
- 
+-  top: 0;
+-  left: calc(100% - calc(1.35 * var(--wi)));
+-}
+-
+-.windicator .bc {
+-  top: calc(100% - calc(1.35 * var(--wi)));
+-  left: calc(100% - calc(1.35 * var(--wi)));
+-}
+-
 -.windicator .lc {
-+:root[data-turn-direction="clockwise"] .windicator .rc,
-+:root:not([data-turn-direction="clockwise"]) .windicator .lc {
-   top: calc(100% - calc(1.35 * var(--wi)));
-   left: 0;
+-  top: calc(100% - calc(1.35 * var(--wi)));
+-  left: 0;
++  color: var(--cream);
++  font: 600 0.875rem/1.2 system-ui, sans-serif;
++  font-variant-numeric: tabular-nums;
++  text-shadow: 0 1px 2px rgb(0 0 0 / 0.55);
++  pointer-events: none;
  }
-@@ -136,4 +138,4 @@
  
- .finished .windicator .hand-counter {
-   display: none;
+-.windicator.done .wind-of-the-round {
+-  color: transparent;
++.table-status[hidden] {
++  display: none;
+ }
+ 
+-.windicator.done .wind-of-the-round:before {
+-  text-indent: 0;
+-  content: '〆';
+-  color: var(--windicator-done);
+-  font-family: Hiragino, 'MS Mincho', sans-serif;
+-  font-size: 300%;
+-  position: absolute;
+-  z-index: 3;
+-  height: 1em;
+-  width: 1em;
+-  font-size: 123%;
++/* Stack the wind inside the nameplate to preserve the rack's available width. */
++.player[data-seat-wind]::before {
++  content: var(--seat-win-mark, "") attr(data-name) "\a" attr(data-seat-wind);
++  font: 600 0.8rem/1.1 system-ui, sans-serif;
++  border-radius: 0.4rem;
++  padding: 0.2rem 0.3rem;
++  pointer-events: none;
+ }
+ 
+-.windicator.done .player-wind {
+-  opacity: 0.2;
++.player[data-seat-dealer]::before {
++  content: var(--seat-win-mark, "") attr(data-name) "\a" attr(data-seat-wind) " · " attr(data-seat-dealer);
++  border-color: #efc660;
+ }
+-
+-.windicator .hand-counter {
+-  height: 1em;
+-  color: var(--windicator-color);
+-  text-shadow:
+-    -1px -1px 0 var(--windicator-outline),
+-    1px -1px 0 var(--windicator-outline),
+-    -1px 1px 0 var(--windicator-outline),
+-    1px 1px 0 var(--windicator-outline);
+-  position: absolute;
+-  z-index: 100;
+-  top: calc(calc(var(--wotr-dim) / 2) - 1.9em);
+-  left: calc(calc(0em - calc(var(--wotr-dim) / 2)) - 1.4em);
+-  transform: rotate(-45deg);
+-  text-align: left;
+-  font-family: arial;
+-  padding: 4px;
+-  padding-top: 4px;
+-  font-weight: bold;
+-  font-variant: small-caps;
+-}
+-
+-.finished .windicator .hand-counter {
+-  display: none;
 -}
 \ No newline at end of file
-+}
 diff --git a/src/js/core/algorithm/tiles-needed.js b/src/js/core/algorithm/tiles-needed.js
 index 84ec0564bd7fb36f0e21065ce1a2d14f42c51f4e..2da2ddfdb46aca3cc60f64dea979812fa236c15b 100644
 --- a/src/js/core/algorithm/tiles-needed.js
@@ -761,7 +927,7 @@ index 84ec0564bd7fb36f0e21065ce1a2d14f42c51f4e..2da2ddfdb46aca3cc60f64dea979812f
 +
 +export { readyDiscardsFor, tilesNeeded };
 diff --git a/src/js/core/game/game.js b/src/js/core/game/game.js
-index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a106f0682c 100644
+index 9aa3e82253444961292358565ceeeae277cb7b22..4468ba04b833c21d9dd1795ff77bc60ae267007e 100644
 --- a/src/js/core/game/game.js
 +++ b/src/js/core/game/game.js
 @@ -1,10 +1,18 @@
@@ -836,7 +1002,32 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
      if (!result.draw && !config.FORCE_DRAW) {
        this.hand++;
        this.draws = 0;
-@@ -320,14 +338,20 @@ class Game {
+@@ -148,17 +166,15 @@ class Game {
+     }
+ 
+     await players.asyncAll(p => {
+-      let offset = parseInt(p.id);
+-      let playerwind = (this.wind + offset) % 4;
+-
+-      // Do we need to rotate player winds in the
+-      // opposite direction of the round winds?
+-      if (this.rules.reverse_wind_direction) {
+-        playerwind = (4 + this.wind - offset) % 4;
+-      }
+-
++      // `this.wind` identifies the dealer seat that starts play, and East is relative to that seat.
++      const offset = (Number(p.id) - this.wind + 4) % 4;
++      const playerwind = this.rules.reverse_wind_direction ? (4 - offset) % 4 : offset;
+       p.reset(playerwind, this.windOfTheRound, this.hand, this.draws);
+     });
++    players.find(player => player.ui?.updateTableStatus)?.ui.updateTableStatus({
++      windOfTheRound: this.windOfTheRound, hand: this.hand, draws: this.draws, dealerStreak: this.dealerStreak,
++      seatWinds: players.map(player => player.wind),
++    });
+ 
+     // used for play debugging:
+     if (config.PAUSE_ON_HAND && this.hand === config.PAUSE_ON_HAND) {
+@@ -320,14 +336,20 @@ class Game {
  
      // deal supplement tile(s) for as long as necessary
      let revealed = false;
@@ -859,7 +1050,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
    }
  
    /**
-@@ -341,11 +365,12 @@ class Game {
+@@ -341,11 +363,12 @@ class Game {
      await players.asyncAll(p => p.playerGaveUpKongTile(pid, claim.tile));
  
      let winner = players[claim.by];
@@ -873,7 +1064,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
    }
  
    /**
-@@ -370,11 +395,16 @@ class Game {
+@@ -370,11 +393,16 @@ class Game {
      let currentPlayerId = this.currentPlayerId;
      this.playDelay = (hand === config.PAUSE_ON_HAND && this.counter === config.PAUSE_ON_PLAY) ? 60 * 60 * 1000 : config.PLAY_INTERVAL;
      let player = players[currentPlayerId];
@@ -890,7 +1081,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
      console.debug(`%chand ${hand}, play ${this.counter}`, `color: red; font-weight: bold;`);
      console.debug(`current seed: ${config.PRNG.seed()}`);
  
-@@ -388,6 +418,7 @@ class Game {
+@@ -388,6 +416,7 @@ class Game {
        discard = false;
        discardpid = false;
        let claim = await this.dealTile(player);
@@ -898,7 +1089,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
        if (claim) return this.processKongRob(claim);
      }
  
-@@ -395,13 +426,21 @@ class Game {
+@@ -395,13 +424,21 @@ class Game {
        // If this is claim call, then the player receives
        // the current discard instead of drawing a tile:
        config.log(`${player.id} <  ${discard.getTileFace()} (${claim.claimtype})`);
@@ -921,7 +1112,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
          let kong = tiles;
          let robbed = await Promise.all(
            players.map(p => new Promise(resolve => p.robKong(player.id, kong, this.wall.remaining, resolve)))
-@@ -414,7 +453,14 @@ class Game {
+@@ -414,7 +451,14 @@ class Game {
          }
  
          // if no one can, then this player now needs a supplement tile.
@@ -937,7 +1128,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
        }
      }
  
-@@ -426,10 +472,11 @@ class Game {
+@@ -426,10 +470,11 @@ class Game {
      do {
        if (discard) discard.unmark('discard');
  
@@ -950,7 +1141,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
  
        // no winner, but did this player declare/meld a kong?
        if (discard.exception === CLAIM.KONG) {
-@@ -438,6 +485,7 @@ class Game {
+@@ -438,6 +483,7 @@ class Game {
  
          // If they did, can someone rob it?
          let claim = await this.processKong(player, kong, melded);
@@ -958,7 +1149,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
          if (claim) return this.processKongRob(claim);
  
          // No one robbed this kong. Set the discard to `false` so
-@@ -457,40 +505,11 @@ class Game {
+@@ -457,40 +503,11 @@ class Game {
      await this.continue("just before getAllClaims() in play()");
      claim = await this.getAllClaims(); // players take note of the fact that a discard happened as part of their determineClaim()
      if (claim) {
@@ -1000,7 +1191,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
  
      // If we get here, nothing of note happened, and we just move on to the next player.
      await this.continue("just before scheduling the next play() call");
-@@ -505,34 +524,53 @@ class Game {
+@@ -505,34 +522,53 @@ class Game {
      }, config.BOT_PLAY ? config.BOT_PLAY_DELAY : this.playDelay);
    }
  
@@ -1058,7 +1249,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
          }
        }
      } while (revealed);
-@@ -551,7 +589,11 @@ class Game {
+@@ -551,7 +587,11 @@ class Game {
     * was the last hand to be played and it resolved
     * in a way that would normally rotate the winds).
     */
@@ -1071,7 +1262,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
      let hand = this.hand;
      let players = this.players;
      let currentPlayerId = this.currentPlayerId;
-@@ -569,6 +611,7 @@ class Game {
+@@ -569,6 +609,7 @@ class Game {
      console.debug('disclosure array:', fullDisclosure);
  
      await players.asyncAll(p => p.endOfHand(fullDisclosure));
@@ -1079,7 +1270,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
  
      // And of course, calculate the scores.
      console.debug("SCORING TILES");
-@@ -593,74 +636,18 @@ class Game {
+@@ -593,74 +634,18 @@ class Game {
  
      // Before we move on, record this step in the game,
      // and show the score line in a dismissable modal.
@@ -1157,7 +1348,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
    /**
     * Called as part of `play()` during the "play one"
     * phase, this function processes the discard as
-@@ -671,6 +658,8 @@ class Game {
+@@ -671,6 +656,8 @@ class Game {
     */
    async processDiscard(player) {
      let discard = this.discard;
@@ -1166,7 +1357,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
      console.debug(`${player.id} discarded ${discard.getTileFace()}`);
      config.log(`${player.id}  > ${discard.getTileFace()}`);
      player.remove(discard);
-@@ -692,8 +681,8 @@ class Game {
+@@ -692,8 +679,8 @@ class Game {
     * and the game is on hold until all claims (including
     * passes) are in.
     *
@@ -1177,7 +1368,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
     */
    async getAllClaims() {
      await this.continue("getAllClaims");
-@@ -702,24 +691,27 @@ class Game {
+@@ -702,24 +689,27 @@ class Game {
      let currentpid = this.currentPlayerId;
      let discard = this.discard;
  
@@ -1216,7 +1407,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
  
      // artificial delay, if required for human play
      if (currentpid === 0 && !config.BOT_PLAY && config.BOT_DELAY_BEFORE_DISCARD_ENDS) {
-@@ -728,13 +720,7 @@ class Game {
+@@ -728,13 +718,7 @@ class Game {
        });
      }
  
@@ -1231,7 +1422,7 @@ index 9aa3e82253444961292358565ceeeae277cb7b22..c410452ba372379436589ba917b818a1
    }
  
    /**
-@@ -745,6 +731,7 @@ class Game {
+@@ -745,6 +729,7 @@ class Game {
     * claim, instead of drawing a new tile from the wall.
     */
    processClaim(player, claim) {
@@ -2060,7 +2251,7 @@ index 60d3e1e78bb530a74319e7d2c034aa03f9819b45..a1dd429f1def7440fb204b332e32f8c0
      if (this.ui) this.ui.lockClaim(tiles);
    }
 diff --git a/src/js/core/players/ui/client-ui-master.js b/src/js/core/players/ui/client-ui-master.js
-index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8db10245a 100644
+index e193b8d1c3546b42c74496f42f8b83cef8936520..4dc22c35e889dd6ba352cd1ab01b4a949a6b7671 100644
 --- a/src/js/core/players/ui/client-ui-master.js
 +++ b/src/js/core/players/ui/client-ui-master.js
 @@ -1,9 +1,10 @@
@@ -2069,7 +2260,8 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
 +import { config, CLAIM, shouldShowOpenHands } from "../../../../config.js";
 +import { playClip, playTableCue } from "../../../page/audio.js";
  import { create } from "../../utils/utils.js";
- import { rotateWinds } from "./windicator.js";
+-import { rotateWinds } from "./windicator.js";
++import { renderTableStatus } from "./windicator.js";
  import { modal } from "../../../page/modal/modal.js";
  import { TaskTimer } from "../../../core/utils/task-timer.js";
 +import { bindPagePause } from "../../../page/page-pause.js";
@@ -2111,17 +2303,40 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      // Set custom display names for single player mode
      if (this.id === 0) {
        this.el.dataset.name = "玩家";
-@@ -196,6 +176,9 @@ class ClientUIMaster {
+@@ -69,7 +49,7 @@ class ClientUIMaster {
+   /**
+    * ...docs go here...
+    */
+-  reset(wind, windOfTheRound, hand, draws) {
++  reset() {
+     if (!this.el) return;
+ 
+     this.el.setAttribute(`class`, `player`);
+@@ -89,8 +69,10 @@ class ClientUIMaster {
+ 
+     if (this.countdownTimer) this.countdownTimer.cancel();
+     this.countdownTimer = false;
++  }
+ 
+-    rotateWinds(this.rules, wind, windOfTheRound, hand, draws)
++  updateTableStatus(snapshot) {
++    renderTableStatus(snapshot);
+   }
+ 
+   /**
+@@ -196,7 +178,10 @@ class ClientUIMaster {
     * than one game is played consecutively.
     */
    gameWillStart() {
+-    rotateWinds.reset();
 +    if (config.PAUSE_ON_BLUR && this.id === 0) {
 +      this.releasePagePause = bindPagePause(window, document, () => this.player.game.pause());
 +    }
-     rotateWinds.reset();
++    this.updateTableStatus(null);
      playClip(`start`);
      this.playerbanks.forEach(b => {
-@@ -212,7 +195,7 @@ class ClientUIMaster {
+       if (this.rules) b.dataset.score = this.rules.player_start_score;
+@@ -212,7 +197,7 @@ class ClientUIMaster {
      if (config.BOT_PLAY) return resolve();
      let heading = `準備好了嗎？`;
      if (redraw) heading = `重新打這局？`;
@@ -2130,7 +2345,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
    }
  
    /**
-@@ -239,14 +222,13 @@ class ClientUIMaster {
+@@ -239,14 +224,13 @@ class ClientUIMaster {
    async confirmKong(tile, resolve) {
      if (config.BOT_PLAY) return resolve(true);
  
@@ -2147,7 +2362,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
    }
  
    /**
-@@ -330,8 +312,8 @@ class ClientUIMaster {
+@@ -330,8 +314,8 @@ class ClientUIMaster {
      }
  
      if (!force_reveal_player) {
@@ -2158,7 +2373,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      }
  
      disclosure.forEach((res, id) => {
-@@ -370,12 +352,17 @@ class ClientUIMaster {
+@@ -370,13 +354,18 @@ class ClientUIMaster {
      });
    }
  
@@ -2172,11 +2387,13 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
     * to the user.
     */
    endOfGame(scores) {
+-    rotateWinds.done();
 +    this.releasePagePause?.();
-     rotateWinds.done();
++    this.updateTableStatus(null);
      playClip(`end`);
  
-@@ -491,21 +478,36 @@ class ClientUIMaster {
+     let v = 0, b = -1;
+@@ -491,21 +480,36 @@ class ClientUIMaster {
      this.el.removeChild(tile);
    }
  
@@ -2223,7 +2440,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      this.removeLastDiscard();
      let locknum = 1 + this.getLockedTiles().length;
      tiles.forEach(tile => {
-@@ -552,10 +554,6 @@ class ClientUIMaster {
+@@ -552,10 +556,6 @@ class ClientUIMaster {
      discard.setFrom(player.id);
      this.discards.appendChild(discard);
  
@@ -2234,7 +2451,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      this.sortTiles(bank);
    }
  
-@@ -563,6 +561,7 @@ class ClientUIMaster {
+@@ -563,6 +563,7 @@ class ClientUIMaster {
     * See one or more tiles being revealed by a player.
     */
    see(tiles, player) {
@@ -2242,7 +2459,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      console.debug(`${this.id} sees ${tiles.map(t => t.dataset ? t.getTileFace() : t)} from ${player.id}`);
  
      let bank = this.playerbanks[player.id];
-@@ -594,22 +593,11 @@ class ClientUIMaster {
+@@ -594,22 +595,11 @@ class ClientUIMaster {
     * This function falls through to `see()`
     */
    seeClaim(tiles, player, claim) {
@@ -2266,7 +2483,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      this.removeLastDiscard();
      this.see(tiles, player);
  
-@@ -653,7 +641,7 @@ class ClientUIMaster {
+@@ -653,7 +643,7 @@ class ClientUIMaster {
     * but we don`t know specifically which tile.
     */
    receivedTile(player) {
@@ -3116,6 +3333,105 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..52b909c937a2f29d71041f0a5d340b89
  }
  
  export { ClientUI };
+diff --git a/src/js/core/players/ui/windicator.js b/src/js/core/players/ui/windicator.js
+index e4bb5cad69fda711e5111362ad99bc927475ed3d..5cbfc8d4405131d07e420e98103ebd7af474274f 100644
+--- a/src/js/core/players/ui/windicator.js
++++ b/src/js/core/players/ui/windicator.js
+@@ -1,73 +1,23 @@
+-/**
+- * A dedicated bit of code for rotating the winds as hands are played.
+- */
+-const rotateWinds = (function generateRotateWindsFunction() {
+-  const winds = Array.from(document.querySelectorAll('.player-wind'));
+-  const indicator = document.querySelector('.windicator');
+-  const handcount = indicator.querySelector('.hand-counter');
+-
+-  let previous = 0;
+-
+-  /**
+-   * This is the function that is exposed to UI code, and effects
+-   * the rotation of the player winds, and shifting the wind of
+-   * the round when appropriate.
+-   */
+-  function rotateWinds(rules, wind=false, wotr=false, hand='', draws='') {
+-    // we mark which round, hand, and replay this is:
+-    handcount.innerHTML = `round ${1+wotr}<br>hand ${hand}`;
+-    if (draws) { handcount.innerHTML += `<br>rtr ${draws}`; }
+-
+-    // determine what the hand wind would be, and if it's the
+-    // same as last round's we don't update anything, because
+-    // nothing has changed.
+-    let h = (wotr*4 + wind);
+-    if (h===previous) return;
+-
+-    // if the hand wind id is a different id, rotate the winds!
+-    previous = h;
+-    let p = (((h/4)|0)%4);
+-    let offset = (2 * p);
+-
+-    indicator.style.setProperty('--slide', offset + 'em');
+-
+-    // rotate counter clockwise if the rules say we should.
+-    if (rules.reverse_wind_direction) {
+-      winds.forEach(e => {
+-             if (e.classList.contains('tc')) { e.classList.remove('tc'); e.classList.add('lc'); }
+-        else if (e.classList.contains('rc')) { e.classList.remove('rc'); e.classList.add('tc'); }
+-        else if (e.classList.contains('bc')) { e.classList.remove('bc'); e.classList.add('rc'); }
+-        else if (e.classList.contains('lc')) { e.classList.remove('lc'); e.classList.add('bc'); }
+-      });
+-    }
+-
+-    // otherwise, rotate the winds clockwise.
+-    else {
+-      winds.forEach(e => {
+-            if (e.classList.contains('tc')) { e.classList.remove('tc'); e.classList.add('rc'); }
+-        else if (e.classList.contains('rc')) { e.classList.remove('rc'); e.classList.add('bc'); }
+-        else if (e.classList.contains('bc')) { e.classList.remove('bc'); e.classList.add('lc'); }
+-        else if (e.classList.contains('lc')) { e.classList.remove('lc'); e.classList.add('tc'); }
+-      });
+-    }
++const winds = ['東', '南', '西', '北'];
++
++export function formatRoundStatus({ windOfTheRound, hand, draws, dealerStreak }) {
++  const labels = [`${winds[windOfTheRound]}風圈`, `第 ${hand} 局`];
++  if (dealerStreak > 0) labels.push(`連莊 ${dealerStreak}`);
++  if (draws > 0) labels.push(`流局重打 ${draws}`);
++  return labels.join(' · ');
++}
++
++export function renderTableStatus(snapshot, root = document) {
++  const bar = root.querySelector('.table-status');
++  if (bar) {
++    bar.hidden = !snapshot;
++    bar.querySelector('[data-table-round]').textContent = snapshot ? formatRoundStatus(snapshot) : '';
+   }
+-
+-  rotateWinds.reset = function() {
+-    previous = 0;
+-    indicator.style.setProperty('--slide', '0em');
+-    winds[0].setAttribute('class', 'player-wind tc e');
+-    winds[1].setAttribute('class', 'player-wind rc');
+-    winds[2].setAttribute('class', 'player-wind bc');
+-    winds[3].setAttribute('class', 'player-wind lc');
+-    indicator.classList.remove('done');
+-  };
+-
+-  rotateWinds.done = function() {
+-    return (indicator.classList.add('done'));
++  for (const player of root.querySelectorAll('.players > .player')) {
++    const wind = snapshot?.seatWinds[player.id];
++    if (winds[wind]) player.dataset.seatWind = winds[wind];
++    else delete player.dataset.seatWind;
++    if (wind === 0) player.dataset.seatDealer = '莊';
++    else delete player.dataset.seatDealer;
+   }
+-
+-  // and of course, make sure to remember to expose that function...
+-  return rotateWinds;
+-})();
+-
+-export { rotateWinds };
++}
 diff --git a/src/js/core/scoring/ruleset.js b/src/js/core/scoring/ruleset.js
 index a8eb35f756b7744b6c9b3fe69a6276300adb6e40..f934f35dfb4215b88013bf5d98ac974a1b1ae000 100644
 --- a/src/js/core/scoring/ruleset.js
@@ -3878,10 +4194,26 @@ index 0000000000000000000000000000000000000000..1bb2d1f0adf2e633b93682734384ff5d
 +  };
 +}
 diff --git a/src/js/page/play-or-watch.js b/src/js/page/play-or-watch.js
-index cca38cbcc47c789bb13a56cd055b432da6daa7c2..5b53c1f6b92bec6aa175c1f298ea6df1e5d024b8 100644
+index cca38cbcc47c789bb13a56cd055b432da6daa7c2..432a887e1a470c4ef96facce2b6dd71fde716485 100644
 --- a/src/js/page/play-or-watch.js
 +++ b/src/js/page/play-or-watch.js
-@@ -62,7 +62,6 @@ import { rotateWinds } from "../core/players/ui/windicator.js";
+@@ -2,7 +2,6 @@ import "../core/utils/utils.js";
+ import { config } from "../../config.js";
+ import { modal } from "../page/modal/modal.js";
+ import { GameManager } from "../core/game/game-manager.js";
+-import { rotateWinds } from "../core/players/ui/windicator.js";
+ 
+ // import { ClientUIMaster } from "../core/players/ui/client-ui-master.js";
+ 
+@@ -32,7 +31,6 @@ import { rotateWinds } from "../core/players/ui/windicator.js";
+         game.scoreHistory,
+         () => {
+           document.body.classList.remove("finished");
+-          rotateWinds.reset();
+           offerChoice();
+         }
+       );
+@@ -62,7 +60,6 @@ import { rotateWinds } from "../core/players/ui/windicator.js";
        options,
        (result) => {
          config.BOT_PLAY = result === "watch";
@@ -4012,10 +4344,10 @@ index 0000000000000000000000000000000000000000..46965e1f5d0c8b41ad60919437efe49e
 +setInterval(() => { if (turn !== null) log('heartbeat', visibleState()); }, 10000);
 diff --git a/src/js/test/open-mahjong-round-rules.test.mjs b/src/js/test/open-mahjong-round-rules.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..49691263b581ff070ac187b333c0672bf679a17f
+index 0000000000000000000000000000000000000000..07d6d475169fc41a17d4b2d8ec41ece3f84af0b3
 --- /dev/null
 +++ b/src/js/test/open-mahjong-round-rules.test.mjs
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,610 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +
@@ -4581,6 +4913,50 @@ index 0000000000000000000000000000000000000000..49691263b581ff070ac187b333c0672b
 +  game.play = () => {};
 +  await game.startHand({ draw: true });
 +  assert.deepEqual([game.wind, game.hand, game.dealerStreak, game.draws, game.totalDraws], [2, 4, 3, 1, 1]);
++});
++
++test('first draw, East seat, settlement dealer tai, and continuation agree after a nondealer victory', async t => {
++  const startingDirection = config.TURN_DIRECTION;
++  t.after(() => { config.TURN_DIRECTION = startingDirection; });
++  for (const direction of ['counterclockwise', 'clockwise']) {
++    for (const reverse of [false, true]) await t.test(`${direction} / reverse winds ${reverse}`, async () => {
++      config.TURN_DIRECTION = direction;
++      const game = fixtureTurn('open_mahjong_win_on_discard', 1);
++      game.rules.reverse_wind_direction = reverse;
++      const nextDealer = reverse ? 3 : 1;
++      const other = 2;
++      Object.assign(game, { wind: 0, hand: 1, draws: 0, totalDraws: 0, totalPlays: 1, dealerStreak: 0 });
++      const updates = [];
++      game.players[0].ui = { reset() {}, handWillStart: (_, ready) => ready(), playWillStart() {},
++        updateTableStatus: snapshot => updates.push(snapshot) };
++      game.dealTiles = async () => {};
++      game.resolveKongs = (_, done) => done();
++      game.play = () => {};
++      await game.startHand({ winner: game.players[other] });
++
++      assert.equal(game.currentPlayerId, nextDealer);
++      assert.equal(game.players[nextDealer].wind, 0);
++      assert.deepEqual(game.players.map(player => player.wind), reverse ? [3, 2, 1, 0] : [3, 0, 1, 2]);
++      assert.deepEqual(updates.at(-1), { hand: 2, windOfTheRound: 0, draws: 0, dealerStreak: 0,
++        seatWinds: reverse ? [3, 2, 1, 0] : [3, 0, 1, 2] });
++      const score = player => game.rules.scoreTiles({ winner: true, selfdraw: false, wind: player.wind,
++        concealed: [0, 1, 2, 3, 4, 5, 9, 10, 11, 18, 19, 20, 21, 22, 23, 33, 33], locked: [], bonus: [] },
++      player.id, game.windOfTheRound, 15);
++      assert.equal(score(game.players[nextDealer]).tai - score(game.players[other]).tai, 1);
++      assert.ok(score(game.players[nextDealer]).log.includes('1 台 莊家'));
++      assert.ok(!score(game.players[other]).log.includes('1 台 莊家'));
++
++      await game.startHand({ winner: game.players[nextDealer] });
++      assert.deepEqual([game.currentPlayerId, game.hand, game.dealerStreak, game.draws], [nextDealer, 3, 1, 0]);
++      await game.startHand({ draw: true });
++      assert.deepEqual([game.currentPlayerId, game.hand, game.dealerStreak, game.draws], [nextDealer, 3, 2, 1]);
++      assert.deepEqual([updates.at(-1).draws, updates.at(-1).dealerStreak], [1, 2]);
++
++      game.wind = reverse ? 1 : 3;
++      await game.startHand({ winner: game.players[other] });
++      assert.deepEqual([game.currentPlayerId, game.players[0].wind, updates.at(-1).windOfTheRound], [0, 0, 1]);
++    });
++  }
 +});
 diff --git a/test/audio.test.mjs b/test/audio.test.mjs
 new file mode 100644
@@ -6008,4 +6384,51 @@ index 0000000000000000000000000000000000000000..b87d293b85d5219a5786ed0d32276dd2
 +  assert.equal(declared.tai, baseline.tai + 1);
 +  assert.equal(declared.total, baseline.total + config.TAI_SCORE);
 +  assert.deepEqual(declared.log.filter(line => line.includes('宣告聽牌')), ['1 台 宣告聽牌']);
++});
+diff --git a/test/table-wind-status.test.mjs b/test/table-wind-status.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd0730074cd4a6f7761b7453ccc439e79952fe2d
+--- /dev/null
++++ b/test/table-wind-status.test.mjs
+@@ -0,0 +1,41 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { formatRoundStatus, renderTableStatus } from '../src/js/core/players/ui/windicator.js';
++
++const start = { windOfTheRound: 0, hand: 1, draws: 0, dealerStreak: 0, seatWinds: [0, 1, 2, 3] };
++
++test('the upper rim displays hand, round wind, extension, and redraw', () => {
++  assert.equal(formatRoundStatus(start), '東風圈 · 第 1 局');
++  assert.equal(formatRoundStatus({ ...start, hand: 2 }), '東風圈 · 第 2 局');
++  assert.equal(formatRoundStatus({ ...start, windOfTheRound: 1, hand: 8, draws: 1, dealerStreak: 2 }),
++    '南風圈 · 第 8 局 · 連莊 2 · 流局重打 1');
++});
++
++test('actual nameplates receive winds by seat ID, transfer 莊, and reset without affecting names', () => {
++  const round = {};
++  const seats = ['2', '0', '3', '1'].map(id => ({ id, dataset: { name: id } }));
++  const byId = id => seats.find(seat => seat.id === id).dataset;
++  const bar = { hidden: true, querySelector: selector => selector === '[data-table-round]' ? round : null };
++  const root = {
++    querySelector: selector => selector === '.table-status' ? bar : null,
++    querySelectorAll: selector => selector === '.players > .player' ? seats : [],
++  };
++
++  renderTableStatus(start, root);
++  assert.equal(bar.hidden, false);
++  assert.equal(round.textContent, '東風圈 · 第 1 局');
++  assert.deepEqual(byId('0'), { name: '0', seatWind: '東', seatDealer: '莊' });
++  assert.deepEqual(byId('2'), { name: '2', seatWind: '西' });
++
++  renderTableStatus({ ...start, hand: 2, seatWinds: [3, 0, 1, 2] }, root);
++  assert.equal(round.textContent, '東風圈 · 第 2 局');
++  assert.deepEqual(byId('0'), { name: '0', seatWind: '北' });
++  assert.deepEqual(byId('1'), { name: '1', seatWind: '東', seatDealer: '莊' });
++  assert.deepEqual(byId('2'), { name: '2', seatWind: '南' });
++  assert.deepEqual(byId('3'), { name: '3', seatWind: '西' });
++
++  renderTableStatus(null, root);
++  assert.equal(bar.hidden, true);
++  assert.equal(round.textContent, '');
++  for (const seat of seats) assert.deepEqual(seat.dataset, { name: seat.id });
 +});
