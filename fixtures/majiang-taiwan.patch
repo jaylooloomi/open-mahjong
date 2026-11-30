@@ -2206,7 +2206,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..446f70d8fb2d0087c0a2ab35561f5db8
      bank.append(create(-1));
      this.sortTiles(bank);
 diff --git a/src/js/core/players/ui/client-ui.js b/src/js/core/players/ui/client-ui.js
-index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c79731ee1a 100644
+index ceee78f5d65e75e37786a93ae30195d792e7d090..52b909c937a2f29d71041f0a5d340b898e057807 100644
 --- a/src/js/core/players/ui/client-ui.js
 +++ b/src/js/core/players/ui/client-ui.js
 @@ -1,8 +1,31 @@
@@ -2267,7 +2267,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
    }
  
    listen(target, event, handler) {
-@@ -47,47 +89,58 @@ class ClientUI extends ClientUIMaster {
+@@ -47,47 +89,52 @@ class ClientUI extends ClientUIMaster {
      return () => removals.forEach(data => this.listen(data.target, data.event, data.handler));
    }
  
@@ -2343,12 +2343,6 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
 +      this.readyButton.setAttribute('aria-pressed', String(selectingReady));
 +      this.listen(this.readyButton, 'click', () => {
 +        this.gameBoard.focus();
-+        const face = readyTiles[0].getTileFace();
-+        if (!selectingReady && readyTiles.every(tile => tile.getTileFace() === face)) {
-+          const chosen = readyTiles.includes(this.player.latest) ? this.player.latest : readyTiles[0];
-+          this.clearDiscardInteraction(suggestions);
-+          return resolve(chosen, true);
-+        }
 +        this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, readyDiscards, selectingReady: !selectingReady });
 +      });
 +    }
@@ -2363,7 +2357,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
  
      // Add keyboard and mouse event listening for navigating
      // the selectable tiles and picking a discard.
-@@ -107,9 +160,10 @@ class ClientUI extends ClientUIMaster {
+@@ -107,9 +154,10 @@ class ClientUI extends ClientUIMaster {
     * (discardable) tiles in the player's tilebank.
     */
    addMouseEventsToTile(tile, suggestions, resolve) {
@@ -2376,7 +2370,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
      this.listen(tile, "mousedown", evt => this.initiateLongPress(evt, suggestions, resolve));
      this.listen(tile, "touchstart", evt => this.initiateLongPress(evt, suggestions, resolve));
    }
-@@ -118,6 +172,7 @@ class ClientUI extends ClientUIMaster {
+@@ -118,6 +166,7 @@ class ClientUI extends ClientUIMaster {
     * Keyboard interaction for discard selection.
     */
    listenForDiscardFromKeys(evt, tiles, suggestions, resolve) {
@@ -2384,7 +2378,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
      let code = evt.keyCode;
      let willBeHandled = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SIGNAL, VK_START, VK_END].some(supported => supported[code]);
      if (!willBeHandled) return;
-@@ -134,6 +189,7 @@ class ClientUI extends ClientUIMaster {
+@@ -134,6 +183,7 @@ class ClientUI extends ClientUIMaster {
      if (VK_START[code]) curid = 0;
      if (VK_END[code]) curid = tlen - 1;
      currentTile = this.markCurrentTile(curid);
@@ -2392,7 +2386,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
  
      // "up"/"signal" is the discard action.
      if (VK_UP[code] || VK_SIGNAL[code]) {
-@@ -152,20 +208,18 @@ class ClientUI extends ClientUIMaster {
+@@ -152,20 +202,18 @@ class ClientUI extends ClientUIMaster {
     * Highlight a particular tile
     */
    highlightTile(tile) {
@@ -2418,7 +2412,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
      this.currentTile.mark('highlight');
      return this.currentTile;
    };
-@@ -176,14 +230,17 @@ class ClientUI extends ClientUIMaster {
+@@ -176,14 +224,17 @@ class ClientUI extends ClientUIMaster {
     * the discard action, as well as by touch-up events.
     */
    initiateLongPress(evt, suggestions, resolve) {
@@ -2437,7 +2431,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
          this.spawnDeclarationModal(suggestions, resolve, restoreClickHandling);
        }, 1000);
      }
-@@ -222,29 +279,85 @@ class ClientUI extends ClientUIMaster {
+@@ -222,29 +273,85 @@ class ClientUI extends ClientUIMaster {
    /**
     * The user can win with the tiles they currently have. Do they want to?
     */
@@ -2538,7 +2532,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
      this.cancelLongPress();
      suggestions.forEach(suggestion => {
        if (suggestion) {
-@@ -252,11 +365,15 @@ class ClientUI extends ClientUIMaster {
+@@ -252,11 +359,15 @@ class ClientUI extends ClientUIMaster {
          suggestion.setTitle('');
        }
      })
@@ -2558,7 +2552,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
    }
  
    /**
-@@ -265,46 +382,30 @@ class ClientUI extends ClientUIMaster {
+@@ -265,46 +376,30 @@ class ClientUI extends ClientUIMaster {
     * form a kong or that they have won on their own turn.
     */
    spawnDeclarationModal(suggestions, resolve, restore) {
@@ -2618,7 +2612,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..b052ee98e3f976e8890c2e714b55e5c7
        }
      });
    }
-@@ -314,264 +415,203 @@ class ClientUI extends ClientUIMaster {
+@@ -314,264 +409,203 @@ class ClientUI extends ClientUIMaster {
     * lets the user decide whether or not to claim the discard
     * in order to form a specific set, or even win.
     */
@@ -5213,10 +5207,10 @@ index 0000000000000000000000000000000000000000..0cfc921eb03c733b5606fee1eb3d98fa
 +});
 diff --git a/test/ready-and-passed-win.test.mjs b/test/ready-and-passed-win.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9aef312b2f9c4b6198b35f429d3d645443610240
+index 0000000000000000000000000000000000000000..b87d293b85d5219a5786ed0d32276dd243936b3f
 --- /dev/null
 +++ b/test/ready-and-passed-win.test.mjs
-@@ -0,0 +1,451 @@
+@@ -0,0 +1,474 @@
 +import assert from 'node:assert/strict';
 +import test from 'node:test';
 +
@@ -5518,12 +5512,18 @@ index 0000000000000000000000000000000000000000..9aef312b2f9c4b6198b35f429d3d6454
 +  assert.equal(tiles.filter(readyBadge).length, 0);
 +});
 +
-+test('聽牌 auto-discards one distinct ready face, choosing the drawn copy when it matches', () => {
-+  for (const drawnMatches of [true, false]) {
-+    const { player, ui, tiles } = playerFixture(declareHand);
-+    const copies = tiles.filter(tile => tile.face === 27);
-+    player.latest = drawnMatches ? copies[1] : tiles.at(-1);
-+    const offers = new Map([[27, { waits: [{ face: 31, remaining: 3 }], count: 3, kinds: 1 }]]);
++test('聽牌 waits for an explicit physical tile even with one eligible face', () => {
++  for (const { hand, face, copyCount } of [
++    { hand: declareHand, face: 31, copyCount: 1 },
++    { hand: twoWaits.concat(0), face: 0, copyCount: 2 },
++  ]) {
++    const { player, ui, tiles } = playerFixture(hand);
++    const copies = tiles.filter(tile => tile.face === face);
++    assert.equal(copies.length, copyCount);
++    const eligible = readyDiscardsFor(hand, []).get(face);
++    assert(eligible);
++    const offers = new Map([[face, eligible]]);
++    const ineligible = tiles.find(tile => tile.face !== face);
 +    const outcomes = [];
 +    ui.listenForDiscard(player.discardHandler(tile => {
 +      assert.equal(tiles.filter(readyBadge).length, 0);
@@ -5532,10 +5532,27 @@ index 0000000000000000000000000000000000000000..9aef312b2f9c4b6198b35f429d3d6454
 +      outcomes.push(tile);
 +    }, offers), undefined, undefined, { readyDiscards: offers });
 +    assert.equal(ui.readyButton.textContent, '聽牌');
-+    assert(copies.every(tile => readyBadge(tile).textContent === '3張'));
++    assert(copies.every(tile => readyBadge(tile).textContent === `${eligible.count}張`));
 +    ui.readyButton.click();
++    assert.equal(ui.readyButton.textContent, '取消聽牌');
++    assert.deepEqual(ui.discardTiles, copies);
++    assert.match(ui.readyStatus.textContent, /選一張有標記的牌/u);
++    ineligible.click();
++    assert.deepEqual(outcomes, []);
++    assert.equal(player.declaredReady, false);
++
 +    ui.readyButton.click();
-+    assert.deepEqual(outcomes, [drawnMatches ? copies[1] : copies[0]]);
++    assert.equal(ui.readyButton.textContent, '聽牌');
++    assert.deepEqual(ui.discardTiles, tiles);
++    assert.deepEqual(outcomes, []);
++    assert.equal(player.declaredReady, false);
++
++    ui.readyButton.click();
++    const chosen = copies[0];
++    if (copyCount > 1) assert.notEqual(chosen, player.latest);
++    chosen.click();
++    chosen.click();
++    assert.deepEqual(outcomes, [chosen]);
 +    assert.equal(player.declaredReady, true);
 +  }
 +});
