@@ -12,6 +12,7 @@ const gameRoot = fileURLToPath(new URL('../simulator/majiang-taiwan/', import.me
 const defaultOracle = fileURLToPath(new URL('../output/phase3-practice-baseline/practice.oracle.json', import.meta.url));
 const origin = 'http://127.0.0.1:49199';
 const playback = { PLAY_INTERVAL: 500, BOT_DELAY_BEFORE_DISCARD_ENDS: 300 };
+const riverMotionSampleMs = 100;
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -178,6 +179,7 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
   let followup = false;
   let signature;
   let lastState;
+  let lastSavedAtMs = -Infinity;
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const pngFolder = join(output, folder, 'frames');
@@ -219,10 +221,12 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
       const target = step && stepTarget(state, step, followup);
       const ending = !step && uniqueButton(state, '打下一局');
       const current = frameSignature(state);
-      if (opening || target || ending || current !== signature) {
+      const motionSample = state.riverAnimating && state.atMs - lastSavedAtMs >= riverMotionSampleMs;
+      if (opening || target || ending || current !== signature || motionSample) {
         const stepId = opening ? 'open-table' : target ? step.id : ending ? 'settlement' : null;
         const frameId = await saveFrame(state, stepId);
         signature = current;
+        lastSavedAtMs = state.atMs;
         if (opening || target) {
           if (target && !followup) verifyOpeningRack(state, step);
           await clickTarget(page, opening || target);
@@ -286,7 +290,7 @@ await mkdir(dirname(output), { recursive: true });
 await mkdir(output);
 const manifest = { version: 1, source: 'headless-practice-screenshots', viewport, dpr, playback,
   browserTime: 'playwright-virtual-monotonic', captureTime: 'node-process-monotonic',
-  oracleSha256: createHash('sha256').update(oracleBytes).digest('hex'), cases: [] };
+  riverMotionSampleMs, oracleSha256: createHash('sha256').update(oracleBytes).digest('hex'), cases: [] };
 const browser = await loadBrowser();
 try {
   for (const seed of picked) {

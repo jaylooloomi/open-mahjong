@@ -12,10 +12,11 @@ import { createPracticeObservationReader } from '../src/phase3/practice-observat
 
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, pid: { type: 'string' }, seconds: { type: 'string' },
-  output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, 'gate-report': { type: 'string' },
+  output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, rounds: { type: 'string' },
+  'gate-report': { type: 'string' },
 } });
 if (values.help) {
-  console.log('Usage: node scripts/phase3-windows-practice.mjs --handle <HWND> --region <x,y,w,h> [--pid <PID>] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file>]');
+  console.log('Usage: node scripts/phase3-windows-practice.mjs --handle <HWND> --region <x,y,w,h> [--pid <PID>] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> --rounds <count>]');
   console.log('Observes the selected Windows practice table by default. Automatic input requires passing the first six acceptance checks.');
   process.exit(0);
 }
@@ -25,13 +26,15 @@ const coordinates = values.region?.split(',').map(Number) ?? [];
 const [x, y, width, height] = coordinates;
 const region = { x, y, width, height };
 const processId = Number(values.pid ?? 0);
-const seconds = Number(values.seconds ?? 20);
+const automatic = values.auto === true;
+const seconds = Number(values.seconds ?? (automatic ? 300 : 20));
+const roundLimit = Number(values.rounds ?? 1);
 assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
   'Specify the selected practice window and physical-pixel client capture region.');
 assert.ok(Number.isSafeInteger(processId) && processId >= 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 1200,
   'Invalid process identity or capture duration.');
-const automatic = values.auto === true;
 if (automatic) {
+  assert.ok(Number.isSafeInteger(roundLimit) && roundLimit >= 1 && roundLimit <= 4, 'Specify a bounded number of practice rounds.');
   assert.ok(values['gate-report'], 'Automatic input needs the verified screenshot and advice checks.');
   const gate = JSON.parse(await readFile(resolve(values['gate-report']), 'utf8'));
   assert.ok(gate.version === 1 && Array.from({ length: 6 }, (_, index) => `P3-0${index + 1}`)
@@ -47,6 +50,7 @@ let captured = 0;
 let snapshots = 0;
 let advice = 0;
 let sent = 0;
+const settlements = new Set();
 let stopped = false;
 let failure;
 const stop = () => { stopped = true; };
@@ -63,30 +67,36 @@ try {
   let previous = null;
   while (!stopped && performance.now() < end) {
     const { frame, view, table, river, decision, intent, action, events } = await live.tick();
+    const availableAt = new Date().toISOString();
     captured++;
     if (action?.performed) sent++;
-    if (decision && !observedTurns.has(table.turnId)) {
+    const firstAdvice = decision && !observedTurns.has(table.turnId);
+    if (firstAdvice) {
       observedTurns.add(table.turnId);
       advice++;
     }
     const key = JSON.stringify([view.family, view.controls, table.state.activeSeat, table.state.remainingTiles,
       table.state.seats.map(seat => [seat.hand, seat.melds]), river, table.turn.canDiscard]);
-    if (key !== previous || events.some(event => event.type !== 'table') || action?.intentId) {
+    if (key !== previous || firstAdvice || events.some(event => event.type !== 'table') || action?.intentId) {
       const image = `frames/${String(frame.frameIndex).padStart(6, '0')}.ppm`;
       const data = Buffer.concat([Buffer.from(`P6\n${frame.width} ${frame.height}\n255\n`), frame.data]);
       await writeFile(join(output, image), data, { flag: 'wx' });
       const board = view.board;
       const savedFrame = { index: frame.frameIndex, observedAtMs: frame.observedAtMs, source: frame.geometry, image,
+        observedAt: new Date(performance.timeOrigin + frame.observedAtMs).toISOString(),
         sha256: createHash('sha256').update(data).digest('hex'), board: board ? [board.x, board.y, board.width, board.height] : null };
-      await journal.record([{ type: 'frame', frame: savedFrame, view, river, events, decision, intent },
+      await journal.record([{ type: 'frame', at: availableAt, frame: savedFrame, view, river, events, decision, intent },
         ...(action?.intentId ? [{ type: 'action-outcome', at: new Date().toISOString(), action, frame: savedFrame }] : [])],
         { durable: Boolean(action?.intentId) });
       snapshots++;
     }
     if (action?.inputStatus === 'unconfirmed') throw new Error('Windows did not confirm the input transport; automatic input stopped.');
+    for (const event of events) if (event.type === 'settlement') settlements.add(event.roundId);
+    if (automatic && settlements.size >= roundLimit) break;
     previous = key;
     await setTimeout(75);
   }
+  if (automatic && settlements.size < roundLimit) throw new Error('The requested practice rounds did not reach visible settlement.');
 } catch (error) {
   failure = error.message;
   process.exitCode = 1;
@@ -96,6 +106,7 @@ try {
   await journal.record([{ type: 'native.end', at: new Date().toISOString(), failure: failure ?? null }], { durable: true });
   await journal.close();
   const summary = { source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
+    completedRounds: settlements.size,
     failure: failure ?? null };
   await writeFile(join(output, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({ ...summary, output }));

@@ -310,7 +310,7 @@ function updateVisibleRivers(round, lanes, current, geometryVersion, emit) {
   }
 }
 
-function updateOrderedRiver(round, sequence, current, emit) {
+function updateOrderedRiver(round, sequence, current, emit, confirmedHistory = false) {
   const river = round.orderedRiver;
   if (!Array.isArray(sequence) || sequence.some(entry => !positions.includes(entry?.position) || !marker(entry?.tile))) {
     river.candidate = null;
@@ -326,12 +326,12 @@ function updateOrderedRiver(round, sequence, current, emit) {
     river.candidate = null;
     return;
   }
-  if (river.candidate?.signature !== key.join(',')) {
+  if (!confirmedHistory && river.candidate?.signature !== key.join(',')) {
     river.candidate = { signature: key.join(','), root: current };
     return;
   }
-  const { root } = river.candidate;
-  if (current.source.timeMs - root.source.timeMs < riverHoldMs) return;
+  const root = confirmedHistory ? current : river.candidate.root;
+  if (!confirmedHistory && current.source.timeMs - root.source.timeMs < riverHoldMs) return;
 
   const before = river.last;
   river.last = key;
@@ -443,7 +443,12 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       round.ownMeldCount = null;
       round.ownCall = null;
     }
+    const confirmedHistory = observation.signals?.confirmedVisibleDiscards;
     if (round && resultVisible) {
+      if (!round.settled && Array.isArray(confirmedHistory)) {
+        if (observation.signals.discardHistoryComplete === false) round.discardHistoryComplete = false;
+        updateOrderedRiver(round, confirmedHistory, current, emit, true);
+      }
       const result = settlementIn(round, state);
       if (result && JSON.stringify(result) !== JSON.stringify(round.result)) {
         emit('settlement', { settlement: result });
@@ -453,13 +458,20 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       round.settled = true;
     }
     if (round && board && !round.settled && !fresh) {
-      noteAnimation(round, observation, current, emit);
-      if (observation.signals?.orderedVisibleDiscards !== undefined) {
-        updateOrderedRiver(round, observation.signals.orderedVisibleDiscards, current, emit);
+      if (Array.isArray(confirmedHistory)) {
+        if (observation.signals.discardHistoryComplete === false) round.discardHistoryComplete = false;
+        // The practice reader already reconciles the flight and landing.
+        // Consuming its history and the raw flight detector would count twice.
+        updateOrderedRiver(round, confirmedHistory, current, emit, true);
       } else {
-        updateRivers(round, state, current, emit);
-        if (observation.signals?.visibleRiverSlots) updateVisibleRivers(round, observation.signals.visibleRiverSlots,
-          current, geometry.version, emit);
+        noteAnimation(round, observation, current, emit);
+        if (observation.signals?.orderedVisibleDiscards !== undefined) {
+          updateOrderedRiver(round, observation.signals.orderedVisibleDiscards, current, emit);
+        } else {
+          updateRivers(round, state, current, emit);
+          if (observation.signals?.visibleRiverSlots) updateVisibleRivers(round, observation.signals.visibleRiverSlots,
+            current, geometry.version, emit);
+        }
       }
       noteOwnCall(round, observation, geometry, source.timeMs);
     }

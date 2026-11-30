@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { values } = parseArgs({ options: { output: { type: 'string' }, manifest: { type: 'string' }, help: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { output: { type: 'string' }, manifest: { type: 'string' },
+  holdout: { type: 'string' }, 'windows-evidence': { type: 'string' }, help: { type: 'boolean' } } });
 if (values.help) {
-  console.log('Usage: npm run accept:phase3 -- [--output <new-directory>] [--manifest <existing-capture-manifest>]');
-  console.log('Runs the available Phase Three gates. Reports remaining native acceptance as pending.');
+  console.log('Usage: npm run accept:phase3 -- [--output <new-directory>] [--manifest <existing-capture-manifest>] [--holdout <seed>] [--windows-evidence <file>]');
+  console.log('Runs the Phase Three checklist. Windows evidence contains {advice:{table,journal,frames},trials:[{table,journal,frames,cursor,seed,rounds,nextRound}]}.');
   process.exit(0);
 }
 
@@ -27,11 +28,55 @@ function run(script, args) {
   });
 }
 
+async function verifyWindows(evidencePath, visualReport) {
+  const path = resolve(evidencePath);
+  const input = JSON.parse(await readFile(path, 'utf8'));
+  const toPath = value => resolve(dirname(path), value);
+  if (!input.advice) return;
+  const common = proof => ['--table', toPath(proof.table), '--native', toPath(proof.journal), '--frames-dir', toPath(proof.frames)];
+  const timingReport = join(output, 'windows-advice.json');
+  const timing = await run('scripts/phase3-verify-windows-advice.mjs', [...common(input.advice), '--report', timingReport]);
+  record(['P3-06'], timing.passed ? 'passed' : 'failed', timingReport, timing.detail);
+  if (!timing.passed) return;
+  record(['P3-02', 'P3-03', 'P3-05'], 'passed', [visualReport, timingReport], 'Screenshot and Windows observation checks passed.');
+
+  const trials = [];
+  for (const [index, proof] of (input.trials ?? []).entries()) {
+    const report = join(output, `native-${index + 1}.json`);
+    const result = await run('scripts/phase3-verify-native.mjs', [...common(proof), '--cursor', toPath(proof.cursor),
+      '--minimum-rounds', String(proof.rounds ?? 0), ...(proof.nextRound === true ? ['--require-next-round'] : []), '--report', report]);
+    const verified = result.passed ? JSON.parse(await readFile(report, 'utf8')) : null;
+    trials.push({ report, verified, nextRound: proof.nextRound === true, seed: proof.seed });
+  }
+  if (!trials.length) return;
+  const reports = trials.map(trial => trial.report);
+  const valid = trials.every(trial => trial.verified !== null);
+  const controls = new Set(trials.flatMap(trial => trial.verified?.steps.map(step => step.kind) ?? []));
+  const missing = ['open-table', 'start', 'discard', 'chi', 'peng', 'kong', 'hu', 'pass', 'ting', 'chi-option', 'back', 'next-round']
+    .filter(control => !controls.has(control));
+  record(['P3-07'], valid && missing.length === 0 ? 'passed' : 'failed', reports, { missing });
+  const guards = await run('--test', ['test/windows-action-journal.test.mjs', 'test/phase3-practice-actions.test.mjs']);
+  record(['P3-08'], valid && guards.passed ? 'passed' : 'failed', reports, guards.detail);
+  const complete = trials.filter(trial => trial.verified?.rounds.length > 0);
+  record(['P3-09'], valid && complete.length > 0 ? 'passed' : 'failed', reports, { complete: complete.length });
+  const seeds = new Set(complete.map(trial => trial.seed).filter(seed => Number.isInteger(seed) && seed > 0));
+  record(['P3-10'], valid && seeds.size >= 2 && complete.some(trial => trial.nextRound) ? 'passed' : 'failed', reports,
+    { distinctSeeds: seeds.size });
+  if ([...checks.entries()].filter(([id]) => id !== 'P3-11').every(([, check]) => check.status === 'passed')) {
+    const main = await run('--test', ['test/**/*.test.mjs']);
+    const simulator = await run('--test', ['simulator/majiang-taiwan/test/*.test.mjs',
+      'simulator/majiang-taiwan/src/js/test/open-mahjong-round-rules.test.mjs']);
+    record(['P3-11'], main.passed && simulator.passed ? 'passed' : 'failed', reports,
+      { main: main.detail, simulator: simulator.detail });
+  }
+}
+
 try {
   let manifest = values.manifest ? resolve(values.manifest) : null;
   const baseline = join(output, 'baseline');
   const baselineReport = join(baseline, 'summary.json');
-  const engine = await run('scripts/phase3-practice-baseline.mjs', ['--output', baseline]);
+  const engine = await run('scripts/phase3-practice-baseline.mjs', ['--output', baseline,
+    ...(values.holdout === undefined ? [] : ['--holdout', values.holdout])]);
   record(['P3-01'], engine.passed ? 'passed' : 'failed', baselineReport, engine.detail);
   if (engine.passed && !manifest) {
     const captured = join(output, 'captured');
@@ -62,6 +107,12 @@ try {
     record(['P3-04'], hasCoverage && locationIssues === 0 && location.passed ? 'passed' : 'failed',
       visualReport, { locationIssues, dedicatedControlTestsPassed: location.passed });
     record(['P3-05'], visual.passed && location.passed ? 'pending-windows-capture' : 'failed', visualReport, { hasCoverage });
+    if (visual.passed && location.passed) {
+      const adviceReport = join(output, 'advice-report.json');
+      const advice = await run('scripts/phase3-verify-advice.mjs', ['--manifest', manifest, '--output', adviceReport]);
+      record(['P3-06'], advice.passed ? 'pending-windows-timing' : 'failed', adviceReport, advice.detail);
+      if (advice.passed && values['windows-evidence']) await verifyWindows(values['windows-evidence'], visualReport);
+    }
   }
 } finally {
   const report = { version: 1, passed: [...checks.values()].every(check => check.status === 'passed'), checks: Object.fromEntries(checks) };

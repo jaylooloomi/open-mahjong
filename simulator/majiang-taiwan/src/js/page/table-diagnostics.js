@@ -52,11 +52,15 @@ function visibleState() {
   const activeSeat = board.querySelector('.player.active')?.id ?? null;
   const choices = [...board.querySelectorAll('.claim-options button:enabled')].map(el => el.textContent.trim());
   const disabled = [...board.querySelectorAll('.claim-options button:disabled')].map(el => ({ label: el.textContent.trim(), reason: el.title }));
-  const discardable = board.querySelectorAll('.player:first-child game-tile.selectable').length;
+  const rack = [...board.querySelectorAll('.player:first-child > game-tile:not([locked], [bonus], [hidden])')];
+  const discardSlots = rack.flatMap((tile, slot) => tile.classList.contains('selectable')
+    ? [{ slot, face: Number(tile.getAttribute('tile')) }] : []);
+  const discardable = discardSlots.length;
+  const readySelection = board.querySelector('.ready-button:not([hidden])')?.getAttribute('aria-pressed') === 'true';
   const paused = !!board.querySelector('.discards.paused');
   const wait = paused ? 'paused' : dialog ? 'dialog' : choices.length ? 'claim' :
     activeSeat === '0' && discardable ? 'your-discard' : activeSeat !== null ? 'turn-processing' : 'starting';
-  return { wait, activeSeat, discardable, choices, disabled, dialog: dialog?.querySelector('h1,h2,h3')?.textContent ?? null,
+  return { wait, activeSeat, discardable, discardSlots, readySelection, choices, disabled, dialog: dialog?.querySelector('h1,h2,h3')?.textContent ?? null,
     remaining: board.querySelector('.wall.data')?.textContent.trim() };
 }
 
@@ -83,7 +87,7 @@ board.addEventListener('click', event => {
   const { x, y, width, height } = board.getBoundingClientRect();
   const ownRack = tile?.matches('.player:first-child > game-tile:not([locked], [bonus], [hidden])')
     ? [...tile.parentElement.querySelectorAll(':scope > game-tile:not([locked], [bonus], [hidden])')] : [];
-  log('ui.click', { label: choice?.textContent.trim(), face: tile?.getAttribute('tile'),
+  log('ui.click', { label: (choice?.getAttribute('aria-label') ?? choice?.textContent)?.trim(), face: tile?.getAttribute('tile'),
     selectable: tile?.classList.contains('selectable'), trusted: event.isTrusted, wait: visibleState().wait,
     boardPoint: [event.clientX - x, event.clientY - y], boardSize: [width, height], slot: ownRack.indexOf(tile) });
 }, true);

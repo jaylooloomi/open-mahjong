@@ -29,8 +29,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const view = locateSimulatorControls(pixels);
     const table = interactiveTable.has(view.family);
     const board = view.board;
-    const activeSeat = table ? readPracticeActiveSeat(pixels, board) : null;
     const settlement = view.family === 'settlement' ? readPracticeSettlement(pixels, board, view.controls) : null;
+    const drawOverlay = settlement?.outcome === 'draw';
+    const activeSeat = table || drawOverlay ? readPracticeActiveSeat(pixels, board) : null;
     if (view.family === 'start' || settled && table) river.reset();
     if (settlement) settled = true;
     else if (table) settled = false;
@@ -38,7 +39,7 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const visibleMelds = table ? readMelds?.(pixels, board) : null;
     const ownMelds = visibleMelds?.bottom?.melds;
     const ownRack = table ? readPracticeRack(pixels, board, { meldCount: ownMelds?.length ?? 0 }) : null;
-    const observedRiver = table ? river.observe(pixels, board, activeSeat) : null;
+    const observedRiver = table || drawOverlay ? river.observe(pixels, board, activeSeat, { drawOverlay }) : null;
     const wall = table ? readPracticeWallCount(pixels, board) ?? readTaiwanWallCount(pixels, board) : null;
     const hands = seats.map(position => {
       const isOwn = position === 'bottom';
@@ -63,6 +64,8 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
         handSlots: ownRack?.slots ?? null,
         signals: { boardVisible: table, gap: !table && !settlement, discardEligibilityUnknown: !ready,
           observedLocalDiscardWindow: ready, orderedVisibleDiscards: observedRiver?.ordered ?? null,
+          ...(Array.isArray(observedRiver?.history) && { confirmedVisibleDiscards: observedRiver.history,
+            discardHistoryComplete: observedRiver.historyComplete === true }),
           ...(observedRiver?.animation && { discardAnimation: observedRiver.animation }) },
         evidence: { profile: 'majiang-taiwan-practice', recognitionRevision: 1, tableBounds: geometry },
       },

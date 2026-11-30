@@ -79,6 +79,28 @@ test('later identification and river confirmation share the initial discard iden
   assert.equal(confirmed.availableAtMs, 570);
 });
 
+test('a confirmed practice history emits each discard only once, including equal consecutive faces', () => {
+  const engine = createPhaseTwoVision(context);
+  const last = { tile: '2m', position: 'left' };
+  function observe(timeMs, history, discardHistoryComplete = true) {
+    const input = sample(timeMs, { discardAnimation: last, rows: [[], [last.tile], [], []] });
+    input.observation.signals = { confirmedVisibleDiscards: history, discardHistoryComplete };
+    return engine.push(input);
+  }
+  assert.equal(observe(100, []).some(event => event.type === 'discard'), false);
+  const first = observe(110, [last]).find(event => event.type === 'discard');
+  assert.equal(first.discard.evidence, 'river');
+  assert.equal(observe(430, [last]).some(event => event.type === 'discard'), false);
+  const addition = observe(440, [last, last], false);
+  const second = addition.find(event => event.type === 'discard');
+  assert.equal(second.discard.tile, last.tile);
+  assert.notEqual(first.discard.id, second.discard.id);
+  assert.equal(addition.at(-1).state.discardHistoryComplete, false);
+  const draw = sample(450, { observation: 'settlement', settlement: { outcome: 'draw' } });
+  draw.observation.signals = { confirmedVisibleDiscards: [last, last, last], discardHistoryComplete: false };
+  assert.deepEqual(engine.push(draw).map(event => event.type), ['discard', 'settlement', 'table']);
+});
+
 test('a desktop river emits only a witnessed append, with unknown history and no native turn inferred from the wind badge', () => {
   const engine = createPhaseTwoVision(context);
   const empty = { empty: true, tile: null };
