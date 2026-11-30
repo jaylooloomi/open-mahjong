@@ -41,11 +41,18 @@ function isTileBody(pixel) {
 }
 
 function rackIsVisible(pixel) {
-  let known = 0;
-  for (let u = 92; u < 677; u += 8) {
-    if (isRackColor(pixel(u, 705.4))) known++;
+  const minKnown = 65;
+  function countRackSamples(row) {
+    let known = 0;
+    for (let u = 92; u < 677; u += 8) {
+      if (isRackColor(pixel(u, row))) known++;
+    }
+    return known;
   }
-  return known >= 65;
+  if (countRackSamples(705.4) >= minKnown) return true;
+  // Badges or tile glow can mask the usual band without hiding the rack.
+  // Require both adjacent bands so a visible upper lip alone is insufficient.
+  return countRackSamples(704.4) >= minKnown && countRackSamples(708.4) >= minKnown;
 }
 
 function topEdges(pixel, geometry, flower) {
