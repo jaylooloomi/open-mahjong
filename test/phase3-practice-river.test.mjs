@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { practiceRiverSlots, readPracticeRiver } from '../src/phase3/practice-board.mjs';
+import { createPracticeRiverUpperFaceMatcher, practiceRiverSlots, readPracticeRiver } from '../src/phase3/practice-board.mjs';
+import { majiangTaiwanSignatureSize, sampleRenderedMajiangTaiwanTile } from '../src/phase1/majiang-taiwan-tiles.mjs';
 import { createPracticeRiverTracker } from '../src/phase3/practice-river.mjs';
 
 const board = { x: 0, y: 0, width: 784, height: 784 };
@@ -46,6 +47,28 @@ test('reads the white-dragon top join and both rails while a call plaque covers 
   assert.deepEqual(readPracticeRiver(frame, board, () => null).settled, ['P']);
   paint(frame, x + 22, y + 9, 3, 11, [249, 246, 240]);
   assert.ok(!readPracticeRiver(frame, board, () => null).settled?.includes('P'));
+});
+
+test('a visible call plaque allows distinctive upper artwork and rejects ambiguous or unoccluded partial matches', () => {
+  const frame = { ...board, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
+  const bounds = practiceRiverSlots(board, 1)[0];
+  const { x, y } = bounds;
+  tile(frame, bounds, [249, 246, 240]);
+  paint(frame, x + 13, y + 4, 10, 11, [10, 27, 165]);
+  paint(frame, x + 3, y + 3, 4, 7, [201, 20, 22]);
+  const six = sampleRenderedMajiangTaiwanTile(frame, bounds);
+  const other = { ...frame, rgb: Buffer.from(frame.rgb) };
+  paint(other, x + 13, y + 4, 10, 11, [249, 246, 240]);
+  paint(other, x + 3, y + 9, 9, 6, [10, 27, 165]);
+  const seven = sampleRenderedMajiangTaiwanTile(other, bounds);
+  const match = createPracticeRiverUpperFaceMatcher({ ...majiangTaiwanSignatureSize, signatures: { '6m': six, '7m': seven } });
+  assert.equal(match(frame, bounds), null);
+
+  paint(frame, x + 5, y + 20, 54, 20, [255, 255, 255]);
+  paint(frame, x + 9, y + 20, 50, 1, [70, 0, 70]);
+  assert.equal(match(frame, bounds), '6m');
+  const ambiguous = createPracticeRiverUpperFaceMatcher({ ...majiangTaiwanSignatureSize, signatures: { '6m': six, '7m': six } });
+  assert.equal(ambiguous(frame, bounds), null);
 });
 
 test('a continued active nameplate attributes only a single visible append with nearby observations', () => {
