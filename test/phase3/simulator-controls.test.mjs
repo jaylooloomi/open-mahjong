@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
+import { locateSimulatorBoard, locateSimulatorControls } from '../../src/phase3/simulator-controls.mjs';
+
+const evidence = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-crops.json', import.meta.url)));
+const cases = new Map(evidence.cases.map(row => [row.name, row]));
+
+function recoverFrame({ width, height, regions }) {
+  const rgb = Buffer.alloc(width * height * 3, 0xaa);
+  for (const [x, y, w, h, encoded] of regions) {
+    const source = gunzipSync(Buffer.from(encoded, 'base64'));
+    for (let row = 0; row < h; row++) {
+      source.copy(rgb, 3 * ((y + row) * width + x), 3 * w * row, 3 * w * (row + 1));
+    }
+  }
+  return { width, height, rgb };
+}
+
+function inside(point, bounds) {
+  return point.x >= bounds.x && point.x < bounds.x + bounds.width &&
+    point.y >= bounds.y && point.y < bounds.y + bounds.height;
+}
+
+function verify(actual, expected, transform = value => value) {
+  assert.equal(actual.controls.length, expected.length);
+  for (const [index, control] of actual.controls.entries()) {
+    const goal = expected[index];
+    assert.deepEqual([control.action, control.label, control.state], [goal.action, goal.label, goal.state]);
+    if (goal.state === 'enabled') {
+      assert.ok(control.clickPoint);
+      assert.ok(inside(control.clickPoint, control.bounds));
+      assert.ok(inside(control.clickPoint, transform(goal.bounds)),
+        goal.label + ' click ' + JSON.stringify(control.clickPoint) + ' outside independently witnessed button');
+    } else {
+      assert.equal(control.clickPoint, null);
+    }
+  }
+}
+
+function reposition(frame, scale, dx, dy) {
+  const width = Math.round(frame.width * scale) + dx + 31;
+  const height = Math.round(frame.height * scale) + dy + 17;
+  const rgb = Buffer.alloc(width * height * 3, 0x00);
+  for (let y = 0; y < Math.round(frame.height * scale); y++) {
+    for (let x = 0; x < Math.round(frame.width * scale); x++) {
+      const at = 3 * (Math.floor(y / scale) * frame.width + Math.floor(x / scale));
+      const target = 3 * ((y + dy) * width + dx + x);
+      rgb[target] = frame.rgb[at]; rgb[target + 1] = frame.rgb[at + 1]; rgb[target + 2] = frame.rgb[at + 2];
+    }
+  }
+  return { width, height, rgb };
+}
+
+for (const row of evidence.cases) {
+  test('the genuine marker-free simulator screenshot provides only visible actions · ' + row.name, () => {
+    const frame = recoverFrame(row);
+    assert.deepEqual(locateSimulatorBoard(frame), row.board);
+    const actual = locateSimulatorControls(frame);
+    assert.equal(actual.family, row.family);
+    verify(actual, row.expected);
+  });
+}
+
+test('re-estimates the translated and enlarged board instead of using a stale click position', () => {
+  const row = cases.get('chi-variants');
+  const frame = reposition(recoverFrame(row), 1.25, 31, 19);
+  const actual = locateSimulatorControls(frame);
+  assert.equal(actual.family, row.family);
+  verify(actual, row.expected, box => ({
+    x: 1.25 * box.x + 31, y: 1.25 * box.y + 19, width: 1.25 * box.width, height: 1.25 * box.height,
+  }));
+});
+
+test('a near-identical rendered button with an obscured hit area has no usable click', () => {
+  const row = cases.get('start');
+  const frame = recoverFrame(row);
+  const { clickPoint } = locateSimulatorControls(frame).controls[0];
+  for (let y = clickPoint.y - 2; y < clickPoint.y + 3; y++) {
+    for (let x = clickPoint.x - 2; x < clickPoint.x + 3; x++) {
+      const at = 3 * (y * frame.width + x);
+      frame.rgb.fill(0x4a, at, at + 3);
+    }
+  }
+  assert.equal(locateSimulatorControls(frame).controls.some(control => control.clickPoint), false);
+});
+
+test('refuses arbitrary frames and supplied bounds outside the capture', () => {
+  assert.deepEqual(locateSimulatorControls({ width: 800, height: 800, rgb: Buffer.alloc(800 * 800 * 3) }),
+    { family: 'unknown', board: null, controls: [] });
+  assert.deepEqual(locateSimulatorControls(recoverFrame(cases.get('start')),
+    { board: { x: 400, y: 0, width: 784, height: 784 } }), { family: 'unknown', board: null, controls: [] });
+});
