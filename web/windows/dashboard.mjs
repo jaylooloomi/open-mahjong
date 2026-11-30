@@ -3,6 +3,7 @@ import { captureBlockLabel, mountLiveEventStream } from './live-events.mjs';
 
 const $ = id => document.getElementById(id);
 const unknown = '未知';
+const requestTimeoutMs = 5000;
 const honors = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' };
 const suits = { m: '萬', p: '筒', s: '索' };
 const seatNames = { bottom: '底家', left: '左家', top: '對家', right: '右家' };
@@ -42,15 +43,15 @@ const eventHost = globalThis.document?.getElementById('live-events');
 const eventStream = eventHost ? mountLiveEventStream(eventHost, { formatTile: tileText }) : null;
 let config;
 let preferenceKey;
-let stream;
-let endpoint;
+let connection = null;
+let reconnectTimer = null;
 let latest = null;
 let painted = null;
 let fetchPreview = null;
 let expiryTimer = null;
 let previousRows = '';
 let previousMarkers = null;
-let pendingControl = false;
+let pendingControl = null;
 let inspectedSlot = null;
 let currentTurn = null;
 let previousDetail = '';
@@ -90,6 +91,9 @@ export function describeNextStrategy(strategy, result) {
 
 export function describeCapture(state) {
   const waiting = '等待可出牌的畫面。';
+  if (state?.status === 'reconnecting') return {
+    label: '面板連線中斷 · 正在重連', waiting: '收到新的牌桌畫面後會繼續分析。',
+  };
   if (state?.status === 'blocked') return { label: captureBlockLabel(state.blocked), waiting };
   if (state?.status === 'selecting') return { label: '正在框選牌桌', waiting };
   if (state?.paused) return { label: '擷取已暫停', waiting };
@@ -246,7 +250,9 @@ async function paint() {
   const abort = new AbortController();
   fetchPreview = abort;
   try {
-    const response = await fetch(`/preview/${preview.index}`, { signal: abort.signal });
+    const response = await fetch(`/preview/${preview.index}`, {
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(requestTimeoutMs)]),
+    });
     if (!response.ok) throw new Error('影格暫時無法顯示。');
     const rgb = new Uint8Array(await response.arrayBuffer());
     if (!latest?.preview || abort.signal.aborted) return;
@@ -316,7 +322,8 @@ function render(state) {
   $('pause').disabled = $('select-target').disabled = controlsBlocked;
   $('mode').disabled = $('style').disabled = controlsBlocked || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
-  setText('control-status', state?.controller === false ? '另一個分頁正在控制。' : state?.journalFailed
+  setText('control-status', state?.status === 'reconnecting' ? '等待面板重新連線。' :
+    state?.controller === false ? '另一個分頁正在控制。' : state?.journalFailed
     ? '事件紀錄無法寫入。建議可繼續查看，代點需重新啟動並使用可寫入的紀錄檔。' : state?.armed
     ? state.foreground ? '已開啟。' + (refusedReasons[state.refusal] ?? '只有目前可驗證的出牌機會才會點擊。')
       : '已開啟。請切回目標視窗。'
@@ -364,61 +371,117 @@ function render(state) {
   }
 }
 
-async function command(commandName, value) {
-  if (!endpoint) return;
-  const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+async function command(active, commandName, value, timeoutMs) {
+  const signal = timeoutMs === null ? active.abort.signal :
+    AbortSignal.any([active.abort.signal, AbortSignal.timeout(timeoutMs)]);
+  const response = await fetch(active.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     body: JSON.stringify({ command: commandName, ...(typeof value === 'boolean' ? { enabled: value } : { value }) }) });
   if (!response.ok) throw new Error('控制暫時無法使用。');
   return response.json();
 }
 
 async function control(commandName, value) {
-  if (pendingControl) return;
-  pendingControl = true;
+  const active = connection;
+  if (pendingControl || !active?.endpoint) return;
+  const request = {};
+  pendingControl = request;
   for (const id of ['auto', 'target-overlay', 'pause', 'select-target', 'mode', 'style']) $(id).disabled = true;
   let error;
   try {
-    const ack = await command(commandName, value);
+    // Reselection stays open for the user and ends when the connection is released.
+    const timeoutMs = commandName === 'select-target' ? null : commandName === 'overlay' ? 17000 : requestTimeoutMs;
+    const ack = await command(active, commandName, value, timeoutMs);
+    if (pendingControl !== request) return;
     if (latest && ack && latest.revision <= ack.revision) latest = ack;
     if (ack && commandName === 'style') {
       try { localStorage.setItem(preferenceKey, value); } catch { /* The live selection still applies. */ }
     }
   } catch (failure) {
+    if (failure.name === 'TimeoutError') reconnect(active);
     error = failure;
   } finally {
-    pendingControl = false;
-    render(latest);
-    if (error) setText('control-status', error.message);
+    if (pendingControl === request) {
+      pendingControl = null;
+      render(latest);
+      if (error) setText('control-status', error.message);
+    }
   }
 }
 
-function connect() {
-  if (stream || document.hidden) return;
-  const query = new URLSearchParams({ key: config.key, id: crypto.randomUUID() });
+async function connect() {
+  if (connection || document.hidden) return;
+  const active = { abort: new AbortController(), stream: null, endpoint: null, lastUpdate: 0, heartbeat: false };
+  connection = active;
   try {
-    const saved = localStorage.getItem(preferenceKey);
-    if (config.strategy.styles.includes(saved)) query.set('style', saved);
-  } catch { /* Local storage can be unavailable in a restricted browser. */ }
-  endpoint = `/control?${query}`;
-  stream = new EventSource(`/stream?${query}`);
-  stream.onmessage = event => render(JSON.parse(event.data));
-  stream.onerror = () => {
-    leave();
-    setTimeout(connect, 500);
-  };
+    const response = await fetch('/config', { signal: AbortSignal.any([
+      active.abort.signal, AbortSignal.timeout(requestTimeoutMs),
+    ]) });
+    if (!response.ok) throw new Error('讀取面板設定失敗。');
+    const nextConfig = await response.json();
+    if (connection !== active) return;
+    config = nextConfig;
+    $('select-target').hidden = !config.canReselect;
+    preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
+    $('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
+    $('style-picker').hidden = config.strategy.styles.length < 2;
+    const query = new URLSearchParams({ key: config.key, id: crypto.randomUUID() });
+    try {
+      const saved = localStorage.getItem(preferenceKey);
+      if (config.strategy.styles.includes(saved)) query.set('style', saved);
+    } catch { /* Local storage can be unavailable in a restricted browser. */ }
+    active.endpoint = `/control?${query}`;
+    active.lastUpdate = performance.now();
+    active.stream = new EventSource(`/stream?${query}`);
+    active.stream.onmessage = event => {
+      if (connection !== active) return;
+      const state = JSON.parse(event.data);
+      active.lastUpdate = performance.now();
+      if (state.controller === false && state.status === 'waiting') reconnect(active);
+      else render(state);
+    };
+    active.stream.onerror = () => reconnect(active);
+  } catch {
+    reconnect(active);
+  }
 }
 
-function leave() {
-  if (!stream) return;
+function reconnect(active) {
+  if (connection !== active) return;
+  leave({ status: 'reconnecting' });
+  reconnectTimer = setTimeout(connect, 500);
+}
+
+function leave(state = null) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  const active = connection;
+  if (!active) return;
+  connection = null;
+  pendingControl = null;
   eventStream?.pause();
-  navigator.sendBeacon(endpoint, new Blob(['{"command":"release"}'], { type: 'application/json' }));
-  stream.close();
-  stream = null;
-  endpoint = null;
-  render(null);
+  active.abort.abort();
+  if (active.stream) {
+    active.stream.close();
+    navigator.sendBeacon(active.endpoint, new Blob(['{"command":"release"}'], { type: 'application/json' }));
+  }
+  render(state);
 }
 
-async function launch() {
+function maintainConnection() {
+  const active = connection;
+  if (!active?.stream || document.hidden) return;
+  if (performance.now() - active.lastUpdate > config.leaseMs * 2) {
+    reconnect(active);
+    return;
+  }
+  if (!latest?.controller || active.heartbeat) return;
+  active.heartbeat = true;
+  void command(active, 'heartbeat', undefined, config.leaseMs).catch(() => reconnect(active)).finally(() => {
+    active.heartbeat = false;
+  });
+}
+
+function launch() {
   $('auto').addEventListener('change', event => void control('auto', event.target.checked));
   $('target-overlay').addEventListener('change', event => void control('overlay', event.target.checked));
   $('pause').addEventListener('click', () => void control('pause', !latest?.paused));
@@ -440,17 +503,10 @@ async function launch() {
     renderCandidateDetail(latest?.decision);
     button?.focus();
   });
-  config = await (await fetch('/config')).json();
-  $('select-target').hidden = !config.canReselect;
-  preferenceKey = 'open-mahjong.phase2.style.' + config.strategy.profileVersion;
-  $('style').replaceChildren(...config.strategy.styles.map(name => Object.assign(node('option', name), { value: name })));
-  $('style-picker').hidden = config.strategy.styles.length < 2;
-  setInterval(() => {
-    if (latest?.controller && !document.hidden) void command('heartbeat').catch(() => {});
-  }, Math.floor(config.leaseMs / 3));
-  window.addEventListener('pagehide', leave);
-  document.addEventListener('visibilitychange', () => document.hidden ? leave() : connect());
-  connect();
+  setInterval(maintainConnection, 1000);
+  window.addEventListener('pagehide', () => leave());
+  document.addEventListener('visibilitychange', () => document.hidden ? leave() : void connect());
+  void connect();
 }
 
-if (canvas) await launch();
+if (canvas) launch();

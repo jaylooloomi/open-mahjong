@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { table } from '../fixtures/phase-two-contract.mjs';
 import { serveWindowsDashboard } from '../src/phase2/windows-dashboard.mjs';
@@ -71,6 +72,38 @@ async function controller(dashboard) {
     close: () => reader.cancel(),
   };
 }
+
+test('a large SSE snapshot does not publish itself again when the socket drains', async () => {
+  const source = liveFixture({ handle: 1 });
+  source.outcome.opponentWaits = { note: '等牌證據'.repeat(9000) };
+  const tick = source.tick;
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let tickCount = 0;
+  source.tick = async () => {
+    if (++tickCount === 2) {
+      entered.resolve();
+      await resume.promise;
+    }
+    return tick();
+  };
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile, createLive: () => source });
+  const view = await controller(dashboard);
+  try {
+    const first = await view.state(state => state.status === 'live');
+    await entered.promise;
+    const next = view.state(state => state.revision > first.revision);
+    assert.equal(await Promise.race([next, delay(220, null)]), null);
+    resume.resolve();
+    const second = await next;
+    assert.equal(second.revision, first.revision + 1);
+    assert.equal(second.preview.index, first.preview.index + 1);
+  } finally {
+    resume.resolve();
+    await view.close();
+    await dashboard.close();
+  }
+});
 
 test('the dashboard streams and records opponent waits independently of a discard decision', async () => {
   const recorded = Promise.withResolvers();

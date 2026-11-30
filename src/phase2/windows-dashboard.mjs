@@ -114,13 +114,15 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       decision: active ? current?.decision : null, blocked: current?.blocked ?? null, refusal: current?.refusal ?? null };
   }
 
+  function flushViewer(id, viewer) {
+    if (viewer.response.destroyed || viewer.response.writableEnded || viewer.writeBlocked || viewer.sentRevision === revision) return;
+    viewer.sentRevision = revision;
+    viewer.writeBlocked = !viewer.response.write(`data: ${JSON.stringify(snapshot(id))}\n\n`);
+  }
+
   function publish() {
     revision++;
-    for (const [id, viewer] of viewers) {
-      if (!viewer.response.destroyed && !viewer.writeBlocked) {
-        viewer.writeBlocked = !viewer.response.write(`data: ${JSON.stringify(snapshot(id))}\n\n`);
-      }
-    }
+    for (const [id, viewer] of viewers) flushViewer(id, viewer);
   }
 
   function release(id, response, reason) {
@@ -344,7 +346,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         if (viewers.size >= 8 || viewers.has(id)) return json(response, 409, { error: 'viewer-already-connected' });
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
         response.flushHeaders();
-        viewers.set(id, { response, writeBlocked: false });
+        const viewer = { response, writeBlocked: false, sentRevision: -1 };
+        viewers.set(id, viewer);
         if (!controller) {
           controller = id;
           lastHeartbeat = performance.now();
@@ -355,10 +358,9 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         response.once('close', () => release(id, response, 'waiting'));
         response.once('error', () => release(id, response, 'waiting'));
         response.on('drain', () => {
-          const viewer = viewers.get(id);
-          if (!viewer) return;
+          if (viewers.get(id) !== viewer) return;
           viewer.writeBlocked = false;
-          publish();
+          flushViewer(id, viewer);
         });
         publish();
         return;

@@ -50,6 +50,9 @@ test('native capture distinguishes undetected tables, partial table reads, and s
     '目前輪到你，等待確認可出牌。');
   assert.equal(describeCapture({ ...live, observation: 'settlement' }).label, '畫面擷取中 · 結算畫面');
   assert.equal(describeCapture({ status: 'blocked', blocked: 'window-hidden-or-minimized' }).label, '視窗已隱藏或最小化');
+  assert.deepEqual(describeCapture({ status: 'reconnecting' }), {
+    label: '面板連線中斷 · 正在重連', waiting: '收到新的牌桌畫面後會繼續分析。',
+  });
 });
 
 test('native evidence shows readable versus seen tiles and preserves confirmed empty rivers', () => {
