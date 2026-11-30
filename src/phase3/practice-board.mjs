@@ -65,6 +65,157 @@ export function readPracticeSettlement(frame, board, controls) {
   return { outcome: 'win', winner: winners.length === 1 ? winners[0][0] : null };
 }
 
+const riverWidth = 27.59375;
+const riverHeight = 37.828125;
+const riverPitch = riverWidth + 1;
+const riverFirstColumns = 21;
+const riverOtherColumns = 20;
+const riverRowArea = 599.59375;
+const riverMiddleX = 391.984375;
+const riverMiddleY = 372.0625;
+
+export function practiceRiverSlots(board, count) {
+  const scale = board.width / tableSize;
+  const rows = 1 + Math.ceil(Math.max(0, count - riverFirstColumns) / riverOtherColumns);
+  return Array.from({ length: count }, (_, index) => {
+    const row = index < riverFirstColumns ? 0 : 1 + Math.floor((index - riverFirstColumns) / riverOtherColumns);
+    const offset = row ? riverFirstColumns + (row - 1) * riverOtherColumns : 0;
+    const length = Math.min(row ? riverOtherColumns : riverFirstColumns, count - offset);
+    const column = index - offset;
+    // Every tile after the first has a one-pixel leading margin, including
+    // the first tile after a line wrap in the simulator's centered flex area.
+    const firstX = riverMiddleX + (row ? 0.5 : 0) - (riverWidth + (length - 1) * riverPitch) / 2;
+    return {
+      x: board.x + (firstX + column * riverPitch) * scale,
+      y: board.y + (riverMiddleY + (row - (rows - 1) / 2) * riverRowArea / rows) * scale,
+      width: riverWidth * scale,
+      height: riverHeight * scale,
+    };
+  });
+}
+
+function riverTileBody(frame, rect) {
+  const pixel = (u, v) => byteIndex(frame, Math.floor(rect.x + u * rect.width), Math.floor(rect.y + v * rect.height));
+  const hasLight = (u, v) => {
+    const i = pixel(u, v);
+    return Math.min(frame.rgb[i], frame.rgb[i + 1], frame.rgb[i + 2]) > 202;
+  };
+  const hasBorder = (u, v) => {
+    const i = pixel(u, v);
+    const r = frame.rgb[i], g = frame.rgb[i + 1], b = frame.rgb[i + 2];
+    return Math.max(r, g, b) < 143 || (g >= 144 && g > r * 2 && g > b * 2);
+  };
+  const heights = [0.20, 0.36, 0.54, 0.70, 0.83];
+  const across = [0.18, 0.35, 0.50, 0.65, 0.82];
+  const left = heights.filter(v => hasLight(0.075, v) || hasLight(0.105, v)).length;
+  const right = heights.filter(v => hasLight(0.90, v) || hasLight(0.93, v)).length;
+  if (left + right < 6 || Math.min(left, right) < 2 ||
+      ![0.078, 0.92].some(v => across.filter(u => hasLight(u, v)).length >= 4)) return false;
+  if ([0.007, 0.027, 0.97, 0.985].some(v => across.filter(u => hasBorder(u, v)).length >= 4)) return true;
+  return [[0.01, 0.035], [0.96, 0.987]].every(edges => edges.some(u => heights.filter(v => hasBorder(u, v)).length >= 4));
+}
+
+function riverTileSurface(frame, rect) {
+  return [0.075, 0.92].some(v => [0.22, 0.36, 0.5, 0.64, 0.78].filter(u => {
+    const at = byteIndex(frame, Math.floor(rect.x + u * rect.width), Math.floor(rect.y + v * rect.height));
+    return Math.min(frame.rgb[at], frame.rgb[at + 1], frame.rgb[at + 2]) > 198;
+  }).length >= 4);
+}
+
+function riverFace(frame, bounds, matchTile, stable = false) {
+  const direct = matchTile(frame, bounds);
+  if (direct?.tile) return direct.tile;
+  const scale = bounds.width / riverWidth;
+  const alternatives = [[-0.45, 0], [0.45, 0], [0, -0.45], [0, 0.45]].flatMap(([dx, dy]) => {
+    const match = matchTile(frame, { ...bounds, x: bounds.x + dx * scale, y: bounds.y + dy * scale });
+    return match?.tile ? [match] : [];
+  });
+  if (alternatives.length && alternatives.every(match => match.tile === alternatives[0].tile)) return alternatives[0].tile;
+  if (!stable || alternatives.length) return null;
+  const precise = [[-1.1, 0.55, 0], [-0.55, 1.1, 0.60], [0.55, 0, -1.10], [-0.55, 0.55, -1.10]]
+    .flatMap(([dx, dy, dw]) => {
+      const match = matchTile(frame, { x: bounds.x + (dx - dw / 2) * scale, y: bounds.y + (dy - dw / 2) * scale,
+        width: bounds.width + dw * scale, height: bounds.height + dw * scale });
+      return match?.tile && match.error <= 12 ? [match.tile] : [];
+    });
+  return precise.length >= 2 && precise.every(tile => tile === precise[0]) ? precise[0] : null;
+}
+
+function locateRiverGrid(frame, board, detections, matchTile) {
+  const scale = board.width / tableSize;
+  const bodyCache = new Map();
+  const bodyAt = bounds => {
+    const key = `${bounds.x},${bounds.y}`;
+    if (!bodyCache.has(key)) bodyCache.set(key, riverTileBody(frame, bounds) ||
+      riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile, true) !== null);
+    return bodyCache.get(key);
+  };
+  // A visually valid river includes every slot. A centered subset of an
+  // overlapping flight cannot be promoted to a newly settled grid.
+  for (let count = 75; count > 0; count--) {
+    const slots = practiceRiverSlots(board, count);
+    if (!bodyAt(slots[0]) || !bodyAt(slots.at(-1)) || !slots.every(bodyAt)) continue;
+    if (detections.some(detection => !slots.some(bounds =>
+      Math.abs(bounds.x - detection.x) < 3 * scale && Math.abs(bounds.y - detection.y) < 4 * scale) &&
+      riverFace(frame, detection, matchTile))) continue;
+    const hasExtra = slots.some((slot, index) => {
+      const before = index === 0 || slot.y !== slots[index - 1].y;
+      const after = index === slots.length - 1 || slot.y !== slots[index + 1].y;
+      const adjacent = (before ? [-1] : []).concat(after ? [1] : []);
+      return adjacent.some(direction => {
+        const x = slot.x + direction * riverPitch * scale;
+        const bounds = { ...slot, x };
+        return x > board.x + 87 * scale && x + slot.width < board.x + 698 * scale &&
+          riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile);
+      });
+    });
+    if (hasExtra) continue;
+    return slots;
+  }
+  return null;
+}
+
+function findRiverFlight(frame, board, position, counts, prior, detections, matchTile) {
+  const scale = board.width / tableSize;
+  const vertical = position === 'top' || position === 'bottom';
+  const sign = position === 'top' || position === 'left' ? -1 : 1;
+  const all = [];
+  for (const count of counts) {
+    const preceding = practiceRiverSlots(board, count);
+    const last = preceding.pop();
+    const aligned = preceding.filter((slot, index) => riverTileBody(frame, slot) ||
+      prior[index]?.tile && riverTileSurface(frame, slot) && riverFace(frame, slot, matchTile, true) === prior[index].tile).length;
+    if (preceding.length && aligned < Math.ceil(preceding.length * (position === 'left' ? 0.62 : 0.80))) continue;
+    const alreadyPlaced = bounds => preceding.some(slot =>
+      Math.abs(slot.x - bounds.x) < 5 * scale && Math.abs(slot.y - bounds.y) < 5 * scale);
+    const contours = detections.filter(({ bounds, tile }) => {
+      const along = (vertical ? bounds.y - last.y : bounds.x - last.x) * sign;
+      const across = vertical ? bounds.x - last.x : bounds.y - last.y;
+      return tile && along > 7 * scale && Math.abs(across) < 5 * scale && !alreadyPlaced(bounds);
+    });
+    if (contours.length === 1) {
+      all.push({ tile: contours[0].tile, position, count, aligned });
+      continue;
+    }
+    if (contours.length > 1) continue;
+    const fits = [];
+    for (let distance = 7; distance < 321; distance += 0.75) {
+      const delta = distance * sign * scale;
+      const bounds = { ...last, x: last.x + (vertical ? 0 : delta), y: last.y + (vertical ? delta : 0) };
+      if (bounds.x < board.x + 90 * scale || bounds.x + bounds.width > board.x + 694 * scale ||
+          bounds.y < board.y + 91 * scale || bounds.y + bounds.height > board.y + 694 * scale) break;
+      if (alreadyPlaced(bounds) || !riverTileBody(frame, bounds)) continue;
+      const tile = riverFace(frame, bounds, matchTile);
+      if (tile) fits.push({ tile, distance });
+    }
+    if (fits.length && fits.every(fit => fit.tile === fits[0].tile && Math.abs(fit.distance - fits[0].distance) < 5)) {
+      all.push({ tile: fits[0].tile, position, count, aligned });
+    }
+  }
+  all.sort((a, b) => b.aligned - a.aligned);
+  return all.length && all[0].aligned !== all[1]?.aligned ? all[0] : null;
+}
+
 export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTile) {
   const scale = board.width / tableSize;
   const left = board.x + Math.round(89 * scale);
@@ -79,8 +230,8 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
     const i = byteIndex(frame, x, y);
     return Math.min(frame.rgb[i], frame.rgb[i + 1], frame.rgb[i + 2]) > 210;
   };
-  const tileWidth = 27.6 * scale;
-  const tileHeight = 37.83 * scale;
+  const tileWidth = riverWidth * scale;
+  const tileHeight = riverHeight * scale;
   const inset = Math.round(4 * scale);
   const lowSample = Math.round(12 * scale);
   const leftEdges = [];
@@ -100,26 +251,13 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
       leftEdges.push({ x, y: y - 1, width: tileWidth, height: tileHeight });
     }
   }
-  const tiles = leftEdges.sort((a, b) => a.y - b.y || a.x - b.x).map(bounds => ({
-    bounds, tile: matchTile(frame, bounds)?.tile ?? null,
-  }));
-
-  // The river is centered in its own flex area. Discard flight positions can
-  // look like tiles, but they are not safe to use as the settled river order.
-  const rows = [];
-  for (const tile of tiles) {
-    const row = rows.at(-1);
-    if (row && Math.abs(row[0].bounds.y - tile.bounds.y) < 4 * scale) row.push(tile);
-    else rows.push([tile]);
+  const grid = locateRiverGrid(frame, board, leftEdges, matchTile);
+  if (!grid) {
+    const tiles = leftEdges.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile) }));
+    return { tiles, settled: tiles.length ? null : [],
+      findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
   }
-  const center = board.x + 392 * scale;
-  const settled = rows.every((row, index) => {
-    row.sort((a, b) => a.bounds.x - b.bounds.x);
-    const expectedY = board.y + (84 + (index + 0.5) * 616 / rows.length) * scale;
-    const rowCenter = (row[0].bounds.x + row.at(-1).bounds.x + tileWidth) / 2;
-    return Math.abs(rowCenter - center) < 4 * scale && row.every(({ bounds, tile }, column) =>
-      tile !== null && Math.abs(bounds.y + tileHeight / 2 - expectedY) < 4 * scale &&
-      (column === 0 || Math.abs(bounds.x - row[column - 1].bounds.x - 28.6 * scale) < 3 * scale));
-  });
-  return { tiles, settled: settled ? rows.flat().map(tile => tile.tile) : null };
+  const tiles = grid.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile, true) }));
+  return { tiles, settled: tiles.every(entry => entry.tile !== null) ? tiles.map(entry => entry.tile) : null,
+    aligned: true };
 }
