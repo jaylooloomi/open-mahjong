@@ -63,10 +63,11 @@ export function mountLiveEventStream(root, { formatTile }) {
     if (status.textContent !== message) status.textContent = message;
   }
 
-  function append(events) {
-    const follow = list.scrollHeight - list.scrollTop - list.clientHeight <= 32;
+  function prepend(events) {
+    const { scrollTop, scrollHeight } = list;
     const batch = document.createDocumentFragment();
-    for (const event of events) {
+    for (let index = events.length - 1; index >= 0; index--) {
+      const event = events[index];
       const line = document.createElement('li');
       line.dataset.eventSequence = String(event.seq);
       const time = document.createElement('span');
@@ -84,9 +85,9 @@ export function mountLiveEventStream(root, { formatTile }) {
       line.append(time, caption);
       batch.append(line);
     }
-    list.append(batch);
+    list.prepend(batch);
     list.hidden = false;
-    if (follow) list.scrollTop = list.scrollHeight;
+    list.scrollTop = scrollTop > 0 ? scrollTop + list.scrollHeight - scrollHeight : 0;
   }
 
   async function readAvailable() {
@@ -108,7 +109,7 @@ export function mountLiveEventStream(root, { formatTile }) {
           lastSequence = event.seq;
         }
         if (events.length === 0) throw new Error('Timeline has no next page');
-        append(events);
+        prepend(events);
         cursor = lastSequence;
         if (Number.isSafeInteger(page.latest)) latest = Math.max(latest, page.latest);
       }

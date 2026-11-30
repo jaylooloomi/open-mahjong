@@ -40,7 +40,7 @@
 .native-event-stream { margin-top: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .native-event-stream h2 { margin: 0 0 .42rem; font-size: 1rem; }
 .native-event-status { margin: .4rem 0 0; color: var(--muted); font-size: .8rem; }
-.native-event-log { max-height: min(43vh, 450px); overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.native-event-log { max-height: min(43vh, 450px); overflow-y: auto; overflow-anchor: none; margin: 0; padding: 0; list-style: none; }
 .native-event-log li { display: grid; grid-template-columns: minmax(4.1rem, max-content) minmax(0, 1fr); gap: .5rem; padding: .4rem .25rem; font-size: .83rem; }
 .native-event-log li + li { border-top: 1px solid var(--line); }
 .native-event-log small { display: block; color: var(--muted); font-size: .74rem; overflow-wrap: anywhere; }
