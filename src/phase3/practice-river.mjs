@@ -1,73 +1,121 @@
-import { readPracticeRiver } from './practice-board.mjs';
+import { practiceRiverSlots, readPracticeRiver } from './practice-board.mjs';
 
 const samePrefix = (known, seen) => known.every((entry, index) => entry.tile === seen[index]);
 
-function movingDiscard(tiles, board) {
+function movingDiscard(tiles, board, previous, position) {
+  if (!position) return null;
   const scale = board.width / 784;
-  const columns = 21;
-  const rows = Math.ceil(tiles.length / columns);
-  const location = tiles.length - 1;
-  const row = Math.floor(location / columns);
-  const rowLength = Math.min(columns, tiles.length - row * columns);
-  const expectedX = board.x + (392 + (rowLength - 1) * 28.6 / 2) * scale;
-  const expectedY = board.y + (84 + (row + 0.5) * 616 / rows) * scale;
-  const moving = tiles.flatMap(({ bounds, tile }) => {
-    if (!tile) return [];
-    const dx = (bounds.x + bounds.width / 2 - expectedX) / scale;
-    const dy = (bounds.y + bounds.height / 2 - expectedY) / scale;
-    if (Math.abs(dx) < 13 && Math.abs(dy) > 13) return [{ tile, position: dy > 0 ? 'bottom' : 'top' }];
-    if (Math.abs(dy) < 9 && dx > 16) return [{ tile, position: 'right' }];
-    // A left-seat discard crosses existing tiles. Requiring the left boundary
-    // of this row keeps stationary tiles from qualifying as the moving one.
-    if (Math.abs(dy) < 9 && dx < -((rowLength - 1) * 28.6 + 12)) return [{ tile, position: 'left' }];
-    return [];
-  });
-  return moving.length === 1 ? moving[0] : null;
+  const close = (a, b) => Math.abs(a.x - b.x) < 4 * scale && Math.abs(a.y - b.y) < 5 * scale;
+  const candidates = [previous.length + 1, previous.length].filter(count => count > 0).flatMap(count => {
+    const slots = practiceRiverSlots(board, count);
+    const target = slots.pop();
+    const aligned = slots.filter(bounds => tiles.some(tile => close(tile.bounds, bounds))).length;
+    if (slots.length && aligned < Math.ceil(slots.length * 0.62)) return [];
+    return tiles.flatMap(({ bounds, tile }) => {
+      if (!tile || slots.some(slot => close(bounds, slot))) return [];
+      const dx = (bounds.x - target.x) / scale;
+      const dy = (bounds.y - target.y) / scale;
+      const vertical = Math.abs(dx) < 5 && (position === 'bottom' && dy > 7 || position === 'top' && dy < -7);
+      const horizontal = Math.abs(dy) < 5 && (position === 'right' && dx > 7 || position === 'left' && dx < -7);
+      return vertical || horizontal ? [{ tile, position, count, aligned }] : [];
+    });
+  }).sort((a, b) => b.aligned - a.aligned);
+  if (!candidates.length || candidates[1]?.aligned === candidates[0].aligned) return null;
+  return candidates[0];
 }
 
 export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
   let river = null;
   let pending = null;
+  let provisional = false;
+  let priorFrame = null;
 
   return {
     reset() {
       river = null;
       pending = null;
+      provisional = false;
+      priorFrame = null;
     },
     observe(frame, board, activeSeat) {
-      const { tiles, settled } = readRiver(frame, board);
+      const { tiles, settled, findFlight } = readRiver(frame, board);
+      const time = frame.observedAtMs;
+      const geometry = [board.x, board.y, board.width, board.height].join(',');
+      const recent = Number.isFinite(time) && Number.isFinite(priorFrame?.time) && time >= priorFrame.time &&
+        time - priorFrame.time <= 550 && priorFrame.geometry === geometry;
+      if (pending && (pending.geometry !== geometry || Number.isFinite(time) && Number.isFinite(pending.time) &&
+          (time < pending.time || time - pending.time > 800))) {
+        if (provisional) river.pop();
+        pending = null;
+        provisional = false;
+      }
       if (river === null) {
         if (settled?.length === 0) river = [];
         else if (settled) river = settled.map(tile => ({ tile, position: null }));
       }
       let animation = null;
-      if (river !== null && tiles.length === river.length + 1 && settled === null) {
-        const flight = movingDiscard(tiles, board);
-        if (flight && flight.position === activeSeat) {
-          pending = flight;
-          animation = flight;
+      if (river !== null && settled === null) {
+        const count = river.length;
+        const raw = movingDiscard(tiles, board, river, activeSeat);
+        const flight = raw?.count === count + 1 && raw.aligned === count ? raw :
+          (activeSeat && findFlight?.(activeSeat, [count + 1, count].filter(Boolean), river)) || raw;
+        if (flight) {
+          if (flight.count === count + 1 && flight.aligned === count) {
+            // A witnessed flight can survive a short interval without a
+            // settled frame, including when the next discard shifts the grid.
+            river.push({ tile: flight.tile, position: flight.position });
+            pending = { ...flight, geometry, time };
+            provisional = true;
+          } else if (!provisional && !(flight.count === count && river.at(-1)?.tile === flight.tile)) {
+            pending = { ...flight, geometry, time };
+          }
+          animation = { tile: flight.tile, position: flight.position };
         }
       }
-      if (river !== null && settled !== null && samePrefix(river.slice(0, settled.length), settled)) {
-        if (settled.length === river.length + 1) {
+      if (river !== null && settled !== null) {
+        const common = Math.min(river.length, settled.length);
+        const prefix = river.slice(0, common);
+        const unchangedPrefix = samePrefix(prefix, settled);
+        const append = settled.length === river.length + 1 && unchangedPrefix;
+        const replacement = settled.length > 0 && settled.length === river.length && !unchangedPrefix &&
+          samePrefix(prefix.slice(0, -1), settled);
+        if (provisional && unchangedPrefix && settled.length >= river.length) {
+          provisional = false;
+          pending = null;
+        }
+        if (append || replacement) {
           const tile = settled.at(-1);
-          const position = pending?.tile === tile ? pending.position : null;
-          river.push({ tile, position });
+          const flightSeat = pending?.tile === tile && pending.count === settled.length ? pending.position : null;
+          // One new tail tile under the same active nameplate supports the
+          // actor even if the flight starts outside the visible felt.
+          const heldSeat = activeSeat && priorFrame?.activeSeat === activeSeat && priorFrame.riverWasVisible && recent
+            ? activeSeat : null;
+          const entry = { tile, position: flightSeat ?? heldSeat };
+          if (replacement) river[river.length - 1] = entry;
+          else river.push(entry);
           pending = null;
-        } else if (settled.length < river.length) {
-          // A claimed discard can disappear. Keep the remaining visual row;
-          // Phase Two retains the earlier discard event in the history.
-          if (settled.length === river.length - 1) river.pop();
+          provisional = false;
+        } else if (unchangedPrefix && settled.length === river.length - 1) {
+          // The simulator removes the latest tile when another seat calls.
+          if (!provisional || activeSeat && activeSeat !== pending.position) {
+            river.pop();
+            pending = null;
+            provisional = false;
+          }
+        } else if (!unchangedPrefix || settled.length !== river.length) {
+          // A large jump may include intervening calls. Retain only the
+          // independently re-observed common part of the original prefix.
+          const mismatch = prefix.findIndex((entry, index) => entry.tile !== settled[index]);
+          const keep = mismatch < 0 ? common : mismatch;
+          river = [...river.slice(0, keep), ...settled.slice(keep).map(tile => ({ tile, position: null }))];
           pending = null;
+          provisional = false;
         }
-      } else if (river !== null && settled && settled.length > 0) {
-        // Rejoining or dropping frames breaks the ordering proof.
-        river = settled.map(tile => ({ tile, position: null }));
-        pending = null;
       }
-      const ordered = settled !== null && river?.length === settled.length && river.every(entry => entry.position !== null)
-        ? river.map(entry => ({ ...entry })) : null;
-      return { faces: settled, ordered, animation };
+      priorFrame = { time, geometry, activeSeat, riverWasVisible: settled !== null || tiles.length > 0 };
+      const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
+      const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
+      return { faces: settled, ordered, partialOrdered, animation };
     },
   };
 }
