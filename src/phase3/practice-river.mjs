@@ -1,4 +1,4 @@
-import { practiceRiverSlots, readPracticeRiver } from './practice-board.mjs';
+import { practiceRiverSlots, readPracticeRiver, restorePracticeDrawRiver } from './practice-board.mjs';
 
 const samePrefix = (known, seen) => known.every((entry, index) => entry.tile === seen[index]);
 
@@ -29,6 +29,13 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
   let pending = null;
   let provisional = false;
   let priorFrame = null;
+  let history = [];
+  let historyComplete = false;
+
+  function record(entry) {
+    if (entry.position) history.push({ ...entry });
+    else historyComplete = false;
+  }
 
   return {
     reset() {
@@ -36,9 +43,12 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
       pending = null;
       provisional = false;
       priorFrame = null;
+      history = [];
+      historyComplete = true;
     },
-    observe(frame, board, activeSeat) {
-      const { tiles, settled, findFlight } = readRiver(frame, board);
+    observe(frame, board, activeSeat, { drawOverlay = false } = {}) {
+      const { tiles, settled: painted, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
+      const historyBefore = history.length;
       const time = frame.observedAtMs;
       const geometry = [board.x, board.y, board.width, board.height].join(',');
       const recent = Number.isFinite(time) && Number.isFinite(priorFrame?.time) && time >= priorFrame.time &&
@@ -49,12 +59,21 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
         pending = null;
         provisional = false;
       }
+      // A passing tile can hide more than one stationary slot at once. With
+      // a recent independently witnessed flight, don't turn the centered
+      // subset into a river change. A single claimed tail may disappear.
+      const overlappingFlight = Boolean(painted && pending && activeSeat === pending.position && recent &&
+        painted.length < pending.count - 1);
+      const settled = overlappingFlight ? null : painted;
       if (river === null) {
         if (settled?.length === 0) river = [];
-        else if (settled) river = settled.map(tile => ({ tile, position: null }));
+        else if (settled) {
+          river = settled.map(tile => ({ tile, position: null }));
+          historyComplete = false;
+        }
       }
       let animation = null;
-      if (river !== null && settled === null) {
+      if (river !== null && settled === null && !overlappingFlight) {
         const count = river.length;
         const raw = movingDiscard(tiles, board, river, activeSeat);
         const flight = raw?.count === count + 1 && raw.aligned === count ? raw :
@@ -64,7 +83,9 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
               count >= 3 && flight.aligned === count - 1 && flight.tailAnchored)) {
             // A witnessed flight can survive a short interval without a
             // settled frame, including when the next discard shifts the grid.
-            river.push({ tile: flight.tile, position: flight.position });
+            const entry = { tile: flight.tile, position: flight.position };
+            river.push(entry);
+            record(entry);
             pending = { ...flight, geometry, time };
             provisional = true;
           } else if (!provisional && !(flight.count === count && river.at(-1)?.tile === flight.tile)) {
@@ -94,6 +115,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
           const entry = { tile, position: flightSeat ?? heldSeat };
           if (replacement) river[river.length - 1] = entry;
           else river.push(entry);
+          record(entry);
           pending = null;
           provisional = false;
         } else if (unchangedPrefix && settled.length === river.length - 1) {
@@ -109,6 +131,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
           const mismatch = prefix.findIndex((entry, index) => entry.tile !== settled[index]);
           const keep = mismatch < 0 ? common : mismatch;
           river = [...river.slice(0, keep), ...settled.slice(keep).map(tile => ({ tile, position: null }))];
+          historyComplete = false;
           pending = null;
           provisional = false;
         }
@@ -116,7 +139,9 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
       priorFrame = { time, geometry, activeSeat, riverWasVisible: settled !== null || tiles.length > 0 };
       const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
-      return { faces: settled, ordered, partialOrdered, animation };
+      if (drawOverlay && settled === null && historyBefore === history.length && !provisional) historyComplete = false;
+      return { faces: settled, ordered, partialOrdered, animation,
+        history: history.map(entry => ({ ...entry })), historyComplete };
     },
   };
 }

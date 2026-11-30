@@ -74,6 +74,26 @@ const riverRowArea = 599.59375;
 const riverMiddleX = 391.984375;
 const riverMiddleY = 372.0625;
 
+export function restorePracticeDrawRiver(frame, board) {
+  // The exhausted table draws a fixed translucent slate over the felt.
+  // Undo its visible color blend locally; opaque text still covers its pixels.
+  const alpha = 0.9 * 0.78;
+  const shade = [14, 23, 27];
+  const scale = board.width / tableSize;
+  const rgb = Uint8Array.from(frame.rgb);
+  for (let y = Math.ceil(board.y + 90 * scale); y < Math.floor(board.y + 695 * scale); y++) {
+    let offset = byteIndex(frame, Math.ceil(board.x + 89 * scale), y);
+    const end = byteIndex(frame, Math.floor(board.x + 695 * scale), y);
+    for (; offset < end; offset += 3) {
+      for (let color = 0; color < 3; color++) {
+        const restored = Math.round((rgb[offset + color] - shade[color] * alpha) / (1 - alpha));
+        rgb[offset + color] = Math.min(255, Math.max(0, restored));
+      }
+    }
+  }
+  return { ...frame, rgb };
+}
+
 export function practiceRiverSlots(board, count) {
   const scale = board.width / tableSize;
   const rows = 1 + Math.ceil(Math.max(0, count - riverFirstColumns) / riverOtherColumns);

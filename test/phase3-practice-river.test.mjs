@@ -90,3 +90,75 @@ test('a small overlap does not lose one flight when the earlier tail has a visib
   const final = see({ tiles: [], settled: ['S', '4s', '3m', 'N', '1m'] }, 260, 'bottom');
   assert.deepEqual(final.partialOrdered.map(slot => slot.position), [null, null, null, 'top', 'left']);
 });
+
+test('history records a flight once, retains a claimed discard, and accepts repeated faces in later events', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  const settled = tiles => ({ tiles: [], settled: tiles });
+  river.reset();
+  assert.equal(see(settled([]), 0, 'bottom').historyComplete, true);
+  const bounds = practiceRiverSlots(board, 1)[0];
+  const flying = { tiles: [{ tile: 'E', bounds: { ...bounds, y: bounds.y + 40 } }], settled: null };
+  const first = [{ tile: 'E', position: 'bottom' }];
+  assert.deepEqual(see(flying, 50, 'bottom').history, first);
+  assert.deepEqual(see(flying, 100, 'bottom').history, first);
+  assert.deepEqual(see(settled(['E']), 350, 'bottom').history, first);
+  assert.deepEqual(see(settled([]), 440, 'right').history, first);
+  const repeated = see(settled(['E']), 540, 'right');
+  assert.equal(repeated.historyComplete, true);
+  assert.deepEqual(repeated.history, [...first, { tile: 'E', position: 'right' }]);
+});
+
+test('history excludes cold-joined cards and marks a gap when fresh visible ownership is not established', () => {
+  const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }));
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  assert.deepEqual(see(['P'], 10, 'right').history, []);
+  assert.equal(see(['P'], 50, 'right').historyComplete, false);
+  assert.deepEqual(see(['P', '2m'], 100, 'right').history, [{ tile: '2m', position: 'right' }]);
+  river.reset();
+  assert.equal(see([], 200, 'top').historyComplete, true);
+  const missing = see(['5p'], 350, 'bottom');
+  assert.equal(missing.historyComplete, false);
+  assert.deepEqual(missing.history, []);
+});
+
+test('a temporary centered subset during a witnessed flight does not erase an unseen claim replacement', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  const settled = tiles => ({ tiles: [], settled: tiles });
+  river.reset();
+  see(settled([]), 0, 'bottom');
+  see(settled(['S']), 100, 'bottom');
+  see(settled(['S', '4s']), 200, 'bottom');
+  see(settled(['S', '4s', 'C']), 300, 'bottom');
+  const crossing = { tiles: [], settled: null, findFlight: () => ({ tile: 'F', position: 'left', count: 3, aligned: 2 }) };
+  see(crossing, 450, 'left');
+  const covered = see(settled(['S']), 500, 'left');
+  assert.equal(covered.faces, null);
+  assert.equal(covered.historyComplete, true);
+  const finished = see(settled(['S', '4s', 'F']), 610, 'left');
+  assert.deepEqual(finished.history, ['S', '4s', 'C', 'F'].map((tile, i) => ({ tile, position: i === 3 ? 'left' : 'bottom' })));
+  assert.equal(finished.historyComplete, true);
+});
+
+test('draw overlay compensation recovers a visible final flight without mutating the capture', () => {
+  const one = practiceRiverSlots(board, 1)[0];
+  const flying = { ...one, x: one.x + 57 };
+  const river = createPracticeRiverTracker((frame, layout) => readPracticeRiver(frame, layout, (decoded, bounds) => {
+    if (Math.abs(bounds.x - flying.x) > 2 || Math.abs(bounds.y - flying.y) > 2) return null;
+    const offset = (Math.floor(bounds.y + 5) * decoded.width + Math.floor(bounds.x + 5)) * 3;
+    return decoded.rgb[offset] > 220 ? { tile: 'F' } : null;
+  }));
+  const frame = { ...board, observedAtMs: 0, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
+  river.reset();
+  river.observe(frame, board, 'right');
+  tile(frame, flying, [249, 246, 240]);
+  const slate = [14, 23, 27];
+  for (let i = 0; i < frame.rgb.length; i++) frame.rgb[i] = Math.round(frame.rgb[i] * 0.298 + slate[i % 3] * 0.702);
+  frame.observedAtMs = 200;
+  const raw = Buffer.from(frame.rgb);
+  const drawn = river.observe(frame, board, 'right', { drawOverlay: true });
+  assert.deepEqual(drawn.history, [{ tile: 'F', position: 'right' }]);
+  assert.equal(drawn.historyComplete, true);
+  assert.deepEqual(frame.rgb, raw);
+});
