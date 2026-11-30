@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
+
+const rotations = { bottom: 0, right: 270, top: 180, left: 90 };
+const size = 784;
+
+function rackFixture(scale = 1, background = [216, 217, 197]) {
+  const offset = { x: 12, y: 19 };
+  const board = { ...offset, width: size * scale, height: size * scale };
+  const width = Math.ceil(board.width) + 24;
+  const height = Math.ceil(board.height) + 38;
+  const rgb = Buffer.alloc(width * height * 3, 25);
+  const boxes = [];
+
+  function position(u, v, seat) {
+    const coords = {
+      bottom: [u, v], right: [v, size - u], top: [size - u, size - v], left: [size - v, u],
+    }[seat];
+    return [offset.x + coords[0] * scale, offset.y + coords[1] * scale];
+  }
+
+  function fill(seat, x, y, w, h, color) {
+    const [a, b] = position(x, y, seat);
+    const [c, d] = position(x + w, y + h, seat);
+    for (let py = Math.round(Math.min(b, d)); py < Math.round(Math.max(b, d)); py++) {
+      for (let px = Math.round(Math.min(a, c)); px < Math.round(Math.max(a, c)); px++) {
+        const at = (py * width + px) * 3;
+        rgb[at] = color[0];
+        rgb[at + 1] = color[1];
+        rgb[at + 2] = color[2];
+      }
+    }
+  }
+
+  function draw(seat, x, code, { flower = false, backed = false, full = false } = {}) {
+    const w = full ? 27.594 : 21.688;
+    const h = full ? 37.828 : 29.562;
+    const y = full ? 710.75 : 706.35;
+    const border = flower ? [207, 24, 24] : [0, 0, 0];
+    // The shorter outer edges on the first row reproduce the rounded corners.
+    fill(seat, x + 1, y + 0.4, w - 2, 1.8, border);
+    fill(seat, x, y + 1.4, w, h - 2.5, border);
+    fill(seat, x + 1, y + 2.2, w - 2, h - 4, backed ? [84, 158, 48] : [247, 247, 245]);
+    const [cx, cy] = position(x + w / 2, y + h / 2, seat);
+    boxes.push({ cx, cy, rotation: rotations[seat], code, backed });
+  }
+
+  for (const seat of Object.keys(rotations)) {
+    fill(seat, 35, 701, 666, 49, background);
+    // Unlocked ordinary cards must never be counted among exposed melds.
+    draw(seat, 370, 'S', { full: true });
+    draw(seat, 399, 'P', { full: true });
+    draw(seat, 428, 'unknown', { full: true, backed: true });
+  }
+  const read = () => readPracticeMelds({ width, height, rgb }, board, {
+    matchTile(_frame, rect, { rotation }) {
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      const sample = boxes.find(box => box.rotation === rotation && Math.hypot(box.cx - x, box.cy - y) < 2.1 * scale);
+      assert.ok(!sample?.backed, 'tile backs must never be submitted to the face matcher');
+      return sample?.code ? { tile: sample.code } : null;
+    },
+  });
+  return { board, width, height, rgb, fill, draw, read };
+}
+
+test('reads flowers and separate groups in all four orientations across board scales and rack themes', () => {
+  const flowers = ['flower-1', 'flower-2', 'flower-8'];
+  const groups = [['1p', '2p', '3p'], ['C', 'C', 'C'], ['5m', '5m', '5m', null]];
+  for (const [scale, palette] of [[1, [216, 217, 197]], [0.8, [207, 215, 230]], [1.25, [245, 240, 220]]]) {
+    const fixture = rackFixture(scale, palette);
+    for (const seat of Object.keys(rotations)) {
+      fixture.draw(seat, 109, flowers[0], { flower: true });
+      fixture.draw(seat, 132, flowers[1], { flower: true });
+      fixture.draw(seat, 159, flowers[2], { full: true, flower: true });
+      let x = 193;
+      for (const group of groups) {
+        for (const code of group) {
+          fixture.draw(seat, x, code, { backed: code === null });
+          x += 22.6875;
+        }
+        x += 4;
+      }
+    }
+    for (const result of Object.values(fixture.read())) {
+      assert.deepEqual(result.melds, groups, `melds at ${scale}`);
+      assert.deepEqual(result.flowers, flowers, `flowers at ${scale}`);
+      assert.equal(result.meldCountReliable, true);
+      assert.equal(result.flowerCountReliable, true);
+      assert.equal(result.meldSlots[2][3].backed, true);
+      assert.ok(result.flowerSlots.every(slot => slot.bounds.width > 0 && slot.bounds.height > 0));
+    }
+  }
+});
+
+test('distinguishes a clean empty rack, a blocked rack, a partial group, and unknown faces', () => {
+  const fixture = rackFixture();
+  fixture.fill('right', 35, 701, 666, 49, [78, 90, 87]);
+  fixture.draw('top', 211, 'E');
+  fixture.draw('top', 234, 'E');
+  fixture.draw('left', 211, 'S');
+  fixture.draw('left', 234, null);
+  fixture.draw('left', 257, 'E');
+  const { bottom, right, top, left } = fixture.read();
+  assert.deepEqual(bottom.melds, []);
+  assert.deepEqual(bottom.flowers, []);
+  assert.equal(right.melds, null);
+  assert.equal(right.flowers, null);
+  assert.equal(top.meldCountReliable, false);
+  assert.equal(top.melds, null);
+  assert.equal(top.meldSlots[0].length, 2);
+  assert.equal(left.meldCountReliable, true);
+  assert.deepEqual(left.melds, [['S', null, 'E']]);
+  assert.equal(left.meldSlots[0][1].backed, false);
+});
+
+test('records unique meld-shape deductions separately from raw matches and never completes a backed tile', () => {
+  const fixture = rackFixture();
+  fixture.draw('bottom', 168, '1m');
+  fixture.draw('bottom', 191, null);
+  fixture.draw('bottom', 214, '3m');
+  fixture.draw('bottom', 241, null);
+  fixture.draw('bottom', 264, '7s');
+  fixture.draw('bottom', 287, '7s');
+  fixture.draw('bottom', 314, '2p');
+  fixture.draw('bottom', 337, '2p');
+  fixture.draw('bottom', 360, null, { backed: true });
+  const { bottom } = fixture.read();
+  assert.deepEqual(bottom.melds, [['1m', '2m', '3m'], ['7s', '7s', '7s'], ['2p', '2p', null]]);
+  assert.equal(bottom.meldSlots[0][0].source, 'atlas');
+  assert.equal(bottom.meldSlots[0][1].source, 'meld-shape');
+  assert.equal(bottom.meldSlots[1][0].source, 'meld-shape');
+  assert.equal(bottom.meldSlots[2][2].source, 'back');
+});
+
+test('an invalid or truncated crop returns no supported rack or flower count', () => {
+  const { width, height, rgb, board } = rackFixture();
+  for (const invalid of [{ ...board, x: -1 }, { ...board, height: 500 }, { ...board, width: width + 4 }, null]) {
+    const result = readPracticeMelds({ width, height, rgb }, invalid);
+    assert.ok(Object.values(result).every(seat => seat.melds === null && seat.flowers === null));
+  }
+});

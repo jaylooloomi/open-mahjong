@@ -1,0 +1,176 @@
+import { matchMajiangTaiwanTile } from '../phase1/majiang-taiwan-tiles.mjs';
+
+const size = 784;
+const rotations = { bottom: 0, right: 270, top: 180, left: 90 };
+const rackColors = [[216, 217, 197], [207, 215, 230], [245, 240, 220], [248, 235, 144], [255, 215, 0]];
+const compact = { width: 21.6875, height: 29.5625, top: 706.35 };
+const full = { width: 27.59375, height: 37.828125, top: 710.75 };
+const scanStart = 35;
+const scanEnd = 704;
+
+function toBoard(u, v, rotation) {
+  if (rotation === 90) return [size - v, u];
+  if (rotation === 180) return [size - u, size - v];
+  if (rotation === 270) return [v, size - u];
+  return [u, v];
+}
+
+function rackPixel(frame, board, rotation, scale) {
+  const pixels = frame.rgb ?? frame.data;
+  return (u, v) => {
+    const [x, y] = toBoard(u, v, rotation);
+    const offset = (Math.floor(board.y + y * scale) * frame.width + Math.floor(board.x + x * scale)) * 3;
+    return [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
+  };
+}
+
+function isRackColor([r, g, b]) {
+  return rackColors.some(([red, green, blue]) => Math.abs(red - r) + Math.abs(green - g) + Math.abs(blue - b) < 51);
+}
+
+function isRed([r, g, b]) {
+  return r >= 142 && r > g * 1.48 && r > b * 1.48;
+}
+
+function isTileBack([r, g, b]) {
+  return r >= 42 && r <= 118 && g >= 105 && g <= 187 && b >= 8 && b <= 89 && g - r >= 44;
+}
+
+function isTileBody(pixel) {
+  return Math.min(...pixel) > 226 || isTileBack(pixel);
+}
+
+function rackIsVisible(pixel) {
+  let known = 0;
+  for (let u = 92; u < 677; u += 8) {
+    if (isRackColor(pixel(u, 705.4))) known++;
+  }
+  return known >= 65;
+}
+
+function topEdges(pixel, geometry, flower) {
+  const candidates = [];
+  const predicate = flower ? isRed : rgb => Math.max(...rgb) < 177 && !isRed(rgb);
+  for (const dy of [0.12, 0.53, 0.94, 1.35, 1.76]) {
+    const row = geometry.top + dy;
+    let start;
+    for (let u = scanStart; u <= scanEnd; u += 0.5) {
+      if (u < scanEnd && predicate(pixel(u, row))) {
+        start ??= u;
+        continue;
+      }
+      if (start === undefined) continue;
+      const length = u - start;
+      const center = (u + start) / 2;
+      start = undefined;
+      if (length < geometry.width - 6.5 || length > geometry.width + 0.5) continue;
+      const sample = [-0.38, -0.24, 0, 0.24, 0.38].flatMap(x => [2.9, 4.2, 11.4, 18.4].map(y =>
+        pixel(center + x * geometry.width, geometry.top + y)));
+      const bodies = sample.filter(isTileBody).length;
+      if (bodies < 5) continue;
+      const backing = sample.filter(isTileBack).length;
+      const candidate = { center, flower, backed: backing >= 11 && bodies - backing <= 1, strength: length + bodies / 5 };
+      const previous = candidates.findIndex(value => Math.abs(value.center - center) < 4);
+      if (previous < 0) candidates.push(candidate);
+      else if (candidate.strength > candidates[previous].strength) candidates[previous] = candidate;
+    }
+  }
+  return candidates.sort((a, b) => a.center - b.center);
+}
+
+function tileRect(board, scale, rotation, center, geometry, xOffset = 0, yOffset = 0) {
+  const [x, y] = toBoard(center + xOffset, geometry.top + geometry.height / 2 + yOffset, rotation);
+  const sideways = rotation === 90 || rotation === 270;
+  const width = scale * (sideways ? geometry.height : geometry.width);
+  const height = scale * (sideways ? geometry.width : geometry.height);
+  return { x: board.x + x * scale - width / 2, y: board.y + y * scale - height / 2, width, height };
+}
+
+function readTile(frame, board, scale, rotation, candidate, geometry, matchTile) {
+  const bounds = tileRect(board, scale, rotation, candidate.center, geometry);
+  let tile = null;
+  if (!candidate.backed) {
+    for (const [u, v] of [[0, 0], [-0.55, 0], [0.55, 0], [0, -0.55], [0, 0.55]]) {
+      const rect = tileRect(board, scale, rotation, candidate.center, geometry, u, v);
+      const match = matchTile(frame, rect, { rotation });
+      if (!match?.tile || match.tile.startsWith('flower-') !== candidate.flower) continue;
+      tile = match.tile;
+      break;
+    }
+  }
+  return { tile, bounds, backed: candidate.backed, center: candidate.center };
+}
+
+function groupMelds(slots) {
+  const groups = [];
+  for (const slot of slots) {
+    const current = groups.at(-1);
+    if (!current || slot.center - current.at(-1).center > 24.6) groups.push([slot]);
+    else current.push(slot);
+  }
+  return groups;
+}
+
+function completeVisibleGroup(group) {
+  const unlabeled = group.filter(slot => slot.tile === null);
+  if (unlabeled.length !== 1 || unlabeled[0].backed) return;
+  const target = unlabeled[0];
+  const observed = group.flatMap((slot, index) => slot.tile ? [{ tile: slot.tile, index }] : []);
+  const first = observed[0].tile;
+  // A known 3/4-tile grouping can establish a single missing face when
+  // two visible faces repeat, or when the displayed sorted chow is unique.
+  if (observed.every(slot => slot.tile === first)) target.tile = first;
+  else if (group.length === 3 && /^[1-9][smp]$/u.test(first)) {
+    const suit = first[1];
+    const start = Number(first[0]) - observed[0].index;
+    if (start >= 1 && start <= 7 && observed.every(({ tile, index }) => tile === `${start + index}${suit}`)) {
+      target.tile = `${start + group.indexOf(target)}${suit}`;
+    }
+  }
+  if (target.tile) target.source = 'meld-shape';
+}
+
+const unknown = () => ({ melds: null, flowers: null, meldCountReliable: false, flowerCountReliable: false });
+
+/** Read normal practice table racks in their physical seat order. A null
+ * slot represents a detected tile with unresolved face; a null list means
+ * even its complete count is unsafe. Tile codes follow the Phase Two atlas.
+ * The scan covers face-up melds and physically presented backs only.
+ */
+export function readPracticeMelds(frame, board, { matchTile = matchMajiangTaiwanTile } = {}) {
+  const seats = Object.entries(rotations);
+  const scale = board?.width / size;
+  const valid = [board?.x, board?.y, board?.width, board?.height].every(Number.isFinite) &&
+    scale >= 0.68 && Math.abs(board.height - board.width) <= 2 && board.x >= 0 && board.y >= 0 &&
+    board.x + board.width <= frame.width && board.y + board.height <= frame.height &&
+    (frame.rgb ?? frame.data)?.length === frame.width * frame.height * 3;
+  if (!valid) return Object.fromEntries(seats.map(([seat]) => [seat, unknown()]));
+
+  return Object.fromEntries(seats.map(([seat, rotation]) => {
+    const pixel = rackPixel(frame, board, rotation, scale);
+    if (!rackIsVisible(pixel)) return [seat, unknown()];
+    const compactFlowers = topEdges(pixel, compact, true);
+    const overlapsFlower = tile => compactFlowers.some(flower => Math.abs(flower.center - tile.center) < 5);
+    const flowerSlots = [
+      ...compactFlowers.map(tile => ({ tile, geometry: compact })),
+      ...topEdges(pixel, full, true).filter(tile => !overlapsFlower(tile))
+        .map(tile => ({ tile, geometry: full })),
+    ].sort((a, b) => a.tile.center - b.tile.center)
+      .map(({ tile, geometry }) => readTile(frame, board, scale, rotation, tile, geometry, matchTile));
+    const meldSlots = topEdges(pixel, compact, false).filter(tile => !overlapsFlower(tile))
+      .map(tile => readTile(frame, board, scale, rotation, tile, compact, matchTile));
+    const groups = groupMelds(meldSlots);
+    const meldCountReliable = groups.length <= 5 && groups.every(group => group.length === 3 || group.length === 4);
+    const flowerCountReliable = flowerSlots.length <= 8;
+    if (meldCountReliable) groups.forEach(completeVisibleGroup);
+    return [seat, {
+      melds: meldCountReliable ? groups.map(group => group.map(slot => slot.tile)) : null,
+      flowers: flowerCountReliable ? flowerSlots.map(slot => slot.tile) : null,
+      meldCountReliable, flowerCountReliable,
+      meldSlots: groups.map(group => group.map(({ tile, bounds, backed, source }) => ({
+        tile, bounds, backed, source: source ?? (backed ? 'back' : tile ? 'atlas' : 'unreadable'),
+      }))),
+      flowerSlots: flowerSlots.map(({ tile, bounds }) => ({ tile, bounds })),
+    }];
+  }));
+}
