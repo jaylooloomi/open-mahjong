@@ -155,6 +155,7 @@ async function main() {
     const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
     dashboard = await startWindowsDashboard(serveWindowsDashboard, {
       ...target, profile, port, record: log?.record, calibrationModel, selectTarget: chooseWindowsTarget,
+      initialClickMode: 'window',
     }, { open: values.open, log });
   } catch (error) {
     await recordSessionError(log, stage, error);

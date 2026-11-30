@@ -150,3 +150,40 @@ test('native refusals are distinct from unconfirmed attempts and no-log actions 
     matchId: 'match', roundId: 'round', turnId: 'turn', tile: '6m', frameIndex: 0, geometryVersion: 'geometry-1',
     screenPoint: { x: -77, y: 106 }, tickMs: 9050 });
 });
+
+test('window clicks retain their selected route and never fall back after native refusal or uncertain delivery', async t => {
+  const intents = [];
+  const { source, sent } = setup(t, { recordActionIntent: intent => intents.push(intent),
+    errors: ['window-click-target-unavailable', undefined, 'window-click-unconfirmed'] });
+  const frame = await source.capture();
+  assert.deepEqual(await source.click(frame, { ...clickEvidence, clickMode: 'automatic' }),
+    { performed: false, reason: 'invalid-click-mode' });
+  assert.deepEqual(sent, []);
+  assert.deepEqual(intents, []);
+
+  const windowClick = { ...clickEvidence, clickMode: 'window' };
+  const refused = await source.click(frame, windowClick);
+  assert.equal(refused.reason, 'window-click-target-unavailable');
+  assert.equal(refused.inputStatus, 'refused');
+  assert.equal(refused.intentId, intents[0].intentId);
+  assert.deepEqual(await source.click(frame, windowClick), { performed: false, reason: 'new-frame-required' });
+  assert.equal(sent.length, 1);
+
+  const delivered = await source.click(await source.capture(), windowClick);
+  assert.equal(delivered.performed, true);
+  assert.equal(delivered.clickMode, 'window');
+  assert.equal(delivered.inputStatus, 'sent');
+  assert.equal(delivered.intentId, intents[1].intentId);
+  assert.deepEqual(sent[1], { op: 'click', clickMode: 'window', handle: 44, region, processId: 11, version: 'geometry-1',
+    x: 3, y: 6, digest, until: 9300 });
+
+  const nextTurn = { ...windowClick, turnId: 'next-turn' };
+  const unconfirmed = await source.click(await source.capture(), nextTurn);
+  assert.equal(unconfirmed.reason, 'window-click-unconfirmed');
+  assert.equal(unconfirmed.inputStatus, 'unconfirmed');
+  assert.equal(unconfirmed.intentId, intents[2].intentId);
+  assert.deepEqual(await source.click(await source.capture(), { ...nextTurn, clickMode: 'pointer' }),
+    { performed: false, reason: 'already-clicked' });
+  assert.deepEqual(sent.map(command => command.clickMode), ['window', 'window', 'window']);
+  assert.deepEqual(intents.map(intent => intent.clickMode), ['window', 'window', 'window']);
+});

@@ -19,6 +19,9 @@ const refusedReasons = {
   'already-clicked': '此回合已點擊一次。', 'click-deadline-passed': '候選畫面已過期，等待新影格。',
   'click-frame-pixels-changed': '目標畫面已改變，正在重驗。',
   'click-target-not-current': '目標未在前景或位置已改變。',
+  'window-click-target-unavailable': '這個視窗目前無法接收無障礙點擊。',
+  'window-click-not-delivered': '視窗未收到無障礙點擊。',
+  'window-click-unconfirmed': '本回合的無障礙點擊結果無法確認。',
 };
 const tileText = tile => honors[tile] ?? (tile && suits[tile[1]] ? tile[0] + suits[tile[1]] : tile ?? unknown);
 const estimateText = (value, calibrated) => calibrated === true && Number.isFinite(value) && value >= 0 && value <= 1
@@ -319,6 +322,9 @@ function render(state) {
     : state?.overlay?.enabled ? state.paused ? '原視窗標註已暫停。' : '等待目標視窗的有效牌位。'
       : state?.overlay?.reason ? '原視窗標註暫時無法使用。' : '');
   const controlsBlocked = pendingControl || !state?.controller || state.status === 'selecting';
+  const keepCursor = $('keep-cursor');
+  if (!pendingControl) keepCursor.checked = state?.clickMode !== 'pointer';
+  keepCursor.disabled = controlsBlocked;
   $('pause').disabled = $('select-target').disabled = controlsBlocked;
   $('mode').disabled = $('style').disabled = controlsBlocked || !state.strategy;
   setText('pause', state?.paused ? '繼續擷取' : '暫停擷取');
@@ -385,7 +391,7 @@ async function control(commandName, value) {
   if (pendingControl || !active?.endpoint) return;
   const request = {};
   pendingControl = request;
-  for (const id of ['auto', 'target-overlay', 'pause', 'select-target', 'mode', 'style']) $(id).disabled = true;
+  for (const id of ['auto', 'keep-cursor', 'target-overlay', 'pause', 'select-target', 'mode', 'style']) $(id).disabled = true;
   let error;
   try {
     // Reselection stays open for the user and ends when the connection is released.
@@ -483,6 +489,7 @@ function maintainConnection() {
 
 function launch() {
   $('auto').addEventListener('change', event => void control('auto', event.target.checked));
+  $('keep-cursor').addEventListener('change', event => void control('click-mode', event.target.checked ? 'window' : 'pointer'));
   $('target-overlay').addEventListener('change', event => void control('overlay', event.target.checked));
   $('pause').addEventListener('click', () => void control('pause', !latest?.paused));
   $('select-target').addEventListener('click', () => void control('select-target'));

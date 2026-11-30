@@ -45,9 +45,10 @@ function summarizeBoardEvidence(state) {
 }
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
-  port = 43183, record, calibrationModel, selectTarget, createLive = createWindowsPhaseTwoLive } = {}) {
+  port = 43183, record, calibrationModel, selectTarget, initialClickMode = 'pointer', createLive = createWindowsPhaseTwoLive } = {}) {
   const recordActionIntent = record ? intent => record([{ type: 'action-intent', intent }], { durable: true }) : undefined;
-  const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel, recordActionIntent });
+  let clickMode = initialClickMode;
+  const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel, recordActionIntent, clickMode });
   let live = openTarget({ handle, region, processId, layout });
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
@@ -101,7 +102,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     const cutoff = current?.table ? phaseTwoAdviceDeadline(current.table) : null;
     const active = cutoff !== null && now < cutoff;
     const { preview = null, table = null } = current ?? {};
-    return { controller: id === controller, revision, status, paused, armed, journalFailed, preview, lastAction, lastResult,
+    return { controller: id === controller, revision, status, paused, armed, clickMode, journalFailed, preview, lastAction, lastResult,
       eventSequence: timeline.latest(),
       selectionNotice,
       foreground: current?.foreground ?? false,
@@ -393,6 +394,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         setArmed(enabled);
         await recordControl({ enabled });
+      } else if (command === 'click-mode' && (value === 'window' || value === 'pointer')) {
+        setArmed(false);
+        live.setClickMode(value);
+        clickMode = value;
+        await recordControl({ clickMode });
       } else if (command === 'overlay' && typeof enabled === 'boolean') {
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         invalidate(paused ? 'paused' : 'starting');

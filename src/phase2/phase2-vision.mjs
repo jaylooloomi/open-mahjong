@@ -74,6 +74,7 @@ function createRound(number, discardHistoryComplete) {
     id: `round-${number}`, turnNumber: 0, turn: null, nextDiscard: 1, timeline: [],
     discardHistoryComplete,
     rivers: positions.map(() => ({ last: null, candidate: null, pending: [], melds: null, visible: null })),
+    orderedRiver: { last: null, candidate: null },
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
     ownMeldCount: null, ownCall: null,
     result: null, settled: false,
@@ -186,7 +187,7 @@ function noteOwnCall(round, observation, geometry, now) {
       if (type === 'kong') call = null;
       else if (type !== 'chi' && type !== 'pon') call.unknownReason = 'unknown-meld-shape';
       else if (tile === null) call.unknownReason = 'unknown-claimed-tile';
-      else if (!group.includes(tile) || type === 'chi' && call.source.position !== 'left') {
+      else if (!group.includes(tile) || type === 'chi' && call.source.position !== (state.turnDirection === 'clockwise' ? 'right' : 'left')) {
         call.unknownReason = 'unconfirmed-claim-source';
       } else {
         const claimedIndex = group.indexOf(tile);
@@ -309,6 +310,53 @@ function updateVisibleRivers(round, lanes, current, geometryVersion, emit) {
   }
 }
 
+function updateOrderedRiver(round, sequence, current, emit) {
+  const river = round.orderedRiver;
+  if (!Array.isArray(sequence) || sequence.some(entry => !positions.includes(entry?.position) || !marker(entry?.tile))) {
+    river.candidate = null;
+    return;
+  }
+  const key = sequence.map(({ position, tile }) => `${position}/${tile}`);
+  if (river.last === null && key.length === 0) {
+    river.last = [];
+    river.candidate = null;
+    return;
+  }
+  if (river.last?.every((entry, i) => entry === key[i]) && river.last.length === key.length) {
+    river.candidate = null;
+    return;
+  }
+  if (river.candidate?.signature !== key.join(',')) {
+    river.candidate = { signature: key.join(','), root: current };
+    return;
+  }
+  const { root } = river.candidate;
+  if (current.source.timeMs - root.source.timeMs < riverHoldMs) return;
+
+  const before = river.last;
+  river.last = key;
+  river.candidate = null;
+  if (before === null) {
+    if (sequence.length > 0) round.discardHistoryComplete = false;
+    return;
+  }
+  let common = 0;
+  while (common < before.length && common < key.length && before[common] === key[common]) common++;
+  if (common !== before.length) {
+    // The game removes the newest visible discard when it is claimed.
+    // Replacing anything else could merge two different histories.
+    if (common !== key.length || before.length - common !== 1) round.discardHistoryComplete = false;
+    return;
+  }
+  for (const { position, tile } of sequence.slice(common)) {
+    const id = `${round.id}/discard-${round.nextDiscard++}`;
+    const turnId = position === 'bottom' ? round.turn?.id ?? null : null;
+    round.timeline.push({ id, position, tile, source: root.source, ordering: 'observed', turnId });
+    emit('discard', { turnId, discard: { id, position, tile, evidence: 'river', ordering: 'observed' } }, root);
+    if (position === 'bottom') round.turn = null;
+  }
+}
+
 function settlementIn(round, state) {
   const outcome = ['win', 'draw'].includes(state.settlement?.outcome) ? state.settlement.outcome : null;
   if (!outcome) return null;
@@ -390,6 +438,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         river.candidate = null;
         river.visible = null;
       }
+      round.orderedRiver.last = null;
+      round.orderedRiver.candidate = null;
       round.ownMeldCount = null;
       round.ownCall = null;
     }
@@ -404,9 +454,13 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     }
     if (round && board && !round.settled && !fresh) {
       noteAnimation(round, observation, current, emit);
-      updateRivers(round, state, current, emit);
-      if (observation.signals?.visibleRiverSlots) updateVisibleRivers(round, observation.signals.visibleRiverSlots,
-        current, geometry.version, emit);
+      if (observation.signals?.orderedVisibleDiscards !== undefined) {
+        updateOrderedRiver(round, observation.signals.orderedVisibleDiscards, current, emit);
+      } else {
+        updateRivers(round, state, current, emit);
+        if (observation.signals?.visibleRiverSlots) updateVisibleRivers(round, observation.signals.visibleRiverSlots,
+          current, geometry.version, emit);
+      }
       noteOwnCall(round, observation, geometry, source.timeMs);
     }
 
@@ -418,7 +472,9 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       const activeChanged = positions.includes(state.activeSeat) && state.activeSeat !== 'bottom';
       if (activeChanged || state.discardAnimation?.position === 'bottom') round.turn = null;
       if (turnSignal.canDiscard === true && !round.turn) {
-        round.turn = { id: `${round.id}/turn-${++round.turnNumber}`, eligibleSinceMs: observedAtMs, deadlineAtMs: null };
+        // A source can prove current discard controls without a displayed clock.
+        const deadlineAtMs = observation.signals?.observedLocalDiscardWindow === true ? observedAtMs + 5000 : null;
+        round.turn = { id: `${round.id}/turn-${++round.turnNumber}`, eligibleSinceMs: observedAtMs, deadlineAtMs };
       }
       if (turnSignal.canDiscard === true && Number.isSafeInteger(state.countdownSeconds) && state.countdownSeconds >= 0) {
         // A whole displayed second may already be partly consumed. Use its lower bound.
@@ -426,6 +482,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         round.turn.deadlineAtMs = Math.min(round.turn.deadlineAtMs ?? Infinity, lowerBound);
       }
     }
+    const declaredTenpai = state.seats?.find(seat => seat.position === 'bottom')?.declaredTenpai ?? null;
     const turn = {
       selfSeat: 'bottom', activeSeat: board && positions.includes(state.activeSeat) ? state.activeSeat : null,
       ...turnSignal, eligibleSinceMs: round?.turn?.eligibleSinceMs ?? null,
@@ -433,8 +490,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       countdownSeconds: board && Number.isSafeInteger(state.countdownSeconds) && state.countdownSeconds >= 0 ? state.countdownSeconds : null,
       precedingCall: visibleCall?.result ?? null,
       precedingCallUnknownReason: visibleCall?.unknownReason ?? null,
-      declaredTenpai: null,
-      declaredTenpaiUnknownReason: 'no-confirmed-declaration-marker',
+      declaredTenpai,
+      declaredTenpaiUnknownReason: declaredTenpai === null ? 'no-confirmed-declaration-marker' : null,
     };
     const discardHistory = (round?.timeline ?? []).map(action => ({
       id: action.id, position: action.position, tile: action.tile, source: action.source,

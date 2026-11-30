@@ -120,7 +120,7 @@ export function createRiskEvaluator(table, analyzer, ruleIds, calibration = null
   const ownMelds = knownMelds(self);
   const ownedFaces = [...(self.hand ?? []), ...(ownMelds ?? []).flat()].filter(tile => FACE_ORDER.includes(tile));
   const deduplicatedCounts = knownVisibleCounts(publicSeats) ?? (ownedFaces.length > 0 ? tileCounts(ownedFaces) : null);
-  const nextSeat = opponents.find(seat => seat.position === nextSeatOf(table.turn.selfSeat));
+  const nextSeat = opponents.find(seat => seat.position === nextSeatOf(table.turn.selfSeat, table.state.turnDirection));
   const tenpai = opponents.map(seat => opponentReadiness(seat, analyzer));
   const useDiscardReading = ruleIds.includes('reading-discard');
   const publicState = calibration && calibrationPublicState(table);

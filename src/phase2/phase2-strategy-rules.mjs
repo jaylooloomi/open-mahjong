@@ -36,11 +36,13 @@ export const TABLE_RULES = Object.freeze({
 });
 
 const turnOrder = ['bottom', 'right', 'top', 'left'];
+const clockwiseTurnOrder = ['bottom', 'left', 'top', 'right'];
 const callUsingDiscard = new Set(['chi', 'pon', 'discard-kong']);
 
-export function nextSeatOf(position) {
-  const index = turnOrder.indexOf(position);
-  return index === -1 ? null : turnOrder[(index + 1) % turnOrder.length];
+export function nextSeatOf(position, direction) {
+  const order = direction === 'clockwise' ? clockwiseTurnOrder : turnOrder;
+  const index = order.indexOf(position);
+  return index === -1 ? null : order[(index + 1) % order.length];
 }
 
 export function evaluatePhaseTwoCall(input) {

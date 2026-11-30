@@ -19,7 +19,7 @@ export function pickWindowsNativeSlot(table, decision) {
 }
 
 export function createWindowsPhaseTwoLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE, style,
-  calibrationModel, recordActionIntent, worker, now = () => performance.now() }) {
+  calibrationModel, recordActionIntent, worker, clickMode = 'pointer', now = () => performance.now() }) {
   const runId = randomUUID();
   const mediaId = `windows:${handle}:${runId}`;
   const start = now();
@@ -107,7 +107,7 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
         const slot = pickWindowsNativeSlot(table, decision);
         if (slot) action = await source.click(frame, {
           runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId,
-          bounds: slot.bounds, tile: slot.tile, deadlineAtMs: cutoff,
+          bounds: slot.bounds, tile: slot.tile, deadlineAtMs: cutoff, clickMode,
         });
         if (action?.reason === windowsRegionReselectionRequired) return captureBlocked(action.reason, messages, action);
       }
@@ -157,6 +157,10 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
       finally { active = false; }
     },
     setAutoEnabled, setStyle, setOverlayEnabled, clearOverlay,
+    setClickMode(value) {
+      setAutoEnabled(false);
+      clickMode = value;
+    },
     overlayStatus: () => overlayState,
     setMode: strategy.setMode,
     strategyStatus: () => ({ ...strategy.status(), requestedStyle }),

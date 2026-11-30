@@ -228,6 +228,48 @@ test('the dashboard journals capture transitions and accepted controls without r
   }
 });
 
+test('switching click mode disarms the controller before routing changes and requires explicit rearming', async () => {
+  const source = liveFixture({ handle: 1 });
+  const switched = [];
+  const journal = [];
+  let startingMode;
+  source.setClickMode = mode => switched.push({ mode, armed: source.auto });
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile, initialClickMode: 'window',
+    createLive({ clickMode }) { startingMode = clickMode; return source; },
+    async record(entries) { journal.push(...entries); },
+  });
+  const view = await controller(dashboard);
+  try {
+    const live = await view.state(state => state.status === 'live');
+    assert.equal(startingMode, 'window');
+    assert.equal(live.clickMode, 'window');
+    assert.equal(live.armed, false);
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    assert.equal(source.auto, true);
+    assert.equal((await view.post({ command: 'click-mode', value: 'automatic' })).status, 400);
+    assert.equal(source.auto, true);
+
+    const toPointer = await view.post({ command: 'click-mode', value: 'pointer' });
+    assert.equal(toPointer.status, 200);
+    const pointer = await toPointer.json();
+    assert.equal(pointer.clickMode, 'pointer');
+    assert.equal(pointer.armed, false);
+    assert.deepEqual(switched, [{ mode: 'pointer', armed: false }]);
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    assert.equal(source.auto, true);
+
+    assert.equal((await view.post({ command: 'click-mode', value: 'window' })).status, 200);
+    const window = await view.state(state => state.revision > pointer.revision && state.clickMode === 'window');
+    assert.equal(window.armed, false);
+    assert.deepEqual(switched, [{ mode: 'pointer', armed: false }, { mode: 'window', armed: false }]);
+    assert.deepEqual(journal.filter(entry => entry.type === 'control').map(({ command, clickMode }) => [command, clickMode]),
+      [['auto', undefined], ['click-mode', 'pointer'], ['auto', undefined], ['click-mode', 'window']]);
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});
+
 test('reselection waits for old input to settle, requires explicit rearming, and cannot reuse preview IDs', async () => {
   const sources = [];
   const opened = Promise.withResolvers();

@@ -34,6 +34,8 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int capacity);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect coordinates);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref Rect coordinates, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo information);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clipping,
@@ -284,7 +286,7 @@ public static class MahjongWindowsCapture
         }
     }
 
-    public static void Click(long handle, Region region, int cropX, int cropY, int x, int y, ulong expectedUntil, CropLayout layout)
+    public static void Click(long handle, Region region, int cropX, int cropY, int x, int y, ulong expectedUntil, CropLayout layout, bool keepCursor)
     {
         var hwnd = new IntPtr(handle);
         var point = new Point(region.left + x, region.top + y);
@@ -294,8 +296,14 @@ public static class MahjongWindowsCapture
         if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
             throw new InvalidOperationException("mouse-button-in-use");
         var current = Inspect(handle, region.processId, cropX, cropY, region.width, region.height, layout, false);
-        if (current.version != region.version || !current.foreground || GetAncestor(WindowFromPoint(point), 2) != hwnd)
+        var hit = WindowFromPoint(point);
+        if (current.version != region.version || !current.foreground || GetAncestor(hit, 2) != hwnd)
             throw new InvalidOperationException("click-target-not-current");
+        if (keepCursor)
+        {
+            PostClientClick(hwnd, hit, point, current.processId, expectedUntil);
+            return;
+        }
         var desktop = current.desktopBounds;
         var screenWidth = (long)desktop.Right - desktop.Left;
         var screenHeight = (long)desktop.Bottom - desktop.Top;
@@ -314,5 +322,27 @@ public static class MahjongWindowsCapture
         if (GetTickCount64() >= expectedUntil) throw new InvalidOperationException("click-deadline-passed");
         if (SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) != input.Length)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "native-input-not-completed");
+    }
+
+    private static void PostClientClick(IntPtr hwnd, IntPtr hit, Point point, uint expectedProcessId, ulong expectedUntil)
+    {
+        uint hitProcessId;
+        GetWindowThreadProcessId(hit, out hitProcessId);
+        if (hitProcessId != expectedProcessId || !ScreenToClient(hit, ref point) ||
+            point.X < 0 || point.X > short.MaxValue || point.Y < 0 || point.Y > short.MaxValue)
+            throw new InvalidOperationException("window-click-target-unavailable");
+        if (GetForegroundWindow() != hwnd || !IsWindow(hit) || GetAncestor(hit, 2) != hwnd)
+            throw new InvalidOperationException("click-target-not-current");
+        if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0)
+            throw new InvalidOperationException("mouse-button-in-use");
+        if (GetTickCount64() >= expectedUntil) throw new InvalidOperationException("click-deadline-passed");
+
+        // Address the target window directly, leaving the physical pointer and buttons alone.
+        const uint leftButtonDown = 0x0201, leftButtonUp = 0x0202;
+        var clientPoint = new IntPtr((point.Y << 16) | point.X);
+        if (!PostMessage(hit, leftButtonDown, new IntPtr(1), clientPoint))
+            throw new InvalidOperationException("window-click-not-delivered");
+        if (!PostMessage(hit, leftButtonUp, IntPtr.Zero, clientPoint))
+            throw new InvalidOperationException("window-click-unconfirmed");
     }
 }

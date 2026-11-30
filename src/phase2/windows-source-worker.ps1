@@ -78,7 +78,8 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
                 $region.width, $region.height, $selectedLayout)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'click-target-not-current' }
-            [MahjongWindowsCapture]::Click($handle, $after, $region.x, $region.y, $command.x, $command.y, $until, $selectedLayout)
+            [MahjongWindowsCapture]::Click($handle, $after, $region.x, $region.y, $command.x, $command.y, $until, $selectedLayout,
+                ($command.clickMode -eq 'window'))
             if ($overlayWindow) {
                 try { $overlayWindow.Clear() } catch {}
                 $overlayDigest = $null

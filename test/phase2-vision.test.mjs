@@ -107,6 +107,49 @@ test('a desktop river emits only a witnessed append, with unknown history and no
   assert.equal(take(1730, [occupied, incoming]).some(message => message.type === 'discard'), false);
 });
 
+test('a verified local discard window expires without claiming a displayed countdown', () => {
+  const engine = createPhaseTwoVision(context);
+  const pull = time => {
+    const frame = sample(time, { activeSeat: 'bottom', countdownSeconds: null });
+    frame.observation.signals = { observedLocalDiscardWindow: true, orderedVisibleDiscards: [] };
+    return engine.push(frame).at(-1);
+  };
+  const initial = pull(100).turn;
+  assert.equal(initial.canDiscard, true);
+  assert.equal(initial.countdownSeconds, null);
+  assert.equal(initial.deadlineAtMs, 5100);
+  assert.equal(pull(500).turn.deadlineAtMs, 5100);
+});
+
+test('an ordered tagged discard can be claimed without erasing it or losing order on later adds', () => {
+  const engine = createPhaseTwoVision(context);
+  const self = { position: 'bottom', tile: '1m' };
+  const other = { position: 'right', tile: '8s' };
+  function take(time, sequence, activeSeat = 'right', observation = 'table') {
+    const rows = positions.map(position => sequence.filter(entry => entry.position === position).map(entry => entry.tile));
+    const frame = sample(time, { rows, activeSeat, observation });
+    frame.observation.signals = { orderedVisibleDiscards: sequence };
+    return engine.push(frame);
+  }
+  const start = take(10, [], 'bottom').at(-1);
+  take(260, [self]);
+  const own = take(420, [self]).find(event => event.type === 'discard');
+  assert.equal(own.discard.tile, self.tile);
+  take(590, []);
+  assert.equal(take(760, []).some(event => event.type === 'discard'), false);
+  take(980, [other]);
+  const recovered = take(1150, [other]);
+  assert.equal(recovered.find(event => event.type === 'discard').discard.position, other.position);
+  assert.deepEqual(recovered.at(-1).state.discardHistory.map(({ tile }) => tile), [self.tile, other.tile]);
+  assert.equal(start.state.discardHistoryComplete, true);
+  assert.equal(recovered.at(-1).state.discardHistoryComplete, true);
+  take(1340, [], 'right', 'unknown');
+  take(1520, [other, self]);
+  const joined = take(1710, [other, self]);
+  assert.equal(joined.some(event => event.type === 'discard'), false);
+  assert.equal(joined.at(-1).state.discardHistoryComplete, false);
+});
+
 test('late settlement evidence shares its identity and unresolved gaps invalidate eligibility', () => {
   const engine = createPhaseTwoVision(context);
   const initial = engine.push(sample(50, { activeSeat: 'bottom' }));

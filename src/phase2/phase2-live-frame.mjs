@@ -1,6 +1,7 @@
 import { hasGamesofaDesktopTileTemplates, matchGamesofaDesktopDigit, matchGamesofaDesktopTile,
   recognizeFrame } from '../phase1/vision.mjs';
 import { recognizeGamesofaDesktop } from '../phase1/gamesofa-desktop-state.mjs';
+import { recognizeMajiangTaiwanFrame } from '../phase1/majiang-taiwan-state.mjs';
 import { recognizeTwmjFrame } from '../phase1/twmj-state.mjs';
 
 export function recognizePhaseTwoFrame({ width, height, data }) {
@@ -21,6 +22,8 @@ export function recognizePhaseTwoFrame({ width, height, data }) {
     throw new TypeError('Image pixels must be packed RGB24 or RGBA32.');
   }
   const input = { width, height, rgb, includeHandSlots: true };
+  const labBoard = recognizeMajiangTaiwanFrame(input);
+  if (labBoard) return labBoard;
   const recordedLayout = recognizeFrame(input);
   if (recordedLayout.state.observation !== 'unknown') return recordedLayout;
   return recognizeGamesofaDesktop(input, { matchTile: matchGamesofaDesktopTile, matchDigit: matchGamesofaDesktopDigit,

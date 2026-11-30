@@ -18,6 +18,7 @@ const refusedBeforeInput = new Set([
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
   'capture-monitor-scale-unavailable', 'virtual-desktop-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
+  'window-click-target-unavailable', 'window-click-not-delivered',
 ]);
 
 export function isWindowsWindowHandle(value) {
@@ -213,10 +214,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       auto = !closed && !requiresReselection && enabled === true;
       generation++;
     },
-    async click(frame, { runId, matchId, roundId, turnId, bounds, tile, deadlineAtMs } = {}) {
+    async click(frame, { runId, matchId, roundId, turnId, bounds, tile, deadlineAtMs, clickMode = 'pointer' } = {}) {
       if (requiresReselection) return unavailable(windowsRegionReselectionRequired);
       if (!auto) return unavailable('automation-off');
       if (live?.frame !== frame || !frame?.geometry.foreground) return unavailable('frame-not-current');
+      if (clickMode !== 'pointer' && clickMode !== 'window') return unavailable('invalid-click-mode');
       if (![runId, matchId, roundId, turnId, tile].every(value => typeof value === 'string' && value.length > 0) ||
           !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(validInteger)) return unavailable('missing-tile-evidence');
       const [x, y, w, h] = bounds;
@@ -236,9 +238,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       usedTurns.add(key);
       lastAttemptedFrame = frame;
       let intentId;
+      const windowMode = clickMode === 'window' ? { clickMode } : {};
       try {
         const command = {
           op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
+          ...windowMode,
           x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
           digest: frameDigest(selection),
           until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
@@ -249,6 +253,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
           try {
             await recordActionIntent({
               intentId: correlation, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
+              ...windowMode,
               window: { handle, processId, region: { ...rectangle }, geometryVersion: command.version },
               bounds: [x, y, w, h], clientPoint: { x: command.x, y: command.y },
               screenPoint: Number.isSafeInteger(left) && Number.isSafeInteger(top)
@@ -269,7 +274,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         }
         const result = await request(command);
         return journalResult({ performed: true, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
-          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs },
+          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs, ...windowMode },
         intentId, 'sent');
       } catch (error) {
         // Another frame is required. Keep the turn consumed for every uncertain transport result.
