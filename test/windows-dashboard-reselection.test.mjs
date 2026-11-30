@@ -102,6 +102,69 @@ test('the dashboard streams and records opponent waits independently of a discar
   }
 });
 
+test('the dashboard journals capture transitions and accepted controls without recording repeated frames or request bodies', async () => {
+  const source = liveFixture({ handle: 1 });
+  const sample = source.tick;
+  const written = [];
+  let condition = 'table';
+  let frames = 0;
+  source.tick = async () => {
+    const outcome = await sample();
+    frames++;
+    if (condition === 'error') throw new Error('worker-failed');
+    const observation = condition === 'table' ? 'table' : 'unknown';
+    const messages = [{ ...table, source: { ...table.source, frameIndex: frames }, state: { ...table.state, observation } }];
+    if (condition === 'occluded') return { messages, blocked: 'capture-region-occluded' };
+    const action = source.auto ? { performed: false, reason: 'click-deadline-passed' } : null;
+    return { ...outcome, messages, action };
+  };
+  const dashboard = await serveWindowsDashboard({ handle: 1, region, port: 0, profile,
+    createLive: () => source, selectTarget: async () => null,
+    async record(entries) { written.push(...entries); },
+  });
+  const view = await controller(dashboard);
+  try {
+    await view.state(state => state.status === 'live');
+    assert.equal((await view.post({ command: 'heartbeat' })).status, 200);
+    assert.equal((await view.post({ command: 'pause', enabled: true }, 'https://ignored.invalid')).status, 403);
+    assert.equal((await view.post({ command: 'auto', enabled: true, extra: 'ignored-request-data' })).status, 200);
+    const refused = await view.state(state => state.refusal === 'click-deadline-passed');
+    await view.state(state => state.revision > refused.revision + 1 && state.refusal === refused.refusal);
+    assert.equal(written.filter(entry => entry.type === 'action-refused').length, 1);
+    const nextFrame = frames + 1;
+    condition = 'unknown';
+    await view.state(state => state.status === 'live' && state.source.frameIndex >= nextFrame);
+    condition = 'occluded';
+    const blocked = await view.state(state => state.blocked === 'capture-region-occluded');
+    await view.state(state => state.revision > blocked.revision && state.blocked === blocked.blocked);
+    condition = 'error';
+    const failed = await view.state(state => state.blocked === 'worker-failed');
+    await view.state(state => state.revision > failed.revision && state.blocked === failed.blocked);
+    condition = 'table';
+    await view.state(state => state.status === 'live' && !state.armed);
+
+    assert.equal((await view.post({ command: 'pause', enabled: true })).status, 200);
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 409);
+    assert.equal((await view.post({ command: 'select-target' })).status, 200);
+    assert.deepEqual(written.filter(entry => entry.type === 'capture-status')
+      .map(({ status, reason, observation }) => [status, reason, observation]), [
+      ['live', null, 'table'], ['live', null, 'unknown'], ['blocked', 'capture-region-occluded', 'unknown'],
+      ['blocked', 'worker-failed', undefined], ['live', null, 'table'],
+    ]);
+    assert.deepEqual(written.filter(entry => entry.type === 'control').map(({ command, enabled }) => [command, enabled]),
+      [['auto', true], ['pause', true], ['select-target', undefined]]);
+    const action = written.find(entry => entry.type === 'action-refused');
+    assert.equal(action?.turnId, table.turnId);
+    assert.equal(action?.source.mediaId, table.source.mediaId);
+    assert.equal(action?.reason, 'click-deadline-passed');
+    assert.ok(written.every(entry => Number.isFinite(Date.parse(entry.at))));
+    assert.ok(!JSON.stringify(written).includes('ignored-request-data'));
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});
+
 test('reselection waits for old input to settle, requires explicit rearming, and cannot reuse preview IDs', async () => {
   const sources = [];
   const opened = Promise.withResolvers();

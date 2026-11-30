@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { createWindowsWindowSource } from '../src/phase2/windows-source.mjs';
 
 const region = { x: 6, y: 7, width: 10, height: 12 };
@@ -8,6 +12,28 @@ const rgb = Buffer.alloc(region.width * region.height * 3, 23);
 const digest = createHash('sha256').update(rgb).digest('base64');
 const clickEvidence = { runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn',
   tile: '6m', bounds: [2, 4, 3, 5], deadlineAtMs: 2500 };
+
+test('the file journal preserves concurrent record order and drains writes before closing', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-journal-'));
+  const path = join(directory, 'events.ndjson');
+  const journal = await openWindowsEventJournal(path);
+  try {
+    const entries = [{ type: 'control' }, { type: 'action-intent' }, { type: 'action-outcome' }];
+    await Promise.all([
+      journal.record(entries.slice(0, 1)),
+      journal.record(entries.slice(1, 2), { durable: true }),
+      journal.record(entries.slice(2)),
+      journal.close(),
+    ]);
+    const text = await readFile(path, 'utf8');
+    assert.deepEqual(text.trim().split('\n').map(line => JSON.parse(line)), entries);
+    await assert.rejects(journal.record([{ type: 'late' }]), /journal is closed/u);
+  } finally {
+    await journal.close();
+    await rm(path, { force: true });
+    await rmdir(directory);
+  }
+});
 
 function deferred() {
   let resolve;

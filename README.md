@@ -9,6 +9,7 @@
 | 要做的事 | 入口 |
 | --- | --- |
 | 在 Windows 雙擊啟動視窗分析 | [`Open-Mahjong.cmd`](Open-Mahjong.cmd)，框選牌桌後會開啟分析面板 |
+| 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
 | 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](deliver-round-clip.mjs)、[`export-round-events.mjs`](export-round-events.mjs)、[`render-round-flow.mjs`](render-round-flow.mjs) |
 | 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](catalog-cli.mjs)、[`teach.mjs`](teach.mjs)、[`deliver-study.mjs`](deliver-study.mjs) |

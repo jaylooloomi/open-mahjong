@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { access, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, readFile, readdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
@@ -8,7 +9,7 @@ import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const usage = `npm run phase2:dashboard -- [--open] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
   不指定視窗即開啟框選工具。
-  --open 框選後自動開啟分析面板。
+  --open 框選後自動開啟分析面板，預設將日誌寫入 output/windows-sessions/。
   --list-windows 可列出可選視窗。
   --title <完整視窗標題> 或 --handle=<HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
   --handle=<HWND> 可加 --process-id <PID> 核對視窗程序。`;
@@ -58,6 +59,40 @@ async function openWindowsPanel(url) {
     'Start-Process -FilePath $env:OPEN_MAHJONG_PANEL_URL'], options);
 }
 
+async function defaultJournalPath() {
+  const directory = fileURLToPath(new URL('../output/windows-sessions/', import.meta.url));
+  await mkdir(directory, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
+  return join(directory, `${stamp}-${randomUUID()}.ndjson`);
+}
+
+function recordSession(log, type, fields = {}) {
+  return log?.record([{ type, at: new Date().toISOString(), ...fields }]);
+}
+
+async function recordSessionError(log, stage, error) {
+  try {
+    await recordSession(log, 'session-error', { stage, message: error.message });
+  } catch (journalError) {
+    console.warn(`無法寫入日誌：${journalError.message}`);
+  }
+}
+
+async function chooseInitialTarget(resolveWindowsTarget, explicitTarget) {
+  if (!explicitTarget) {
+    if (values.open) console.log('切到影片或牌桌視窗，按 Ctrl + Shift + F8，拖曳框住畫面後按 Enter。');
+    return chooseWindowsTarget();
+  }
+  const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];
+  const selected = await resolveWindowsTarget({
+    title: values.title, handle: values.handle === undefined ? undefined : Number(values.handle),
+    processId: values['process-id'] === undefined ? undefined : Number(values['process-id']),
+    region: values.region === undefined ? undefined : { x, y, width, height }, wholeClient: values['whole-client'],
+  });
+  const { handle, processId, region, clientWidth, clientHeight, dpi } = selected;
+  return { handle, processId, region, layout: { clientWidth, clientHeight, dpi } };
+}
+
 async function main() {
   if (values.help) {
     console.log(usage);
@@ -75,54 +110,60 @@ async function main() {
   if (!explicitTarget && (shapeSpecified || values['process-id'] !== undefined) ||
       values.region !== undefined && !/^\d+,\d+,\d+,\d+$/u.test(values.region) ||
       port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) throw new Error(usage);
-  const profileSource = values['profile-source'] ?? (values.open ? await launcherProfileSource() : null);
-  let target;
-  if (explicitTarget) {
-    const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];
-    const selected = await resolveWindowsTarget({
-      title: values.title, handle: values.handle === undefined ? undefined : Number(values.handle),
-      processId: values['process-id'] === undefined ? undefined : Number(values['process-id']),
-      region: values.region === undefined ? undefined : { x, y, width, height }, wholeClient: values['whole-client'],
-    });
-    const { clientWidth, clientHeight, dpi } = selected;
-    target = {
-      handle: selected.handle, processId: selected.processId, region: selected.region,
-      layout: { clientWidth, clientHeight, dpi },
-    };
-  } else {
-    if (values.open) console.log('切到影片或牌桌視窗，按 Ctrl + Shift + F8，拖曳框住畫面後按 Enter。');
-    target = await chooseWindowsTarget();
-    if (!target) return;
-  }
-  if (profileSource) {
-    const { prepareLocalProfiles } = await import('../src/phase1/prepare-profiles.mjs');
-    const profiles = await prepareLocalProfiles(profileSource);
-    if (values.open && !profiles.base) throw new Error('無法準備牌面模板，請核對參考影片。');
-  }
-  const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
-  const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
-  const profile = values.profile === undefined ? undefined : await compileStrategyProfile(await readFile(values.profile, 'utf8'));
-  const calibrationModel = values.calibration === undefined ? null : JSON.parse(await readFile(values.calibration, 'utf8'));
-  const log = values.events === undefined ? null : await openWindowsEventJournal(values.events);
+  const logPath = values.events !== undefined ? resolve(values.events) : values.open ? await defaultJournalPath() : null;
+  const log = logPath === null ? null : await openWindowsEventJournal(logPath);
   let dashboard;
+  let stage = 'session-start';
   try {
+    await recordSession(log, 'session-start', { schemaVersion: 1 });
+    if (values.open) console.log(`日誌 ${logPath}`);
+    stage = 'profile-source';
+    const profileSource = values['profile-source'] ?? (values.open ? await launcherProfileSource() : null);
+    stage = 'select-target';
+    const target = await chooseInitialTarget(resolveWindowsTarget, explicitTarget);
+    if (!target) {
+      await recordSession(log, 'session-end', { reason: 'selection-cancelled' });
+      await log?.close();
+      return;
+    }
+    await recordSession(log, 'session-target', { target });
+    stage = 'vision-profile';
+    if (profileSource) {
+      const { prepareLocalProfiles } = await import('../src/phase1/prepare-profiles.mjs');
+      const profiles = await prepareLocalProfiles(profileSource);
+      if (values.open && !profiles.base) throw new Error('無法準備牌面模板，請核對參考影片。');
+    }
+    stage = 'strategy-config';
+    const { compileStrategyProfile } = await import('../src/phase2/phase2-strategy.mjs');
+    const profile = values.profile === undefined ? undefined : await compileStrategyProfile(await readFile(values.profile, 'utf8'));
+    const calibrationModel = values.calibration === undefined ? null : JSON.parse(await readFile(values.calibration, 'utf8'));
+    stage = 'dashboard-start';
+    const { serveWindowsDashboard } = await import('../src/phase2/windows-dashboard.mjs');
     dashboard = await serveWindowsDashboard({ ...target, profile, port, record: log?.record, calibrationModel,
       selectTarget: chooseWindowsTarget });
   } catch (error) {
+    await recordSessionError(log, stage, error);
     await log?.close();
     throw error;
   }
   console.log(dashboard.url);
   const stop = async () => {
     process.off('SIGINT', stop);
-    try { await dashboard.close(); }
-    finally { await log?.close(); }
+    try {
+      await dashboard.close();
+      await recordSession(log, 'session-end', { reason: 'stopped' });
+    } catch (error) {
+      console.warn(`關閉分析面板時發生錯誤：${error.message}`);
+    } finally {
+      await log?.close();
+    }
   };
   process.on('SIGINT', stop);
   if (values.open) {
     try {
       await openWindowsPanel(dashboard.url);
     } catch (error) {
+      await recordSessionError(log, 'open-browser', error);
       console.warn(`無法自動開啟分析面板。可在瀏覽器開啟 ${dashboard.url}。 ${error.message}`);
     }
   }

@@ -16,6 +16,9 @@ const staticFiles = {
 const assets = new URL('../../web/windows/', import.meta.url);
 const leaseMs = 3500;
 const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
+const locator = table => table ? {
+  runId: table.runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId, source: table.source,
+} : {};
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   port = 43183, record, calibrationModel, selectTarget, createLive = createWindowsPhaseTwoLive } = {}) {
@@ -38,6 +41,9 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   let lastAction = null;
   let lastResult = null;
   let lastRecordedDecision = null;
+  let lastRecordedCapture = null;
+  let refusalTurn = null;
+  const recordedRefusals = new Set();
   let status = 'waiting';
   let activeTick;
   let selection;
@@ -61,6 +67,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     current = null;
     previews.clear();
     status = selection && reason !== 'closed' ? 'selecting' : reason;
+    if (reason !== 'blocked') lastRecordedCapture = null;
     return cleared;
   }
 
@@ -106,10 +113,43 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     if (!response.destroyed && !response.writableEnded) response.end();
   }
 
-  async function recordOutcome({ messages, decision, action, opponentWaitUpdate }) {
+  async function writeJournal(entries) {
+    if (!record || journalFailed || entries.length === 0) return;
+    try {
+      await record(entries);
+    } catch {
+      failJournal();
+      if (!abort.signal.aborted) publish();
+    }
+  }
+
+  function captureTransition(status, reason, table, foreground = null) {
+    if (!record || journalFailed) return null;
+    const observation = table?.state?.observation;
+    const key = JSON.stringify([status, reason, foreground, observation]);
+    if (key === lastRecordedCapture) return null;
+    lastRecordedCapture = key;
+    return { type: 'capture-status', at: new Date().toISOString(), status, reason,
+      ...(typeof foreground === 'boolean' && { foreground }), ...(observation && { observation }), ...locator(table) };
+  }
+
+  function preIntentRefusal(action, table) {
+    const reason = action?.reason;
+    if (!table?.turnId || !reason || ['already-clicked', 'new-frame-required', 'automation-off'].includes(reason)) return null;
+    const id = JSON.stringify([table.runId, table.matchId, table.roundId, table.turnId]);
+    if (id !== refusalTurn) {
+      refusalTurn = id;
+      recordedRefusals.clear();
+    }
+    if (recordedRefusals.has(reason)) return null;
+    recordedRefusals.add(reason);
+    return { type: 'action-refused', at: new Date().toISOString(), reason, ...locator(table) };
+  }
+
+  async function recordOutcome({ messages, decision, action, opponentWaitUpdate }, captureStatus) {
     if (!record || journalFailed) return;
-    const records = messages.filter(message => message.type !== 'table')
-      .map(observation => ({ type: 'observation', observation }));
+    const records = captureStatus ? [captureStatus] : [];
+    for (const observation of messages) if (observation.type !== 'table') records.push({ type: 'observation', observation });
     if (opponentWaitUpdate) records.push({ type: 'opponent-waits', report: opponentWaitUpdate });
     if (decision) {
       const id = JSON.stringify([decision.runId, decision.roundId, decision.turnId, decision.strategyVersion,
@@ -121,7 +161,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     }
     if (action?.performed) records.push({ type: 'action', action });
     else if (action?.intentId) records.push({ type: 'action-outcome', action });
-    if (records.length) await record(records);
+    else {
+      const refusal = preIntentRefusal(action, messages.at(-1));
+      if (refusal) records.push(refusal);
+    }
+    await writeJournal(records);
   }
 
   async function reselect(id) {
@@ -175,37 +219,38 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         try {
           activeTick = live.tick();
           const outcome = await activeTick;
+          const table = outcome.messages.at(-1);
+          let captureStatus = null;
           if (outcome.action?.reason === 'action-journal-unavailable') failJournal();
           if (generation === version && !abort.signal.aborted) {
             if (outcome.blocked) {
               invalidate('blocked');
               current = { blocked: outcome.blocked };
+              captureStatus = captureTransition('blocked', outcome.blocked, table);
             } else {
               const { frame, messages, decision, action } = outcome;
               const index = previewIndex++;
               previews.set(index, Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
               if (previews.size > 3) previews.delete(previews.keys().next().value);
-              const table = messages.at(-1);
               current = { preview: { index, width: frame.width, height: frame.height }, table,
                 foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null,
                 opponentWaits: outcome.opponentWaits ?? null };
               status = 'live';
+              captureStatus = captureTransition(status, null, table, frame.geometry.foreground);
               if (action?.performed) lastAction = action;
               for (const event of messages.filter(event => event.type === 'settlement')) lastResult = event.settlement;
             }
             publish();
           }
-          try {
-            await recordOutcome(outcome);
-          } catch {
-            failJournal();
-            if (!abort.signal.aborted) publish();
-          }
+          await recordOutcome(outcome, captureStatus);
         } catch (error) {
           if (!abort.signal.aborted && generation === version) {
+            const reason = error instanceof Error ? error.message : 'capture-tick-failed';
             invalidate('blocked');
-            current = { blocked: error.message };
+            current = { blocked: reason };
             publish();
+            const captureStatus = captureTransition('blocked', reason);
+            if (captureStatus) await writeJournal([captureStatus]);
           }
         } finally {
           activeTick = null;
@@ -282,22 +327,30 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       if (selection && command !== 'release' && command !== 'heartbeat') {
         return json(response, 409, { error: 'target-selection-in-progress' });
       }
+      const table = current?.table;
+      const recordControl = details => writeJournal([{ type: 'control', at: new Date().toISOString(), command,
+        ...details, ...locator(table) }]);
       if (command === 'release') release(id, viewers.get(id).response, 'waiting');
-      else if (command === 'select-target' && typeof selectTarget === 'function') await reselect(id);
-      else if (command === 'pause' && typeof enabled === 'boolean') {
+      else if (command === 'select-target' && typeof selectTarget === 'function') {
+        await Promise.all([reselect(id), recordControl()]);
+      } else if (command === 'pause' && typeof enabled === 'boolean') {
         paused = enabled;
         invalidate(paused ? 'paused' : 'starting');
+        await recordControl({ enabled });
       } else if (command === 'auto' && typeof enabled === 'boolean') {
         if (enabled && journalFailed) return json(response, 409, { error: 'action-journal-unavailable' });
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         setArmed(enabled);
+        await recordControl({ enabled });
       } else if (command === 'overlay' && typeof enabled === 'boolean') {
         if (enabled && (paused || status !== 'live')) return json(response, 409, { error: 'capture-not-live' });
         invalidate(paused ? 'paused' : 'starting');
         await live.setOverlayEnabled(enabled);
+        await recordControl({ enabled });
       } else if (command === 'mode' && (value === 'offense' || value === 'defense')) {
         live.setMode(value);
         invalidate(paused ? 'paused' : 'starting');
+        await recordControl({ mode: value });
       } else if (command === 'style' && typeof value === 'string' && Object.hasOwn(profile.styles, value)) {
         live.setStyle(value);
         invalidate(paused ? 'paused' : 'starting');
