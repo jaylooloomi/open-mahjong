@@ -46,7 +46,7 @@ function fixture({ draw = false } = {}) {
       geometryVersion: source.version, screenPoint } });
     return click;
   }
-  table('session.start', { version: 1 });
+  table('session.start', { version: 1, requestedSeed: 11427 });
   input('open-table', '我要打麻將！');
   round = 1;
   table('round.start', { dealerWind: 0 });
@@ -79,6 +79,7 @@ function fixture({ draw = false } = {}) {
 for (const draw of [false, true]) test(`verifies native opening, play, cursor, ${draw ? 'draw' : 'win'}, and next-round click`, () => {
   const result = verifyNativePractice(fixture({ draw }));
   assert.equal(result.passed, true, JSON.stringify(result.errors));
+  assert.equal(result.seed, 11427);
   assert.deepEqual(result.steps.map(row => row.kind), ['open-table', 'start', 'discard', 'pass', 'next-round']);
   assert.deepEqual(result.rounds.map(row => row.kind), [draw ? 'draw' : 'win']);
   assert.ok(result.cursor.every(row => row.status === 'stationary'));
@@ -94,6 +95,13 @@ test('verifies the interleaved capture and action records from the Windows pract
   const capture = evidence.nativeRows.find(row => row.type === 'frame');
   capture.frame.image = 'frames/000001.ppm';
   assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+});
+
+test('a fixed control exercise is accepted only as native button evidence', () => {
+  const evidence = fixture();
+  evidence.nativeRows[0].practiceMode = 'exercise';
+  assert.match(verifyNativePractice(evidence).errors.join('\n'), /cannot prove an autonomous round/u);
+  assert.equal(verifyNativePractice({ ...evidence, minimumRounds: 0, requireNextRound: false }).passed, true);
 });
 
 test('declines headless, observation-only, and unreconciled native evidence', () => {

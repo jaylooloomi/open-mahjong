@@ -43,10 +43,11 @@ async function verifyWindows(evidencePath, visualReport) {
   const trials = [];
   for (const [index, proof] of (input.trials ?? []).entries()) {
     const report = join(output, `native-${index + 1}.json`);
+    const minimumRounds = proof.rounds ?? 0;
     const result = await run('scripts/phase3-verify-native.mjs', [...common(proof), '--cursor', toPath(proof.cursor),
-      '--minimum-rounds', String(proof.rounds ?? 0), ...(proof.nextRound === true ? ['--require-next-round'] : []), '--report', report]);
+      '--minimum-rounds', String(minimumRounds), ...(proof.nextRound === true ? ['--require-next-round'] : []), '--report', report]);
     const verified = result.passed ? JSON.parse(await readFile(report, 'utf8')) : null;
-    trials.push({ report, verified, nextRound: proof.nextRound === true, seed: proof.seed });
+    trials.push({ report, verified, minimumRounds, nextRound: proof.nextRound === true });
   }
   if (!trials.length) return;
   const reports = trials.map(trial => trial.report);
@@ -57,10 +58,12 @@ async function verifyWindows(evidencePath, visualReport) {
   record(['P3-07'], valid && missing.length === 0 ? 'passed' : 'failed', reports, { missing });
   const guards = await run('--test', ['test/windows-action-journal.test.mjs', 'test/phase3-practice-actions.test.mjs']);
   record(['P3-08'], valid && guards.passed ? 'passed' : 'failed', reports, guards.detail);
-  const complete = trials.filter(trial => trial.verified?.rounds.length > 0);
-  record(['P3-09'], valid && complete.length > 0 ? 'passed' : 'failed', reports, { complete: complete.length });
-  const seeds = new Set(complete.map(trial => trial.seed).filter(seed => Number.isInteger(seed) && seed > 0));
-  record(['P3-10'], valid && seeds.size >= 2 && complete.some(trial => trial.nextRound) ? 'passed' : 'failed', reports,
+  const autonomous = trials.filter(trial => trial.minimumRounds > 0 && trial.verified?.practiceMode === 'autonomous' && trial.verified.rounds.length > 0);
+  const complete = new Map(autonomous.map(trial => [trial.verified.session, trial]));
+  record(['P3-09'], valid && complete.size > 0 ? 'passed' : 'failed', reports, { complete: complete.size });
+  const distinct = [...complete.values()];
+  const seeds = new Set(distinct.map(trial => trial.verified.seed).filter(seed => Number.isInteger(seed) && seed > 0));
+  record(['P3-10'], valid && seeds.size >= 2 && distinct.some(trial => trial.nextRound) ? 'passed' : 'failed', reports,
     { distinctSeeds: seeds.size });
   if ([...checks.entries()].filter(([id]) => id !== 'P3-11').every(([, check]) => check.status === 'passed')) {
     const main = await run('--test', ['test/**/*.test.mjs']);

@@ -70,7 +70,7 @@
 - 逐步比對報告。各欄位列出核對數、正確數、漏判數與實際時間，並能定位到截圖及引擎事件。
 - 優先修正會選錯牌、錯認可操作時機或逾時的問題。其餘畫面和策略差異也留下重現資料。
 
-本階段的結案證據是本機練習桌的 Windows 原生端到端實測。現有 Phase Two 驗收是起點，第三階段逐步比對與完整局驗收待實作。
+本階段的結案證據是本機練習桌的 Windows 原生端到端實測。目前已有逐手比對、建議及原生點擊的驗收程式。即時五秒與完整牌局仍待實測。
 
 ## 目前可重跑的驗收
 
@@ -83,3 +83,18 @@
 - `npm run phase3:window -- --help` 列出 Windows 視窗觀測與來源定位方式。前景練習桌完整可見時，唯讀模式可自動定位。自動點擊需要第一項至第六項都通過的驗收報告。
 - `npm run accept:phase3:windows-advice -- --help` 列出即時建議驗收需要的唯讀視窗紀錄與練習桌日誌。總驗收入口可用 `--windows-evidence` 核對這兩份證據，以及完整牌局的原生點擊資料。
 - `npm run accept:phase3:native -- --help` 列出原生點擊的驗收資料。用 Windows 點擊紀錄、實際截圖、練習桌的可信點擊與引擎回應及游標取樣核對。現有測試使用模擬日誌檢查驗收器，實際牌局要等 Windows 視窗實測。
+
+### Windows 實測紀錄
+
+- 從 Codex 內建分頁開啟本機練習桌，先讓完整桌面留在 Windows 前景。唯讀擷取在第一個可出牌窗口之前啟動，使用 `--windows-evidence` 的 `advice` 項核對 Windows 影格與 `output/phase3-table-logs/` 的獨立牌桌日誌。
+- 唯讀通過後，為每次原生試驗保留一個獨立輸出目錄。先執行 `powershell.exe -NoProfile -File scripts/phase3-record-cursor.ps1 -OutputPath <游標紀錄> -Seconds 320`。等第一筆取樣已寫入，再啟動 Windows 點擊。點擊結束後讓取樣繼續一小段。游標紀錄只含時間與是否移動，檔案會交給原生驗收程式。
+- 少見操作用 `phase3:window` 的 `--exercise <sequence.json>`。以下的 JSON 是可重跑的操作順序。程式會從同一套畫面辨識取得可操作的牌或按鈕，獨立牌桌紀錄再確認操作效果。自主打牌用兩個不同的 `?seed=數字` 開局，伺服器會把種子寫入獨立牌桌日誌。跨局那次用 `--rounds 2`。
+
+| 固定牌牆 `wall_hack` | 驗收操作順序 |
+| --- | --- |
+| `open_mahjong_two_dot_chows` | `["play","start",{"action":"discard","tile":"N"},"chi","back","chi",{"action":"claim-variant","label":"456筒"}]` |
+| `open_mahjong_kong_supplement` | 分兩次開局執行 `["play","start",{"action":"discard","tile":"N"},"peng"]` 與 `["play","start",{"action":"discard","tile":"N"},"kong"]` |
+| `open_mahjong_ready_counts` | `["play","start","ting","cancel-ting"]` |
+| `open_mahjong_fast_finish` | `["play","start",{"action":"discard","tile":"N"},"hu"]` |
+
+少見操作用 `--minimum-rounds 0` 核對結果。自主牌局驗收另用 `--minimum-rounds 1` 或 `--minimum-rounds 2`，跨局加 `--require-next-round`。

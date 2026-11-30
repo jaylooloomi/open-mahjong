@@ -21,6 +21,15 @@ const css = new URL('../simulator/majiang-taiwan-visual.css', import.meta.url);
 const accessibleClient = new URL('../simulator/majiang-taiwan-accessibility.mjs', import.meta.url);
 const journalDirectory = optical ? '../output/phase3-table-logs/' : '../output/local-table-logs/';
 const journal = createTableJournal(fileURLToPath(new URL(journalDirectory, import.meta.url)));
+function opticalSessionSeed(referer, origin) {
+  if (typeof referer !== 'string') return null;
+  const page = URL.parse(referer);
+  if (page?.origin !== origin || !['/', '/index.html'].includes(page.pathname)) return null;
+  const seeds = [...page.searchParams].filter(([name]) => name.toLowerCase() === 'seed');
+  if (seeds.length !== 1 || !/^[1-9][0-9]*$/u.test(seeds[0][1])) return null;
+  const seed = Number(seeds[0][1]);
+  return Number.isSafeInteger(seed) && seed < 2147483647 ? seed : null;
+}
 const marks = ['origin', 'corner', 'eligibility', 'active', 'result'].map(name =>
   `<span class="open-fixture-mark open-fixture-${name}" aria-hidden="true"></span>`).join('\n');
 async function renderBoard() {
@@ -76,7 +85,11 @@ const server = createServer(async (request, response) => {
         !request.headers['content-type']?.startsWith('application/json')) return send(403, 'text/plain', 'Local table only.');
     try {
       if (request.url === `${fixturePrefix}/journal`) {
-        await journal(await readLocalJson(request));
+        const batch = await readLocalJson(request);
+        if (optical && batch?.[0]?.seq === 1 && batch[0].type === 'session.start') {
+          batch[0].details = { ...batch[0].details, requestedSeed: opticalSessionSeed(request.headers.referer, origin) };
+        }
+        await journal(batch);
         return send(200, 'application/json', '{}');
       }
       if (!optical && request.url === `${fixturePrefix}/recommend`) {

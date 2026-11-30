@@ -20,6 +20,13 @@ function defaultControl(view) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+function selectExerciseSlot(table, decision, tile) {
+  if (!pickWindowsNativeSlot(table, decision)) return null;
+  const slots = table.turn.candidateSlots.filter(slot => slot.tile === tile &&
+    decision.candidates.some(candidate => candidate.slotId === slot.id && candidate.legal === 'valid'));
+  return slots.length === 1 ? slots[0] : null;
+}
+
 function screenIdentity(view, table, river) {
   if (!view.board || ['unknown', 'obscured'].includes(view.family)) return null;
   const controls = view.controls.map(({ action, label, state }) => [action, label, state]);
@@ -54,7 +61,8 @@ export async function locateWindowsPracticeTarget() {
 }
 
 export function createPracticeWindowLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
-  observe = createPracticeObservationReader(), selectControl = defaultControl, now = () => performance.now(), worker, recordActionIntent } = {}) {
+  observe = createPracticeObservationReader(), selectControl = defaultControl, exercise,
+  now = () => performance.now(), worker, recordActionIntent } = {}) {
   const source = createWindowsWindowSource({ handle, region, processId, layout, now, worker,
     recordActionIntent, practiceControls: true });
   const runId = randomUUID();
@@ -86,16 +94,19 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
         const decision = deadline !== null && time < deadline ? strategy.recommend(table, time) : null;
         const screen = screenIdentity(view, table, river);
         if (screen !== screenState.id) screenState = { id: screen, seenAtMs: frame.observedAtMs };
-        const selection = selectControl(view);
+        const plan = exercise?.select(view, frame, selectControl);
+        const selection = plan ? plan.control : selectControl(view);
         const control = view.controls.includes(selection) && selection.state === 'enabled' ? selection : null;
         const point = control?.clickPoint;
-        const slot = pickWindowsNativeSlot(table, decision);
+        const slot = plan?.discardTile ? selectExerciseSlot(table, decision, plan.discardTile)
+          : !plan || plan.allowDiscard ? pickWindowsNativeSlot(table, decision) : null;
         const scope = { runId, matchId, roundId: table.roundId ?? 'opening', turnId: table.turnId ?? 'control' };
         const intent = point ? { ...scope, action: control.action, bounds: [point.x, point.y, 1, 1],
           deadlineAtMs: screenState.seenAtMs + 5000 }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
             deadlineAtMs: deadline } : null;
         const action = await input.tick(frame, screen, intent);
+        if (plan) exercise.recordDispatch({ plan, frame, intent, action });
         return { frame, view, river, events, table, decision, intent, action };
       } catch (error) {
         input.setEnabled(false);

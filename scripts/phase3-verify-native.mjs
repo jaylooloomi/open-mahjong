@@ -349,7 +349,12 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
   requireNextRound = false }) {
   const errors = [];
   if (!integer(minimumRounds) || minimumRounds < 0) throw new TypeError('Minimum rounds must be a nonnegative integer.');
+  const practiceMode = nativeRows[0]?.practiceMode ?? 'autonomous';
+  if (!['autonomous', 'exercise'].includes(practiceMode) || practiceMode === 'exercise' && (minimumRounds > 0 || requireNextRound))
+    errors.push('A scripted control exercise cannot prove an autonomous round.');
   const session = tableRows[0]?.session;
+  const requestedSeed = tableRows[0]?.details?.requestedSeed;
+  const seed = integer(requestedSeed) && requestedSeed > 0 && requestedSeed < 2147483647 ? requestedSeed : null;
   let previousAt = -Infinity;
   if (!nonempty(session) || tableRows[0]?.type !== 'session.start') errors.push('Table log lacks a dedicated session start.');
   for (const [index, row] of tableRows.entries()) {
@@ -398,7 +403,7 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
   if (minimumRounds > 0 && !proofs.some(proof => proof.kind === 'discard')) errors.push('No verified native discard.');
   const rounds = inspectRounds(tableRows, proofs, minimumRounds, requireNextRound, errors);
   const cursor = verifyCursor(cursorSamples, cursorWindows, errors);
-  return { passed: errors.length === 0, session, sent: sent.length, refused, steps: proofs, rounds, cursor, errors };
+  return { passed: errors.length === 0, session, seed, practiceMode, sent: sent.length, refused, steps: proofs, rounds, cursor, errors };
 }
 
 async function main() {

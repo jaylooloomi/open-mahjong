@@ -6,6 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { isWindowsCaptureRegion, isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
+import { createPracticeControlExercise } from '../src/phase3/practice-control-exercise.mjs';
 import { createPracticeWindowLive, locateWindowsPracticeTarget } from '../src/phase3/practice-live.mjs';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
@@ -13,10 +14,10 @@ import { createPracticeObservationReader } from '../src/phase3/practice-observat
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, pid: { type: 'string' }, seconds: { type: 'string' },
   output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, rounds: { type: 'string' },
-  'gate-report': { type: 'string' },
+  'gate-report': { type: 'string' }, exercise: { type: 'string' },
 } });
 if (values.help) {
-  console.log('Usage: node scripts/phase3-windows-practice.mjs [--handle <HWND> --region <x,y,w,h> [--pid <PID>]] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> --rounds <count>]');
+  console.log('Usage: node scripts/phase3-windows-practice.mjs [--handle <HWND> --region <x,y,w,h> [--pid <PID>]] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> [--rounds <count> | --exercise <sequence.json>]]');
   console.log('Observes the selected Windows practice table by default. Automatic input requires passing the first six acceptance checks.');
   process.exit(0);
 }
@@ -29,6 +30,9 @@ const processId = Number(values.pid ?? 0);
 const automatic = values.auto === true;
 const seconds = Number(values.seconds ?? (automatic ? 300 : 20));
 const roundLimit = Number(values.rounds ?? 1);
+assert.ok(values.exercise === undefined || automatic && values.rounds === undefined,
+  'Use a control exercise with --auto and without a round limit.');
+const exercise = values.exercise === undefined ? null : createPracticeControlExercise(JSON.parse(await readFile(resolve(values.exercise), 'utf8')));
 const explicitTarget = values.handle !== undefined || values.region !== undefined || values.pid !== undefined;
 if (explicitTarget || automatic) assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
   'Specify the selected practice window and physical-pixel client capture region for this run.');
@@ -60,8 +64,8 @@ process.once('SIGINT', stop);
 try {
   const target = explicitTarget ? { handle, region, processId } : await locateWindowsPracticeTarget();
   await journal.record([{ type: 'native.start', source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation',
-    at: new Date().toISOString() }], { durable: true });
-  live = createPracticeWindowLive({ ...target, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }),
+    at: new Date().toISOString(), ...(automatic ? { practiceMode: exercise ? 'exercise' : 'autonomous' } : {}) }], { durable: true });
+  live = createPracticeWindowLive({ ...target, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }), exercise,
     recordActionIntent: intent => journal.record([{ type: 'action-intent', at: new Date().toISOString(), intent }], { durable: true }) });
   live.setAutoEnabled(automatic);
   const end = performance.now() + seconds * 1000;
@@ -94,11 +98,12 @@ try {
     }
     if (action?.inputStatus === 'unconfirmed') throw new Error('Windows did not confirm the input transport; automatic input stopped.');
     for (const event of events) if (event.type === 'settlement') settlements.add(event.roundId);
-    if (automatic && settlements.size >= roundLimit) break;
+    if (exercise ? exercise.progress().complete : automatic && settlements.size >= roundLimit) break;
     previous = key;
     await setTimeout(75);
   }
-  if (automatic && settlements.size < roundLimit) throw new Error('The requested practice rounds did not reach visible settlement.');
+  if (exercise && !exercise.progress().complete) throw new Error('The practice control exercise did not send every requested step.');
+  if (!exercise && automatic && settlements.size < roundLimit) throw new Error('The requested practice rounds did not reach visible settlement.');
 } catch (error) {
   failure = error.message;
   process.exitCode = 1;
@@ -108,7 +113,7 @@ try {
   await journal.record([{ type: 'native.end', at: new Date().toISOString(), failure: failure ?? null }], { durable: true });
   await journal.close();
   const summary = { source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
-    completedRounds: settlements.size,
+    completedRounds: settlements.size, ...(exercise ? { exercise: exercise.progress() } : {}),
     failure: failure ?? null };
   await writeFile(join(output, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({ ...summary, output }));
