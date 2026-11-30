@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { replayAdviceFrames, verifyAdviceCase } from '../scripts/phase3-verify-advice.mjs';
+import { readPracticeRack } from '../src/phase3/practice-board.mjs';
 
 const boxes = [[10, 20, 20, 20], [35, 20, 20, 20]];
 const slots = boxes.map((bounds, index) => ({ id: 'visible-' + index, tile: '1s', bounds }));
@@ -111,8 +112,9 @@ test('runs production Phase Two advice on observations from only image pixels an
     engineData: 'must not reach observer', legalSlots: ['must not reach observer'] };
   let elapsed = 0;
   const actual = await replayAdviceFrames([image], { runId: 'test-sealed-advice', clock: () => ++elapsed, observe(pixels) {
-    assert.deepEqual(Object.keys(pixels), ['width', 'height', 'rgb']);
+    assert.deepEqual(Object.keys(pixels), ['width', 'height', 'rgb', 'observedAtMs']);
     assert.equal(pixels.rgb, image.rgb);
+    assert.equal(pixels.observedAtMs, image.atMs);
     const seats = ['bottom', 'left', 'top', 'right'].map((position, index) => ({
       position, hand: index === 0 ? hand : null, discards: [], melds: [], flowers: [],
     }));
@@ -127,4 +129,43 @@ test('runs production Phase Two advice on observations from only image pixels an
   assert.equal(actual[0].decision.candidates.length, hand.length);
   assert.ok(path.some(slot => slot.id === actual[0].decision.recommendedSlotId));
   assert.deepEqual(actual[0].processingMs, { decode: 3, observation: 1, advice: 1, total: 5 });
+});
+
+test('a scaled gray rack border can recover only a visibly highlighted and confidently matched drawn tile', () => {
+  const size = 980;
+  const board = { x: 0, y: 0, width: size, height: size };
+  const rgb = Buffer.alloc(size * size * 3, 70);
+  const frame = { width: size, height: size, rgb };
+  function fill(x, y, width, height, color) {
+    for (let yy = y; yy < y + height; yy++) {
+      for (let xx = x; xx < x + width; xx++) rgb.set(color, (yy * size + xx) * 3);
+    }
+  }
+  fill(48, 883, 39, 25, [20, 50, 180]);
+  fill(330, 752, 320, 14, [48, 35, 43]);
+  const left = 148;
+  const spacing = 37;
+  const knownFace = { tile: '1s', error: 5, margin: 4 };
+  for (let tile = 0; tile < 16; tile++) {
+    const x = left + tile * spacing;
+    fill(x, 888, 34, 48, [246, 246, 246]);
+    fill(x, 888, 1, 48, [18, 18, 18]);
+    fill(x + 33, 888, 1, 48, [18, 18, 18]);
+  }
+  const draw = left + 16 * spacing;
+  fill(draw, 887, 34, 50, [245, 245, 245]);
+  fill(draw, 887, 1, 50, [120, 120, 120]);
+  fill(draw + 33, 887, 1, 50, [14, 14, 14]);
+  const matchTile = (_, bounds) => Math.abs(bounds.x - draw) <= 1 ? { tile: '3m', error: 8, margin: 5 } : knownFace;
+  assert.equal(readPracticeRack(frame, board, { matchTile }).slots.length, 16);
+  fill(draw - 3, 888, 3, 48, [12, 249, 10]);
+  fill(draw + 34, 888, 2, 48, [12, 249, 10]);
+  const recovered = readPracticeRack(frame, board, { matchTile });
+  assert.equal(recovered.ready, true);
+  assert.equal(recovered.slots.length, 17);
+  assert.deepEqual(recovered.slots.at(-1), { id: 'web-tile-17', tile: '3m', bounds: [draw, 888, 34, 47] });
+  assert.equal(readPracticeRack(frame, board, { matchTile: (pixels, bounds) =>
+    Math.abs(bounds.x - draw) <= 1 ? null : matchTile(pixels, bounds) }).ready, false);
+  fill(draw + 33, 888, 1, 48, [245, 245, 245]);
+  assert.equal(readPracticeRack(frame, board, { matchTile }).ready, false);
 });

@@ -42,6 +42,48 @@ function hasNaturalDiscardPrompt(frame, board) {
     colorCount(frame, board, [264, 624, 520, 628], instructionBackground) > 0.75;
 }
 
+function recoverHighlightedDraw(frame, board, slots, matchTile) {
+  const last = slots.at(-1)?.bounds;
+  if (!last) return null;
+  const [previousX, top, previousWidth, height] = last;
+  const scale = board.width / tableSize;
+  const width = Math.round(27.6 * scale);
+  const end = Math.min(board.x + Math.round(697 * scale) - width, previousX + previousWidth + Math.ceil(26 * scale));
+  const margin = Math.max(2, Math.round(2 * scale));
+  const sampleY = top + Math.round(height / 2);
+  const halfHeight = Math.round(11 * scale);
+  const column = (x, color) => {
+    if (x < 0 || x >= frame.width) return 0;
+    let hits = 0;
+    for (let y = sampleY - halfHeight; y <= sampleY + halfHeight; y++) {
+      const at = byteIndex(frame, x, y);
+      if (color(frame.rgb[at], frame.rgb[at + 1], frame.rgb[at + 2])) hits++;
+    }
+    return hits / (2 * halfHeight + 1);
+  };
+  const lime = (r, g, b) => g > 125 && g - r > 55 && g - b > 55;
+  const light = (r, g, b) => Math.min(r, g, b) > 212;
+  const dark = (r, g, b) => Math.max(r, g, b) < 68;
+  const shadedEdge = (r, g, b) => Math.max(r, g, b) < 160 && Math.max(r, g, b) - Math.min(r, g, b) < 23;
+  const candidates = [];
+  for (let left = previousX + previousWidth; left <= end; left++) {
+    // At fractional display scale the glow can antialias the black left
+    // border to gray. Require the actual tile shoulders, edges and glow.
+    if (column(left, shadedEdge) < 0.72 || column(left - margin, lime) < 0.65 ||
+        column(left + 1, light) < 0.72 || column(left + width - 3, light) < 0.72) continue;
+    const right = [left + width - 1, left + width - 2, left + width].find(edge =>
+      column(edge, dark) >= 0.72 && column(edge + 1, lime) >= 0.65);
+    if (right === undefined) continue;
+    const bounds = { x: left, y: top, width: right - left + 1, height };
+    const samples = [bounds, { ...bounds, x: left - 1 }, { ...bounds, x: left + 1 }].map(rect => matchTile(frame, rect))
+      .filter(match => match?.tile && match.error <= 12 && match.margin >= 2);
+    if (samples.length < 2 || !samples.every(match => match.tile === samples[0].tile)) continue;
+    candidates.push({ id: 'web-tile-' + (slots.length + 1), tile: samples[0].tile,
+      bounds: [left, top, bounds.width, height] });
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanTile, meldCount = 0 } = {}) {
   function matchRackTile(pixels, bounds) {
     const direct = matchTile(pixels, bounds);
@@ -59,8 +101,13 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
   const rack = readMajiangTaiwanRack(frame, board, matchRackTile);
   const flowers = rack.slots.filter(slot => slot.tile?.startsWith('flower-')).map(slot => slot.tile);
   const hand = rack.slots.filter(slot => !slot.tile?.startsWith('flower-'));
-  const ready = readPracticeActiveSeat(frame, board) === 'bottom' && hasNaturalDiscardPrompt(frame, board) &&
-    Number.isSafeInteger(meldCount) && hand.length === 17 - 3 * meldCount && hand.every(slot => slot.tile !== null);
+  const ownTurn = readPracticeActiveSeat(frame, board) === 'bottom' && hasNaturalDiscardPrompt(frame, board);
+  const expectedCount = Number.isSafeInteger(meldCount) ? 17 - 3 * meldCount : null;
+  if (ownTurn && expectedCount !== null && hand.length === expectedCount - 1 && hand.every(slot => slot.tile !== null)) {
+    const draw = recoverHighlightedDraw(frame, board, rack.slots, matchTile);
+    if (draw && !draw.tile.startsWith('flower-')) hand.push(draw);
+  }
+  const ready = ownTurn && hand.length === expectedCount && hand.every(slot => slot.tile !== null);
   return { slots: hand, flowers, ready };
 }
 

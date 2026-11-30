@@ -57,7 +57,7 @@ export async function replayAdviceFrames(frames, { runId = 'practice-advice-repl
     assert.ok(isTime(atMs) && atMs > previousTime, 'Captured presentation timestamps must strictly increase.');
     previousTime = atMs;
     const start = clock();
-    const { observation, view } = observe({ width, height, rgb });
+    const { observation, view } = observe({ width, height, rgb, observedAtMs: atMs });
     const events = vision.push({ source: { timeMs: atMs, frameIndex: replay.length }, observedAtMs: atMs,
       availableAtMs: atMs, geometry: { version: width + 'x' + height, width, height }, observation });
     for (const event of events) strategy.observe(event);
