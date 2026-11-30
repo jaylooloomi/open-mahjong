@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { majiangTaiwanAtlasPath } from '../src/phase1/majiang-taiwan-tiles.mjs';
 
 const { values } = parseArgs({ options: { output: { type: 'string' }, manifest: { type: 'string' },
   holdout: { type: 'string' }, 'windows-evidence': { type: 'string' }, help: { type: 'boolean' } } });
@@ -95,6 +97,13 @@ try {
       throw new Error('The Phase Three capture evidence must use the current independent engine baseline.');
     }
     record(['P3-02'], 'pending-windows-capture', manifest, 'Headless capture evidence matches the independent engine trace.');
+    if (!existsSync(majiangTaiwanAtlasPath)) {
+      const atlas = await run('scripts/build-majiang-taiwan-atlas.mjs', []);
+      if (!atlas.passed) {
+        record(['P3-03'], 'failed', manifest, 'Cannot build the local practice tile atlas.');
+        throw new Error('Cannot build the local practice tile atlas. Check the atlas builder output.');
+      }
+    }
     const visualReport = join(output, 'visual-report.json');
     const visual = await run('scripts/phase3-verify-visual.mjs', ['--manifest', manifest, '--output', visualReport]);
     const report = await readFile(visualReport, 'utf8').then(JSON.parse).catch(() => null);
