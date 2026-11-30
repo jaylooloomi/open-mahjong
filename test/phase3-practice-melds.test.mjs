@@ -115,6 +115,21 @@ test('distinguishes a clean empty rack, a blocked rack, a partial group, and unk
   assert.equal(left.meldSlots[0][1].backed, false);
 });
 
+test('keeps visible flowers when badges interrupt the rack scan, but rejects an isolated top rim', () => {
+  const fixture = rackFixture();
+  fixture.draw('bottom', 99, 'flower-4', { flower: true });
+  fixture.draw('bottom', 122, 'flower-6', { flower: true });
+  fixture.fill('bottom', 148, 705, 112, 1, [255, 218, 117]);
+  const { bottom } = fixture.read();
+  assert.deepEqual(bottom.flowers, ['flower-4', 'flower-6']);
+  assert.equal(bottom.flowerCountReliable, true);
+
+  fixture.fill('bottom', 35, 705, 666, 45, [78, 90, 87]);
+  const covered = fixture.read().bottom;
+  assert.equal(covered.flowers, null);
+  assert.equal(covered.flowerCountReliable, false);
+});
+
 test('records unique meld-shape deductions separately from raw matches and never completes a backed tile', () => {
   const fixture = rackFixture();
   fixture.draw('bottom', 168, '1m');
