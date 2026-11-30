@@ -56,6 +56,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .phase2-comparison details { color: var(--muted); margin-top: 3px; }
 .phase2-comparison summary { cursor: pointer; }
 .phase2-comparison p { margin: 4px 0 0; }
+.phase2-opponent-waits { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.phase2-opponent-waits h3 { margin: 0; font-size: .95rem; }
+.phase2-wait-event, .phase2-wait-count { margin: 4px 0; color: var(--muted); font-size: .77rem; }
+.phase2-wait-seats { display: grid; gap: 4px; }
+.phase2-wait-seats summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; font-size: .82rem; }
+.phase2-wait-cue { margin-left: 8px; color: var(--accent); }
+.phase2-wait-list { display: grid; gap: 6px; max-height: min(35vh, 280px); overflow: auto; list-style: none;
+  padding: 0 6px 0 0; margin: 7px 0 4px; }
+.phase2-wait-list li { display: grid; grid-template-columns: 2.5em 1fr; gap: 1px 6px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--line); font-size: .8rem; overflow-wrap: anywhere; }
+.phase2-wait-list small { grid-column: 2; color: var(--muted); }
 .phase2-history { margin-top: 18px; }
 .phase2-history label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 9px 3px 0; }
 .phase2-history select { min-width: min(220px, 100%); max-width: 100%; }
