@@ -41,13 +41,13 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(t, { recordActionIntent, errors = [] } = {}) {
+function setup(t, { recordActionIntent, errors = [], practiceControls = false, foreground = true } = {}) {
   let time = 2000;
   const sent = [];
   const worker = {
     async request(command) {
       if (command.op === 'capture') return { tickMs: 9000, rgb: rgb.toString('base64'), geometry: {
-        processId: 11, version: 'geometry-1', foreground: true, width: region.width, height: region.height,
+        processId: 11, version: 'geometry-1', foreground, width: region.width, height: region.height,
         left: -80, top: 100,
       } };
       assert.equal(command.op, 'click');
@@ -58,7 +58,8 @@ function setup(t, { recordActionIntent, errors = [] } = {}) {
     },
     close() {},
   };
-  const source = createWindowsWindowSource({ handle: 44, processId: 11, region, worker, now: () => time, recordActionIntent });
+  const source = createWindowsWindowSource({ handle: 44, processId: 11, region, worker, now: () => time,
+    recordActionIntent, practiceControls });
   source.setAutoEnabled(true);
   t.after(() => source.close());
   return { source, sent, advance: ms => { time += ms; } };
@@ -186,4 +187,97 @@ test('window clicks retain their selected route and never fall back after native
     { performed: false, reason: 'already-clicked' });
   assert.deepEqual(sent.map(command => command.clickMode), ['window', 'window', 'window']);
   assert.deepEqual(intents.map(intent => intent.clickMode), ['window', 'window', 'window']);
+});
+
+const controlEvidence = { runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn',
+  stepId: 'claim', control: 'peng', bounds: [2, 4, 3, 5], deadlineAtMs: 2500 };
+
+test('practice controls require an opted-in, armed source and the exact fresh foreground frame', async t => {
+  const ordinary = setup(t);
+  assert.deepEqual(await ordinary.source.clickControl(await ordinary.source.capture(), controlEvidence),
+    { performed: false, reason: 'practice-controls-disabled' });
+  assert.deepEqual(ordinary.sent, []);
+
+  const background = setup(t, { practiceControls: true, foreground: false });
+  assert.deepEqual(await background.source.clickControl(await background.source.capture(), controlEvidence),
+    { performed: false, reason: 'frame-not-current' });
+  assert.deepEqual(background.sent, []);
+
+  const { source, sent, advance } = setup(t, { practiceControls: true });
+  const frame = await source.capture();
+  source.setAutoEnabled(false);
+  assert.deepEqual(await source.clickControl(frame, controlEvidence), { performed: false, reason: 'automation-off' });
+  source.setAutoEnabled(true);
+  assert.deepEqual(await source.clickControl({ ...frame }, controlEvidence),
+    { performed: false, reason: 'frame-not-current' });
+  for (const malformed of [{ control: 'settings' }, { stepId: '' }, { bounds: [1, 2, 3] }])
+    assert.deepEqual(await source.clickControl(frame, { ...controlEvidence, ...malformed }),
+      { performed: false, reason: 'missing-control-evidence' });
+  assert.deepEqual(await source.clickControl(frame, { ...controlEvidence, bounds: [8, 9, 3, 5] }),
+    { performed: false, reason: 'invalid-control-bounds' });
+  assert.deepEqual(await source.clickControl(frame, { ...controlEvidence, clickMode: 'pointer' }),
+    { performed: false, reason: 'invalid-click-mode' });
+  advance(300);
+  assert.deepEqual(await source.clickControl(frame, controlEvidence), { performed: false, reason: 'click-deadline-passed' });
+  assert.deepEqual(sent, []);
+});
+
+test('a practice step records screenshot evidence and both click routes share its single-shot identity', async t => {
+  const intents = [];
+  const { source, sent } = setup(t, { practiceControls: true, recordActionIntent: intent => intents.push(intent) });
+  const frame = await source.capture();
+  const clicked = await source.clickControl(frame, controlEvidence);
+  assert.deepEqual(clicked, {
+    performed: true, runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn', stepId: 'claim', control: 'peng',
+    clickMode: 'window', geometryVersion: 'geometry-1', frameIndex: frame.frameIndex, screenPoint: { x: -77, y: 106 },
+    tickMs: 9050, intentId: intents[0].intentId, inputStatus: 'sent',
+  });
+  assert.deepEqual(intents[0], {
+    intentId: clicked.intentId, runId: 'run', matchId: 'match', roundId: 'round', turnId: 'turn', stepId: 'claim',
+    control: 'peng', clickMode: 'window', frameIndex: frame.frameIndex,
+    window: { handle: 44, processId: 11, region, geometryVersion: 'geometry-1' },
+    bounds: [2, 4, 3, 5], clientPoint: { x: 3, y: 6 }, screenPoint: { x: -77, y: 106 },
+    rgbSha256Base64: digest, untilTickMs: 9300,
+  });
+  assert.deepEqual(await source.click(frame, { ...clickEvidence, stepId: 'discard' }),
+    { performed: false, reason: 'new-frame-required' });
+  const nextFrame = await source.capture();
+  assert.deepEqual(await source.click(nextFrame, { ...clickEvidence, stepId: 'claim' }),
+    { performed: false, reason: 'already-clicked' });
+  assert.equal((await source.click(nextFrame, { ...clickEvidence, stepId: 'discard' })).inputStatus, 'sent');
+  assert.equal(intents[1].stepId, 'discard');
+  assert.equal(intents[1].tile, '6m');
+  assert.deepEqual(sent.map(command => command.clickMode), ['window', 'window']);
+  assert.deepEqual(sent[0], { op: 'click', clickMode: 'window', handle: 44, region, processId: 11,
+    version: 'geometry-1', x: 3, y: 6, digest, until: 9300 });
+});
+
+test('practice controls require a new capture to retry a refusal and never retry uncertain input', async t => {
+  const { source, sent } = setup(t, { practiceControls: true, errors: ['click-frame-pixels-changed', 'window-click-unconfirmed'] });
+  const frame = await source.capture();
+  assert.deepEqual(await source.clickControl(frame, controlEvidence),
+    { performed: false, reason: 'click-frame-pixels-changed', inputStatus: 'refused' });
+  assert.deepEqual(await source.clickControl(frame, controlEvidence), { performed: false, reason: 'new-frame-required' });
+  assert.deepEqual(await source.clickControl(await source.capture(), controlEvidence),
+    { performed: false, reason: 'window-click-unconfirmed', inputStatus: 'unconfirmed' });
+  assert.deepEqual(await source.clickControl(await source.capture(), controlEvidence),
+    { performed: false, reason: 'already-clicked' });
+  assert.equal(sent.length, 2);
+});
+
+test('disarming a pending practice control stops the native click before input', async t => {
+  const writing = deferred();
+  const durable = deferred();
+  const { source, sent } = setup(t, { practiceControls: true, recordActionIntent: async intent => {
+    writing.resolve(intent);
+    await durable.promise;
+  } });
+  const frame = await source.capture();
+  const clicking = source.clickControl(frame, controlEvidence);
+  const intent = await writing.promise;
+  source.setAutoEnabled(false);
+  durable.resolve();
+  assert.deepEqual(await clicking,
+    { performed: false, reason: 'cancelled', intentId: intent.intentId, inputStatus: 'refused' });
+  assert.deepEqual(sent, []);
 });
