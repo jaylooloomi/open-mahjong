@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { isWindowsCaptureRegion, isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
-import { createPracticeWindowLive } from '../src/phase3/practice-live.mjs';
+import { createPracticeWindowLive, locateWindowsPracticeTarget } from '../src/phase3/practice-live.mjs';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
 
@@ -16,7 +16,7 @@ const { values } = parseArgs({ options: {
   'gate-report': { type: 'string' },
 } });
 if (values.help) {
-  console.log('Usage: node scripts/phase3-windows-practice.mjs --handle <HWND> --region <x,y,w,h> [--pid <PID>] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> --rounds <count>]');
+  console.log('Usage: node scripts/phase3-windows-practice.mjs [--handle <HWND> --region <x,y,w,h> [--pid <PID>]] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> --rounds <count>]');
   console.log('Observes the selected Windows practice table by default. Automatic input requires passing the first six acceptance checks.');
   process.exit(0);
 }
@@ -29,8 +29,9 @@ const processId = Number(values.pid ?? 0);
 const automatic = values.auto === true;
 const seconds = Number(values.seconds ?? (automatic ? 300 : 20));
 const roundLimit = Number(values.rounds ?? 1);
-assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
-  'Specify the selected practice window and physical-pixel client capture region.');
+const explicitTarget = values.handle !== undefined || values.region !== undefined || values.pid !== undefined;
+if (explicitTarget || automatic) assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
+  'Specify the selected practice window and physical-pixel client capture region for this run.');
 assert.ok(Number.isSafeInteger(processId) && processId >= 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 1200,
   'Invalid process identity or capture duration.');
 if (automatic) {
@@ -57,9 +58,10 @@ const stop = () => { stopped = true; };
 process.once('SIGINT', stop);
 
 try {
+  const target = explicitTarget ? { handle, region, processId } : await locateWindowsPracticeTarget();
   await journal.record([{ type: 'native.start', source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation',
     at: new Date().toISOString() }], { durable: true });
-  live = createPracticeWindowLive({ handle, region, processId, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }),
+  live = createPracticeWindowLive({ ...target, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }),
     recordActionIntent: intent => journal.record([{ type: 'action-intent', at: new Date().toISOString(), intent }], { durable: true }) });
   live.setAutoEnabled(automatic);
   const end = performance.now() + seconds * 1000;

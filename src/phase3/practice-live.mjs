@@ -3,9 +3,11 @@ import { phaseTwoAdviceDeadline } from '../phase2/phase2-contract.mjs';
 import { createStrategyRuntime, DEFAULT_STRATEGY_PROFILE } from '../phase2/phase2-strategy.mjs';
 import { createPhaseTwoVision } from '../phase2/phase2-vision.mjs';
 import { pickWindowsNativeSlot } from '../phase2/windows-live.mjs';
-import { createWindowsWindowSource } from '../phase2/windows-source.mjs';
+import { createWindowsWindowSource, isWindowsCaptureRegion } from '../phase2/windows-source.mjs';
+import { listWindowsTargets } from '../phase2/windows-target-selection.mjs';
 import { createPracticeActionRunner } from './practice-actions.mjs';
 import { createPracticeObservationReader } from './practice-observation.mjs';
+import { locateSimulatorBoard } from './simulator-controls.mjs';
 
 const menuAction = { menu: 'play', start: 'start', settlement: 'next-round' };
 const responses = new Set(['claim', 'variants', 'win-choice']);
@@ -29,8 +31,30 @@ function screenIdentity(view, table, river) {
   return JSON.stringify([view.family, table.roundId, table.turnId, table.state.activeSeat, rack, river, controls]);
 }
 
+export async function locateWindowsPracticeTarget() {
+  const targets = (await listWindowsTargets()).filter(target => /Codex|ChatGPT|Open Mahjong Phase Three/iu.test(target.title));
+  for (const target of targets) {
+    const region = { x: 0, y: 0, width: target.clientWidth, height: target.clientHeight };
+    if (region.width < 480 || region.height < 480 || !isWindowsCaptureRegion(region)) continue;
+    const options = { handle: target.handle, processId: target.processId, layout: target };
+    const source = createWindowsWindowSource({ ...options, region });
+    try {
+      const frame = await source.capture();
+      if (!frame.geometry.foreground) continue;
+      const board = locateSimulatorBoard(frame);
+      if (board && isWindowsCaptureRegion(board)) return { ...options, region: board };
+    } catch (error) {
+      if (!['capture-region-occluded', 'window-hidden-or-minimized', 'capture-region-not-on-one-monitor',
+        'capture-region-reselection-required'].includes(error.message)) throw error;
+    } finally {
+      source.close();
+    }
+  }
+  throw new Error('No fully visible foreground practice table was found in the Codex window.');
+}
+
 export function createPracticeWindowLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
-  observe = createPracticeObservationReader(), now = () => performance.now(), worker, recordActionIntent } = {}) {
+  observe = createPracticeObservationReader(), selectControl = defaultControl, now = () => performance.now(), worker, recordActionIntent } = {}) {
   const source = createWindowsWindowSource({ handle, region, processId, layout, now, worker,
     recordActionIntent, practiceControls: true });
   const runId = randomUUID();
@@ -62,11 +86,12 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
         const decision = deadline !== null && time < deadline ? strategy.recommend(table, time) : null;
         const screen = screenIdentity(view, table, river);
         if (screen !== screenState.id) screenState = { id: screen, seenAtMs: frame.observedAtMs };
-        const control = defaultControl(view);
+        const selection = selectControl(view);
+        const control = view.controls.includes(selection) && selection.state === 'enabled' ? selection : null;
+        const point = control?.clickPoint;
         const slot = pickWindowsNativeSlot(table, decision);
         const scope = { runId, matchId, roundId: table.roundId ?? 'opening', turnId: table.turnId ?? 'control' };
-        const intent = control ? { ...scope, action: control.action,
-          bounds: [control.bounds.x, control.bounds.y, control.bounds.width, control.bounds.height],
+        const intent = point ? { ...scope, action: control.action, bounds: [point.x, point.y, 1, 1],
           deadlineAtMs: screenState.seenAtMs + 5000 }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
             deadlineAtMs: deadline } : null;

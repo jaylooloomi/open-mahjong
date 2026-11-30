@@ -26,7 +26,7 @@ test('the Windows practice pipeline consumes frame pixels and sends an opted-in 
     observe(frame) {
       assert.equal(frame.data[0], 30);
       return { observation, river: null, view: { family, board: region,
-        controls: family === 'menu' ? [{ action: 'play', label: '我要打麻將！', state: 'enabled', clickPoint: { x: 8, y: 15 },
+        controls: family === 'menu' ? [{ action: 'play', label: '我要打麻將！', state: 'enabled', clickPoint: { x: 9, y: 18 },
           bounds: { x: 4, y: 10, width: 8, height: 10 } }] : [] } };
     } });
   t.after(() => live.close());
@@ -38,7 +38,7 @@ test('the Windows practice pipeline consumes frame pixels and sends an opted-in 
   const dispatched = await next();
   assert.equal(dispatched.action.performed, true);
   assert.equal(clicks[0].clickMode, 'window');
-  assert.deepEqual([clicks[0].x, clicks[0].y], [8, 15]);
+  assert.deepEqual([clicks[0].x, clicks[0].y], [9, 18]);
   family = 'unknown';
   await next();
   family = 'menu';
