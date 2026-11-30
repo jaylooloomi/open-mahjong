@@ -1,6 +1,7 @@
 import { hasGamesofaDesktopTileTemplates, matchGamesofaDesktopDigit, matchGamesofaDesktopTile,
   recognizeFrame } from '../phase1/vision.mjs';
 import { recognizeGamesofaDesktop } from '../phase1/gamesofa-desktop-state.mjs';
+import { recognizeTwmjFrame } from '../phase1/twmj-state.mjs';
 
 export function recognizePhaseTwoFrame({ width, height, data }) {
   if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1 ||
@@ -23,5 +24,5 @@ export function recognizePhaseTwoFrame({ width, height, data }) {
   const recordedLayout = recognizeFrame(input);
   if (recordedLayout.state.observation !== 'unknown') return recordedLayout;
   return recognizeGamesofaDesktop(input, { matchTile: matchGamesofaDesktopTile, matchDigit: matchGamesofaDesktopDigit,
-    calibrated: hasGamesofaDesktopTileTemplates() }) ?? recordedLayout;
+    calibrated: hasGamesofaDesktopTileTemplates() }) ?? recognizeTwmjFrame(input) ?? recordedLayout;
 }
