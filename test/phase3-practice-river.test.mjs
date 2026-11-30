@@ -238,3 +238,44 @@ test('draw overlay compensation recovers a visible final flight without mutating
   assert.equal(drawn.historyComplete, true);
   assert.deepEqual(frame.rgb, raw);
 });
+
+test('a draw overlay preserves a verified final tail when score text hides an older face', () => {
+  const rgb = Buffer.alloc(board.width * board.height * 3);
+  const settled = faces => ({ tiles: [], settled: faces });
+  const obscured = faces => ({
+    tiles: practiceRiverSlots(board, faces.length).map((bounds, index) => ({ bounds, tile: faces[index] })),
+    settled: null,
+    aligned: true,
+  });
+  const tracker = (active = 'right') => {
+    const river = createPracticeRiverTracker(frame => frame.visible);
+    const see = (visible, observedAtMs, seat, drawOverlay = false) =>
+      river.observe({ ...board, rgb, visible, observedAtMs }, board, seat, { drawOverlay });
+    river.reset();
+    const tiles = ['E', '4m', '5m', '2p', 'F'];
+    for (let n = 0; n <= tiles.length; n++) see(settled(tiles.slice(0, n)), n * 40, 'left');
+    see(settled(tiles), 260, active);
+    return see;
+  };
+  const hidden = ['E', null, '5m', '2p', 'F', 'F'];
+  const see = tracker();
+  const end = see(obscured(hidden), 310, 'right', true);
+  assert.equal(end.faces, null);
+  assert.equal(end.historyComplete, true);
+  assert.equal(end.history.length, 6);
+  assert.deepEqual(end.history.at(-1), { tile: 'F', position: 'right' });
+  const held = see(obscured(hidden), 360, 'right', true);
+  assert.equal(held.historyComplete, true);
+  assert.deepEqual(held.history, end.history);
+
+  for (const [before, faces] of [
+    ['left', hidden],
+    ['right', ['E', null, '9m', '2p', 'F', 'F']],
+    ['right', ['E', null, '5m', '2p', null, 'F']],
+    ['right', ['E', null, '5m', '2p', 'F', null]],
+  ]) {
+    const uncertain = tracker(before)(obscured(faces), 310, 'right', true);
+    assert.equal(uncertain.historyComplete, false);
+    assert.equal(uncertain.history.length, 5);
+  }
+});
