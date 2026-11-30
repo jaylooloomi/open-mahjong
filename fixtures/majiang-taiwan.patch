@@ -301,7 +301,7 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..9530db6592614e544faedbe0f7f8d82d
 -export { config, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
 +export { config, computerSpeedPresets, saveComputerTiming, saveTurnDirection, saveOpenHands, saveDebugPreference, saveSoundPreference, shouldShowOpenHands, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
 diff --git a/src/css/animations.css b/src/css/animations.css
-index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af0d0589bd 100644
+index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..746dfed3122e5a24fd72c766eaa0f996e5c77e5f 100644
 --- a/src/css/animations.css
 +++ b/src/css/animations.css
 @@ -10,14 +10,16 @@ game-tile.discard[from] {
@@ -325,7 +325,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
  
  @keyframes fade-out { 0% { opacity: 1; } 66% { opacity: 1; } 100% { opacity: 0; } }
  
-@@ -37,6 +39,84 @@ game-tile.discard[from="3"] { animation: p3-discard 0.5s; }
+@@ -37,6 +39,85 @@ game-tile.discard[from="3"] { animation: p3-discard 0.5s; }
    z-index: 1000;
  }
  .announcement[data-player="0"] { bottom: var(--ph); right: calc(50% - 2em); }
@@ -353,6 +353,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
 +  border: 1px solid #bca77b;
 +  border-radius: 0.55em;
 +  background: #221b1adf;
++  font-family: Helvetica, sans-serif;
 +}
 +
 +.claim-options-heading {
@@ -650,7 +651,7 @@ index 88f1560f6ed153773a66a26bf1f5f61da8d85018..6fec19de59960fa8b7efbc11ed61a8b8
 +}
 +.turn-instruction:empty { display: none; }
 diff --git a/src/css/modal.css b/src/css/modal.css
-index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c151d2643f 100644
+index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5f4062dddac6e8e9364ee126bb17b7ae8356af18 100644
 --- a/src/css/modal.css
 +++ b/src/css/modal.css
 @@ -14,7 +14,12 @@
@@ -667,7 +668,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
    background: var(--modal-panel-background);
    padding: 0em 1em 1em;
    display: inline-block;
-@@ -24,6 +29,45 @@
+@@ -24,6 +29,41 @@
    box-shadow: 0 0 5px 0 var(--modal-panel-border);
  }
  
@@ -696,24 +697,20 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
 +  font: 600 .91em/1.3 system-ui, sans-serif;
 +}
 +
++.modal .gameplay-choice[tabindex="-1"]:focus {
++  outline: none;
++}
++
 +.modal .gameplay-choice > .action-button:only-of-type {
 +  display: inline-grid;
 +  place-items: center;
-+  min-inline-size: 3.25em;
-+  padding: .4em .65em;
-+  line-height: 1.25;
 +  text-align: center;
-+}
-+
-+.modal .gameplay-choice > .action-button:only-of-type:focus-visible {
-+  outline: 2px solid #6c542d;
-+  outline-offset: -4px;
 +}
 +
  .modal .panel h1 {
    font-size: 1rem;
    text-align: center;
-@@ -50,7 +94,7 @@
+@@ -50,7 +90,7 @@
    top: -1em;
  }
  
@@ -722,7 +719,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
    display: block;
    width: 100%;
    white-space: nowrap;
-@@ -98,8 +142,8 @@
+@@ -98,8 +138,8 @@
    filter: grayscale() opacity(0.5);
  }
  
@@ -733,7 +730,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
    border: 3px solid;
    border-radius: 3px;
    border-left-color: var(--modal-light);
-@@ -108,7 +152,7 @@
+@@ -108,7 +148,7 @@
    border-bottom-color: var(--modal-dark);
  }
  
@@ -742,7 +739,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
    margin-top: 3px;
  }
  
-@@ -216,6 +260,164 @@
+@@ -216,6 +256,164 @@
    height: auto;
  }
  
@@ -907,7 +904,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c1
  
  form table tr th:first-child {
      text-align: left;
-@@ -229,4 +431,266 @@ form table tr th:last-child {
+@@ -229,4 +427,266 @@ form table tr th:last-child {
  form table tr td:last-child {
    text-align: left;
    padding-left: 2em;
@@ -3048,7 +3045,7 @@ index 60d3e1e78bb530a74319e7d2c034aa03f9819b45..a1dd429f1def7440fb204b332e32f8c0
      if (this.ui) this.ui.lockClaim(tiles);
    }
 diff --git a/src/js/core/players/ui/client-ui-master.js b/src/js/core/players/ui/client-ui-master.js
-index e193b8d1c3546b42c74496f42f8b83cef8936520..56011397240c1d42d225afea9baa97613777189b 100644
+index e193b8d1c3546b42c74496f42f8b83cef8936520..a46665465fbee80f5604b54f203bd26b774504bf 100644
 --- a/src/js/core/players/ui/client-ui-master.js
 +++ b/src/js/core/players/ui/client-ui-master.js
 @@ -1,9 +1,10 @@
@@ -3142,7 +3139,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..56011397240c1d42d225afea9baa9761
      let heading = `準備好了嗎？`;
      if (redraw) heading = `重新打這局？`;
 -    modal.choiceInput(heading, [{ label: `開始！`, value: false }], resolve);
-+    modal.gameplayChoice(heading, [{ label: `開始`, value: false }], resolve);
++    modal.gameplayChoice(heading, [{ label: `開始`, value: false }], resolve, { focusPrompt: true });
    }
  
    /**
@@ -5101,7 +5098,7 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 +
 +export { renderHandResult };
 diff --git a/src/js/page/modal/modal.js b/src/js/page/modal/modal.js
-index 76142e8419178c8ec83681b89f1b34ea309184b8..dd2581e640ff10117ab04c1678b2229feef71ed2 100644
+index 76142e8419178c8ec83681b89f1b34ea309184b8..5cfc17780826b6b6542c1acc2ec0fd3dff15385c 100644
 --- a/src/js/page/modal/modal.js
 +++ b/src/js/page/modal/modal.js
 @@ -4,6 +4,7 @@ import { SettingsModal } from "./settings.js";
@@ -5264,14 +5261,14 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..dd2581e640ff10117ab04c1678b2229f
     * Offer a button dialog modal
     */
 -  choiceInput(label, options, resolve, cancel) {
-+  choiceInput(label, options, resolve, cancel, { gameplay = false } = {}) {
++  choiceInput(label, options, resolve, cancel, presentation) {
      this.reveal();
 -    this.choice.show(label, options, resolve, cancel);
-+    this.choice.show(label, options, resolve, cancel, gameplay);
++    this.choice.show(label, options, resolve, cancel, presentation);
 +  }
 +
-+  gameplayChoice(label, options, resolve) {
-+    this.choiceInput(label, options, resolve, undefined, { gameplay: true });
++  gameplayChoice(label, options, resolve, { focusPrompt = false } = {}) {
++    this.choiceInput(label, options, resolve, undefined, { gameplay: true, focusPrompt });
    }
  
    /**
@@ -5331,7 +5328,7 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..dd2581e640ff10117ab04c1678b2229f
  }
  
 diff --git a/src/js/page/modal/options-dialog.js b/src/js/page/modal/options-dialog.js
-index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6eee1762c4d496fb209e7d76b41f9ba2ee2f806f 100644
+index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..a48e8e9b58aa239bb2893e51bdede4bab3036033 100644
 --- a/src/js/page/modal/options-dialog.js
 +++ b/src/js/page/modal/options-dialog.js
 @@ -1,4 +1,4 @@
@@ -5346,7 +5343,7 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6eee1762c4d496fb209e7d76b41f9ba2
     */
 -  show(label, options, resolve, cancel)  {
 -    let panel = this.modal.makePanel();
-+  show(label, options, resolve, cancel, gameplay) {
++  show(label, options, resolve, cancel, { gameplay = false, focusPrompt = false } = {}) {
 +    let panel = this.modal.makePanel(gameplay ? "gameplay-choice" : "choice-panel");
      if (options.fixed) panel.fixed = true;
 -  panel.innerHTML = `<h1>${label}</h1>`;
@@ -5392,7 +5389,7 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6eee1762c4d496fb209e7d76b41f9ba2
          let willBeHandled = (VK_UP[code] || VK_DOWN[code] || VK_START[code] || VK_END[code]);
          if (!willBeHandled) return;
          e.preventDefault();
-@@ -61,23 +78,24 @@ class OptionsDialog {
+@@ -61,23 +78,32 @@ class OptionsDialog {
        panel.appendChild(btn);
      });
  
@@ -5416,8 +5413,16 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6eee1762c4d496fb209e7d76b41f9ba2
  
      btns = panel.querySelectorAll(`button`);
 -    panel.gainFocus = () => btns[bid].focus();
++    if (focusPrompt) {
++      panel.tabIndex = -1;
++      panel.addEventListener("keydown", e => {
++        if (e.target !== panel || !VK_SIGNAL[e.keyCode] || !this.modal.isPanelActive(panel)) return;
++        e.preventDefault();
++        if (!e.repeat) btns[0].click();
++      });
++    }
 +    panel.gainFocus = () => {
-+      if (this.modal.isPanelActive(panel)) btns[bid]?.focus();
++      if (this.modal.isPanelActive(panel)) (focusPrompt ? panel : btns[bid])?.focus();
 +    };
      document.addEventListener('focus', panel.gainFocus);
 +    listeners.push({ object: document, eventName: "focus", handler: panel.gainFocus });
@@ -8132,10 +8137,10 @@ index 0000000000000000000000000000000000000000..b13e693d3d9d037e0172a06dd09fec69
 +});
 diff --git a/test/computer-speed-settings.test.mjs b/test/computer-speed-settings.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a55bbd7eab4dfd3c4c6b4531a1b50ce273133b7
+index 0000000000000000000000000000000000000000..d0c983379d027d248994536edd2842923edb0c7a
 --- /dev/null
 +++ b/test/computer-speed-settings.test.mjs
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,514 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +
@@ -8278,6 +8283,25 @@ index 0000000000000000000000000000000000000000..0a55bbd7eab4dfd3c4c6b4531a1b50ce
 +    assert.deepEqual(accepted, ["start"]);
 +    assert.equal(modal.isHidden(), true);
 +  }
++});
++
++test("the start prompt accepts Enter without focusing the button on arrival", () => {
++  const accepted = [];
++  modal.gameplayChoice("準備好了嗎？", [{ label: "開始", value: "start" }], value => accepted.push(value), { focusPrompt: true });
++  const prompt = modal.panels.at(-1);
++  assert.equal(document.activeElement, prompt);
++  assert.equal(prompt.tabIndex, -1);
++
++  const pressEnter = repeat => {
++    const event = new Event("keydown", { cancelable: true });
++    Object.assign(event, { keyCode: 13, repeat });
++    prompt.dispatchEvent(event);
++  };
++  pressEnter(true);
++  assert.deepEqual(accepted, []);
++  pressEnter(false);
++  assert.deepEqual(accepted, ["start"]);
++  assert.equal(modal.isHidden(), true);
 +});
 +
 +test("arriving play choices wait behind toolbar dialogs without capturing focus or submitting", () => {
