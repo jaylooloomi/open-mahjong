@@ -131,7 +131,7 @@ async function main() {
     options: { output: { type: 'string' }, original: { type: 'boolean' }, reveals: { type: 'string' } },
   });
   if (positionals.length !== 3 || !values.output) {
-    throw new Error('Usage: node catalog-study.mjs <catalog.sqlite> <id> <video> --output <new-directory> [--original] [--reveals <file>]');
+    throw new Error('Usage: node scripts/catalog-study.mjs <catalog.sqlite> <id> <video> --output <new-directory> [--original] [--reveals <file>]');
   }
   const [database, id, video] = positionals;
   console.log(JSON.stringify(await buildCatalogStudy({ database, id, video, ...values })));

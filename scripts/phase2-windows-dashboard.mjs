@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
+import { localProfileInput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const usage = `npm run phase2:dashboard -- [--open] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
@@ -32,7 +33,7 @@ async function exists(path) {
 }
 
 async function launcherProfileSource() {
-  if (await exists(new URL('../vision-templates.local.json', import.meta.url))) return null;
+  if (await exists(localProfileInput(visionProfileFiles.templates))) return null;
   const directory = new URL('../doc/', import.meta.url);
   const files = await exists(directory) ? await readdir(directory, { withFileTypes: true }) : [];
   const videos = files.filter(entry => entry.isFile() && /\.mp4$/iu.test(entry.name));

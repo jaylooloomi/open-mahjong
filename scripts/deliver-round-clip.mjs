@@ -222,7 +222,7 @@ async function main() {
   const required = ['original', 'reference-dir', 'round', 'output'];
   const optional = ['engine', 'recognition-commit', 'first-frame', 'end-frame', 'git'];
   const { values } = parseArgs({ options: Object.fromEntries([...required, ...optional].map(name => [name, { type: 'string' }])) });
-  check(required.every(name => values[name]?.trim()), 'Usage: node deliver-round-clip.mjs '
+  check(required.every(name => values[name]?.trim()), 'Usage: node scripts/deliver-round-clip.mjs '
     + required.map(name => '--' + name + ' <value>').join(' ')
     + optional.map(name => ' [--' + name + ' <value>]').join(''));
   check(optional.every(name => values[name] === undefined || values[name].trim()), 'Optional arguments must have a nonempty value.');

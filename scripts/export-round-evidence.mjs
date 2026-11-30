@@ -51,7 +51,7 @@ function precedingReviewedFrames(video, review) {
 
 async function main() {
   if (!values.input || !values.video || !values.output) {
-    throw new Error('Usage: node export-round-evidence.mjs --input <snapshots.json> --video <source> --output <directory> [--round <id>] [--reveals <post-round-reveals.json>] [--opening-review <opening-review-report.json>]');
+    throw new Error('Usage: node scripts/export-round-evidence.mjs --input <snapshots.json> --video <source> --output <directory> [--round <id>] [--reveals <post-round-reveals.json>] [--opening-review <opening-review-report.json>]');
   }
   const video = readSnapshotDocument(await readFile(values.input, 'utf8'));
   if (video.source.kind !== 'video' || video.source.sha256 !== await sourceHash(values.video)) {

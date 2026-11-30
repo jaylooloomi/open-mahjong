@@ -76,7 +76,7 @@ export function evaluateReferences(documents, reference) {
 async function main() {
   const [, , imagePath, videoPath, output, referencePath] = process.argv;
   if (!imagePath || !videoPath || !output) {
-    throw new Error('Usage: node evaluate-references.mjs <image.json> <video.json> <report.json> [reference.json]');
+    throw new Error('Usage: node scripts/evaluate-references.mjs <image.json> <video.json> <report.json> [reference.json]');
   }
   const reference = JSON.parse(await readFile(referencePath ?? new URL('../fixtures/phase-one-references.json', import.meta.url), 'utf8'));
   const documents = {

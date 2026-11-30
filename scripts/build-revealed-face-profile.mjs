@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { localProfileOutput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { makeRevealedFaceProfile, observeRevealedHands, REVEALED_FACE_PROFILE_VERSION, REVEALED_FACE_SOURCE_SHA256 } from '../src/phase1/revealed-rows.mjs';
 
@@ -47,9 +48,9 @@ async function readAnnotations(source) {
 }
 
 async function writeProfile(rows) {
-  const directory = new URL('../.tmp/', import.meta.url);
+  const target = localProfileOutput(visionProfileFiles.revealedFaces);
+  const directory = new URL('./', target);
   const temporary = new URL(`revealed-face-profile-${randomUUID()}.json`, directory);
-  const target = new URL('../revealed-face-profile.local.json', import.meta.url);
   const profile = { version: REVEALED_FACE_PROFILE_VERSION, sourceSha256: REVEALED_FACE_SOURCE_SHA256, rows };
   await mkdir(directory, { recursive: true });
   try {

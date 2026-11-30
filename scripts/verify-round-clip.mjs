@@ -340,7 +340,7 @@ async function main() {
   const names = ['original', 'clip', 'snapshots', 'analysis', 'reference-dir', 'round', 'first-frame', 'end-frame', 'output'];
   const optional = ['events', 'recognition-commit'];
   const { values } = parseArgs({ options: Object.fromEntries([...names, ...optional].map(name => [name, { type: 'string' }])) });
-  check(names.every(name => values[name]?.trim()), 'Usage: node verify-round-clip.mjs '
+  check(names.every(name => values[name]?.trim()), 'Usage: node scripts/verify-round-clip.mjs '
     + names.map(name => '--' + name + ' <value>').join(' ') + optional.map(name => ' [--' + name + ' <value>]').join(''));
   const report = await verifyRoundClip({
     original: values.original, clip: values.clip, snapshots: values.snapshots, analysis: values.analysis,

@@ -96,7 +96,7 @@ export async function refineVideo(document, original, { workers = 4, onWindow, e
 async function main() {
   const [, , input, video, output, reportPath] = process.argv;
   if (!input || !video || !output || !reportPath) {
-    throw new Error('Usage: node refine-video.mjs <baseline.json> <source.mp4> <refined.json> <replay-report.json>');
+    throw new Error('Usage: node scripts/refine-video.mjs <baseline.json> <source.mp4> <refined.json> <replay-report.json>');
   }
   const baseline = readSnapshotDocument(await readFile(input, 'utf8'));
   const result = await refineVideo(baseline, video, {

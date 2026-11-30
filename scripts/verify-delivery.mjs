@@ -277,7 +277,7 @@ async function main() {
   });
   const [command, bundle] = positionals;
   if (positionals.length !== 2 || !['seal', 'verify'].includes(command)) {
-    throw new Error('Usage: node verify-delivery.mjs <seal|verify> <bundle-dir> [--image <source> --video <source>]');
+    throw new Error('Usage: node scripts/verify-delivery.mjs <seal|verify> <bundle-dir> [--image <source> --video <source>]');
   }
   const run = command === 'seal' ? sealDelivery : verifyDelivery;
   console.log(JSON.stringify({ passed: true, ...await run(bundle, values) }));

@@ -15,7 +15,7 @@ function required(value, label) {
 
 async function main() {
   if (!database || !['import', 'list', 'export', 'correct', 'delete', 'backup', 'restore'].includes(command)) {
-    throw new Error('Usage: node catalog-cli.mjs <database> <import|list|export|correct|delete|backup|restore> [arguments]');
+    throw new Error('Usage: node scripts/catalog-cli.mjs <database> <import|list|export|correct|delete|backup|restore> [arguments]');
   }
   if (command === 'restore') {
     await mkdir(dirname(database), { recursive: true });

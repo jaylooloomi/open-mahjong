@@ -123,7 +123,7 @@ export async function renderRoundFlow({ input, video, output }) {
 export async function runCli() {
   const [input, video, output, ...extra] = process.argv.slice(2);
   if (!input || !video || !output || extra.length) {
-    console.error('Usage: node render-round-flow.mjs <events.json> <clip.mp4> <new-player.html>');
+    console.error('Usage: node scripts/render-round-flow.mjs <events.json> <clip.mp4> <new-player.html>');
     process.exitCode = 1;
   } else {
     renderRoundFlow({ input, video, output }).then(report => console.log(JSON.stringify(report))).catch(error => {

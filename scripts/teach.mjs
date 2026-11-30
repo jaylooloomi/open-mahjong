@@ -323,7 +323,7 @@ async function main() {
   const [, , command, first, second, third] = process.argv;
   const output = command === 'review' ? second : first;
   if (!output || !['practice', 'review', 'generate'].includes(command)) {
-    throw new Error('Usage: node teach.mjs practice <output.json> OR review <video.json> <output.json> [post-round-reveals.json] OR generate <output.json> <seed> <count>');
+    throw new Error('Usage: node scripts/teach.mjs practice <output.json> OR review <video.json> <output.json> [post-round-reveals.json] OR generate <output.json> <seed> <count>');
   }
   let report;
   if (command === 'generate') {

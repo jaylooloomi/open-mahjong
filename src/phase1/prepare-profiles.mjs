@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SIDE_MELD_SOURCE_SHA256 } from './side-meld-faces.mjs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 
 async function exists(url) {
   try {
@@ -28,11 +29,11 @@ async function sourceHash(path) {
 }
 
 export async function prepareLocalProfiles(source) {
-  const main = new URL('../../vision-templates.local.json', import.meta.url);
+  const main = localProfileInput(visionProfileFiles.templates);
   const profiles = [
-    ['sideMeldFaces', './side-face-profile.local.json', 'build-side-meld-profile.mjs'],
-    ['topMeldFaces', './top-meld-profile.local.json', 'build-top-meld-profile.mjs'],
-    ['settlementDisplay', './settlement-display-profile.local.json', 'build-settlement-display-profile.mjs'],
+    ['sideMeldFaces', null, 'build-side-meld-profile.mjs'],
+    ['topMeldFaces', null, 'build-top-meld-profile.mjs'],
+    ['settlementDisplay', null, 'build-settlement-display-profile.mjs'],
     ['topFlowers', './.tmp/top-flower-profile.local.json', 'build-top-flower-profile.mjs'],
     ['settlementRoles', './.tmp/settlement-role-profile.local.json', 'build-settlement-role-profile.mjs'],
     ['rightSecondMeld', './.tmp/right-second-meld-face-profile.json', 'build-right-second-meld-profile.mjs'],
@@ -40,13 +41,14 @@ export async function prepareLocalProfiles(source) {
     ['settlementDeltas', './.tmp/settlement-delta-profile.local.json', 'build-settlement-delta-profile.mjs'],
     ['settlementLineItems', './.tmp/settlement-line-item-profile.local.json', 'build-settlement-line-item-profile.mjs'],
   ];
+  const profilePath = ([name, file]) => file ? new URL('../../' + file, import.meta.url) : localProfileInput(visionProfileFiles[name]);
   if (!(await exists(main))) build('build-vision-profile.mjs', source);
-  const availability = await Promise.all(profiles.map(([, file]) => exists(new URL('../../' + file, import.meta.url))));
+  const availability = await Promise.all(profiles.map(profile => exists(profilePath(profile))));
   if (availability.includes(false) && await sourceHash(source) === SIDE_MELD_SOURCE_SHA256) {
-    for (const [index, [, file, script]] of profiles.entries()) {
+    for (const [index, profile] of profiles.entries()) {
       if (availability[index]) continue;
-      build(script, source);
-      availability[index] = await exists(new URL('../../' + file, import.meta.url));
+      build(profile[2], source);
+      availability[index] = await exists(profilePath(profile));
     }
   }
   return { base: await exists(main), ...Object.fromEntries(profiles.map(([name], index) => [name, availability[index]])) };

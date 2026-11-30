@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { localProfileInput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { decision, table } from '../fixtures/phase-two-contract.mjs';
 import { createWindowsPhaseTwoLive } from '../src/phase2/windows-live.mjs';
 import { createWindowsPhaseTwoOverlay } from '../src/phase2/windows-overlay.mjs';
@@ -58,7 +59,7 @@ test('hiding during native overlay prewarm prevents an obsolete update from show
 });
 
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
-const actual = delivery && existsSync(new URL('../vision-templates.local.json', import.meta.url));
+const actual = delivery && existsSync(localProfileInput(visionProfileFiles.templates));
 
 test('clearing the live overlay while a capture is pending keeps that frame from repainting it', { skip: !actual }, async () => {
   let clear;

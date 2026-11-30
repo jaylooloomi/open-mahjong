@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { localProfileInput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { buildVideoSeekIndex, decodeVideo, videoPresentationTimes } from '../src/shared/media.mjs';
 import { recognizePhaseTwoFrame } from '../src/phase2/phase2-live-frame.mjs';
 import { createPhaseTwoVision } from '../src/phase2/phase2-vision.mjs';
@@ -311,7 +312,7 @@ test('a proven normal draw clears an ambiguous pre-existing meld, while a possib
 });
 
 const delivery = process.env.OPEN_MAHJONG_PHASE2_ROUND_ONE;
-const actual = delivery && existsSync(new URL('../vision-templates.local.json', import.meta.url));
+const actual = delivery && existsSync(localProfileInput(visionProfileFiles.templates));
 
 function copyPixels(target, source, [x, y, width, height]) {
   for (let row = y; row < y + height; row++) {

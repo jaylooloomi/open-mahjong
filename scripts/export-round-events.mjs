@@ -224,7 +224,7 @@ async function main() {
     round: { type: 'string' }, 'source-offset-ms': { type: 'string' }, 'source-offset-frame': { type: 'string' },
   } });
   if (positionals.length !== 2) {
-    throw new Error('Usage: node export-round-events.mjs <video-snapshots.json> <new-output.json> [--round <round-id>] [--source-offset-ms <number>] [--source-offset-frame <integer>]');
+    throw new Error('Usage: node scripts/export-round-events.mjs <video-snapshots.json> <new-output.json> [--round <round-id>] [--source-offset-ms <number>] [--source-offset-frame <integer>]');
   }
   const [input, output] = positionals;
   function offset(key, fallback) {

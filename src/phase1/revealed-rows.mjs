@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 
 const WIDTH = 1150;
 const HEIGHT = 720;
@@ -33,7 +34,7 @@ function loadProfiles() {
   if (faceProfiles) return faceProfiles;
   let stored;
   try {
-    stored = JSON.parse(readFileSync(new URL('../../revealed-face-profile.local.json', import.meta.url), 'utf8'));
+    stored = JSON.parse(readFileSync(localProfileInput(visionProfileFiles.revealedFaces), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') {
       faceProfiles = [];

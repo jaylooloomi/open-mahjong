@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 
 export const TOP_MELD_PROFILE_VERSION = 'mahjong-top-meld-faces-v2';
 export const TOP_MELD_SOURCE_SHA256 = '3aa71c0ff7d279d2bc0eced365343a36bb7ec947ffb5d93e0dfd47f115c86450';
-const profilePath = new URL('../../top-meld-profile.local.json', import.meta.url);
 
 const columns = 16;
 const rows = 20;
@@ -78,7 +78,7 @@ function compile(profile) {
 function loadRuntimeProfile() {
   if (runtimeProfile !== undefined) return runtimeProfile;
   try {
-    runtimeProfile = JSON.parse(readFileSync(profilePath, 'utf8'));
+    runtimeProfile = JSON.parse(readFileSync(localProfileInput(visionProfileFiles.topMeldFaces), 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     runtimeProfile = null;

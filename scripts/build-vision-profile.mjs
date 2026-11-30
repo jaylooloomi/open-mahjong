@@ -1,8 +1,9 @@
 import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, writeFileSync } from 'node:fs';
 import { makeVisionDescriptor } from '../src/phase1/vision.mjs';
+import { localProfileOutput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { mediaToolPath } from '../src/shared/media.mjs';
 
 const width = 1150;
@@ -126,9 +127,11 @@ export async function buildVisionProfile(video, ffmpeg = process.env.FFMPEG_PATH
 
 export async function runCli() {
   const source = process.argv[2];
-  if (!source) throw new Error('Usage: node build-vision-profile.mjs <reference video>');
+  if (!source) throw new Error('Usage: node scripts/build-vision-profile.mjs <reference video>');
   const profile = await buildVisionProfile(source);
-  writeFileSync(new URL('../vision-templates.local.json', import.meta.url), JSON.stringify(profile));
+  const target = localProfileOutput(visionProfileFiles.templates);
+  mkdirSync(new URL('./', target), { recursive: true });
+  writeFileSync(target, JSON.stringify(profile));
   console.log(JSON.stringify(Object.fromEntries(Object.entries(profile).map(([name, refs]) => [name, refs.length]))));
 }
 

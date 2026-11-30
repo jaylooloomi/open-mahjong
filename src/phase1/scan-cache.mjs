@@ -5,25 +5,27 @@ import { link, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { mediaToolPath } from '../shared/media.mjs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 import { readSnapshotDocument } from './read-snapshots.mjs';
 
 const exec = promisify(execFile);
 const receiptName = 'scan-receipt.json';
 const reportName = 'acceptance-report.json';
 const scanFiles = [reportName, 'image-snapshots.json', 'video-snapshots.json'];
+const relocatedProfiles = new Set(Object.values(visionProfileFiles));
 const optionalProfiles = new Set([
-  'side-face-profile.local.json', 'top-meld-profile.local.json', 'settlement-display-profile.local.json',
+  visionProfileFiles.sideMeldFaces, visionProfileFiles.topMeldFaces, visionProfileFiles.settlementDisplay,
   '.tmp/top-flower-profile.local.json', '.tmp/settlement-role-profile.local.json', '.tmp/right-second-meld-face-profile.json',
   '.tmp/left-second-meld-face-profile.json', '.tmp/settlement-delta-profile.local.json', '.tmp/settlement-line-item-profile.local.json',
 ]);
 const engineFiles = [
   'scripts/acceptance.mjs', 'src/phase1/action-prompts.mjs', 'src/phase1/analyze.mjs', 'src/phase1/discard-animation.mjs', 'src/phase1/extra-result-overlays.mjs',
   'src/phase1/left-flowers.mjs', 'src/phase1/left-second-meld.mjs', 'src/phase1/right-flowers.mjs', 'src/phase1/settlement-deltas.mjs', 'src/phase1/settlement-line-items.mjs',
-  'src/shared/media.mjs', 'package.json', 'src/phase1/prepare-profiles.mjs', 'src/phase1/raised-bottom-meld.mjs', 'src/phase1/read-snapshots.mjs', 'src/phase1/right-second-meld.mjs',
+  'src/shared/media.mjs', 'src/shared/local-vision-profiles.mjs', 'package.json', 'src/phase1/prepare-profiles.mjs', 'src/phase1/raised-bottom-meld.mjs', 'src/phase1/read-snapshots.mjs', 'src/phase1/right-second-meld.mjs',
   'src/phase1/reviewed-result.mjs', 'src/phase1/round-screen.mjs', 'src/phase1/settlement-display.mjs', 'src/phase1/settlement-roles.mjs', 'src/phase1/side-meld-faces.mjs', 'src/phase1/side-observations.mjs',
   'src/phase1/snapshot.mjs', 'src/phase1/timeline.mjs', 'src/phase1/top-flowers.mjs', 'src/phase1/top-meld-faces.mjs', 'src/phase1/top-observations.mjs',
   'src/phase1/vision-pool.mjs', 'src/phase1/vision-worker.mjs', 'src/phase1/vision.mjs',
-  'vision-templates.local.json', ...optionalProfiles,
+  visionProfileFiles.templates, ...optionalProfiles,
 ];
 const hashPattern = /^[a-f0-9]{64}$/u;
 
@@ -66,7 +68,8 @@ async function engineIdentity() {
     toolVersion('ffmpeg'),
     toolVersion('ffprobe'),
     Promise.all(engineFiles.map(async file => {
-      const location = new URL('../../' + file, import.meta.url);
+      // Keep a profile's logical name in the digest, whichever of its two locations is used.
+      const location = relocatedProfiles.has(file) ? localProfileInput(file) : new URL('../../' + file, import.meta.url);
       const info = await inspect(location);
       if (!info && optionalProfiles.has(file)) return [file, null];
       if (!info?.isFile()) throw new Error('Missing regular recognition-engine file: ' + file);

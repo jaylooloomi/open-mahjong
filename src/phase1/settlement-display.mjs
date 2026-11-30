@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 
 const width = 1150;
 const height = 720;
@@ -19,7 +20,7 @@ function availableProfile() {
   if (currentProfile !== undefined) return currentProfile;
   let candidate;
   try {
-    candidate = JSON.parse(readFileSync(new URL('../../settlement-display-profile.local.json', import.meta.url), 'utf8'));
+    candidate = JSON.parse(readFileSync(localProfileInput(visionProfileFiles.settlementDisplay), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') return (currentProfile = null);
     throw new Error('Could not read the local settlement display profile.', { cause: error });

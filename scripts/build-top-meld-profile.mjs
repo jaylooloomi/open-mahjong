@@ -2,11 +2,12 @@ import { isCliEntry } from '../src/shared/cli-entry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { localProfileOutput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { describeTopMeldFace, TOP_MELD_PROFILE_VERSION, TOP_MELD_SOURCE_SHA256 } from '../src/phase1/top-meld-faces.mjs';
 
 const fixtureUrl = new URL('../fixtures/top-meld-faces.json', import.meta.url);
-const profileUrl = new URL('../top-meld-profile.local.json', import.meta.url);
+const profileUrl = localProfileOutput(visionProfileFiles.topMeldFaces);
 
 export async function readTopMeldFixture() {
   const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8'));
@@ -71,7 +72,7 @@ export async function buildTopMeldProfile(source, fixture) {
 }
 
 export async function writeTopMeldProfile(profile) {
-  const directory = new URL('../.tmp/', import.meta.url);
+  const directory = new URL('./', profileUrl);
   const temporary = new URL(`top-meld-profile-${randomUUID()}.json`, directory);
   await mkdir(directory, { recursive: true });
   try {

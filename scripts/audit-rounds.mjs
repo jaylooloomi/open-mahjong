@@ -94,7 +94,7 @@ export function auditRounds(document) {
 
 async function main() {
   const [, , input, output] = process.argv;
-  if (!input || !output) throw new Error('Usage: node audit-rounds.mjs <video-snapshots.json> <audit.json>');
+  if (!input || !output) throw new Error('Usage: node scripts/audit-rounds.mjs <video-snapshots.json> <audit.json>');
   const document = readSnapshotDocument(await readFile(input, 'utf8'));
   const audit = auditRounds(document);
   await mkdir(dirname(output), { recursive: true });

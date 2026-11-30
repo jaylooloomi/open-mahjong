@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { localProfileOutput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { createSettlementProfile, SETTLEMENT_PROFILE_SOURCE_SHA256 } from '../src/phase1/settlement-display.mjs';
 
@@ -44,7 +45,9 @@ async function main() {
     frames.push({ frame: observed, expected });
   }
   const profile = createSettlementProfile(frames);
-  const output = customOutput ?? fileURLToPath(new URL('../settlement-display-profile.local.json', import.meta.url));
+  const defaultTarget = localProfileOutput(visionProfileFiles.settlementDisplay);
+  const output = customOutput ?? fileURLToPath(defaultTarget);
+  if (customOutput === undefined) await mkdir(new URL('./', defaultTarget), { recursive: true });
   await writeFile(output, JSON.stringify(profile) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({ output, displayedFields: 3, developmentFrames: frames.length }));
 }

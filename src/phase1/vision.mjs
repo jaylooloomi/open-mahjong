@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 import { classifyRoundScreen } from './round-screen.mjs';
 import { classifyExtraResultOverlay } from './extra-result-overlays.mjs';
 import { findDiscardAnimation } from './discard-animation.mjs';
@@ -25,7 +26,7 @@ const POSITIONS = ['bottom', 'left', 'top', 'right'];
 const PROFILE = 'mahjong-table-1150-v1';
 function readTemplates() {
   try {
-    return JSON.parse(readFileSync(new URL('../../vision-templates.local.json', import.meta.url), 'utf8'));
+    return JSON.parse(readFileSync(localProfileInput(visionProfileFiles.templates), 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return { tiles: [], digits: [], winds: [], terminal: [] };

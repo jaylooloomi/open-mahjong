@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { localProfileOutput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { buildVideoSeekIndex, decodeVideo } from '../src/shared/media.mjs';
 import { makeSideFaceProfile, SIDE_MELD_PROFILE_VERSION, SIDE_MELD_SOURCE_SHA256 } from '../src/phase1/side-meld-faces.mjs';
 
@@ -48,9 +49,9 @@ async function readAnnotations(source) {
 }
 
 async function writeProfile(rows) {
-  const directory = new URL('../.tmp/', import.meta.url);
+  const target = localProfileOutput(visionProfileFiles.sideMeldFaces);
+  const directory = new URL('./', target);
   const temporary = new URL(`side-face-profile-${randomUUID()}.json`, directory);
-  const target = new URL('../side-face-profile.local.json', import.meta.url);
   const profile = { version: SIDE_MELD_PROFILE_VERSION, sourceSha256: SIDE_MELD_SOURCE_SHA256, rows };
   await mkdir(directory, { recursive: true });
   try {

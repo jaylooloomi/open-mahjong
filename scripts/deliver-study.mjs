@@ -12,6 +12,7 @@ import { measureCoverage } from './coverage-report.mjs';
 import { checkCorrectionRoundTrip } from '../src/phase1/correction-check.mjs';
 import { evaluateReferences } from './evaluate-references.mjs';
 import { probeMedia } from '../src/shared/media.mjs';
+import { localProfileInput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { selectLocalMedia } from '../src/shared/local-media.mjs';
 import { prepareLocalProfiles } from '../src/phase1/prepare-profiles.mjs';
 import { SIDE_MELD_SOURCE_SHA256 } from '../src/phase1/side-meld-faces.mjs';
@@ -47,7 +48,7 @@ async function hash(path) {
 
 async function main() {
   if (values.help) {
-    console.log('Usage: node deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <verified scan> | --fresh] [--output <directory>] [--browser-check] [--browser <executable>]');
+    console.log('Usage: node scripts/deliver-study.mjs [--image <source image>] [--video <source video>] [--scan-dir <verified scan> | --fresh] [--output <directory>] [--browser-check] [--browser <executable>]');
     console.log('With one image and one video in doc, the source paths are optional.');
     return;
   }
@@ -187,7 +188,7 @@ async function main() {
         const { readTopMeldFixture } = await import('./build-top-meld-profile.mjs');
         const { verifyTopMeldHandoff, verifyTopMelds } = await import('./verify-top-melds.mjs');
         const fixture = await readTopMeldFixture();
-        const profile = JSON.parse(await readFile(new URL('../top-meld-profile.local.json', import.meta.url), 'utf8'));
+        const profile = JSON.parse(await readFile(localProfileInput(visionProfileFiles.topMeldFaces), 'utf8'));
         const referenceImage = docs.image.source.sha256 === fixture.screenshot.sha256 ? docs.image : undefined;
         const holdout = await verifyTopMelds(values.video, { profile });
         const handoff = await verifyTopMeldHandoff(docs.video, referenceImage);
@@ -306,7 +307,7 @@ async function main() {
     let revealPath;
     if (docs.video.source.sha256 === SIDE_MELD_SOURCE_SHA256) {
       revealPath = await step('Read face-up information after confirmed results', async () => {
-        const profile = new URL('../revealed-face-profile.local.json', import.meta.url);
+        const profile = localProfileInput(visionProfileFiles.revealedFaces);
         try {
           await access(profile);
         } catch (error) {

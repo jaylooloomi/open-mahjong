@@ -356,7 +356,7 @@ export async function runCli() {
   const { positionals, values } = parseArgs({ allowPositionals: true,
     options: { browser: { type: 'string' }, output: { type: 'string' } } });
   try {
-    if (positionals.length !== 1) throw new Error('Usage: node verify-study-browser.mjs <study-dir> [--browser <executable>] [--output <report.json>]');
+    if (positionals.length !== 1) throw new Error('Usage: node scripts/verify-study-browser.mjs <study-dir> [--browser <executable>] [--output <report.json>]');
     const result = await verifyStudyBrowser(positionals[0], values);
     console.log(JSON.stringify({ ...result, locators: result.locators.length }));
   } catch (error) {

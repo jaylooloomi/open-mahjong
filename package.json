@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "accept": "node acceptance.mjs",
+    "accept": "node scripts/acceptance.mjs",
     "phase2": "node src/phase2/phase2-server.mjs",
     "accept:phase2": "node scripts/phase2-acceptance.mjs",
     "accept:phase2:release": "node scripts/verify-phase2-release.mjs",

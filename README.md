@@ -1,10 +1,10 @@
 # Open Mahjong｜牌局辨識與出牌決策
 
-第一階段已完成附件版面的影像辨識、JSON 快照和回放驗收。第二階段的本機影片里程碑已通過自動驗收，可在播放中看完整出牌比較、拖曳浮窗、看牌旁標註及模擬點牌。 [啟動方式與驗收結果](PHASE2.md#本機播放與驗收)
+第一階段已完成附件版面的影像辨識、JSON 快照和回放驗收。第二階段的本機影片里程碑已通過自動驗收，可在播放中看完整出牌比較、拖曳浮窗、看牌旁標註及模擬點牌。 [啟動方式與驗收結果](docs/PHASE2.md#本機播放與驗收)
 
 ## 專案導覽
 
-從工作目的找入口。根目錄的公開命令會呼叫各目錄的實作，詳細參數與資料格式見後面的說明。
+從工作目的找入口。分析、驗收和維護命令集中在 `scripts/`，詳細參數與資料格式見後面的說明。
 
 | 要做的事 | 入口 |
 | --- | --- |
@@ -13,20 +13,20 @@
 | 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
 | 開啟十六張網頁練習桌 | `npm run simulator`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
-| 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](deliver-round-clip.mjs)、[`export-round-events.mjs`](export-round-events.mjs)、[`render-round-flow.mjs`](render-round-flow.mjs) |
-| 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](catalog-cli.mjs)、[`teach.mjs`](teach.mjs)、[`deliver-study.mjs`](deliver-study.mjs) |
-| 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](build-vision-profile.mjs)、[`acceptance.mjs`](acceptance.mjs)、[`fixtures/`](fixtures/) |
+| 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](scripts/deliver-round-clip.mjs)、[`export-round-events.mjs`](scripts/export-round-events.mjs)、[`render-round-flow.mjs`](scripts/render-round-flow.mjs) |
+| 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](scripts/catalog-cli.mjs)、[`teach.mjs`](scripts/teach.mjs)、[`deliver-study.mjs`](scripts/deliver-study.mjs) |
+| 重建辨識設定及驗收第一階段 | [`build-vision-profile.mjs`](scripts/build-vision-profile.mjs)、[`acceptance.mjs`](scripts/acceptance.mjs)、[`fixtures/`](fixtures/) |
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
-| 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](PHASE2.md#本機播放與驗收) |
-| 依序重跑影片、視窗、疊層與縮放驗收 | `npm run accept:phase2:release -- --help`，詳見[完整驗收命令](PHASE2.md#完整驗收命令) |
-| 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](PHASE2.md#windows-視窗來源) |
-| 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](PHASE2.md#windows-即時面板) |
+| 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](docs/PHASE2.md#本機播放與驗收) |
+| 依序重跑影片、視窗、疊層與縮放驗收 | `npm run accept:phase2:release -- --help`，詳見[完整驗收命令](docs/PHASE2.md#完整驗收命令) |
+| 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](docs/PHASE2.md#windows-視窗來源) |
+| 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](docs/PHASE2.md#windows-即時面板) |
 | 執行版本庫內的測試 | `npm test`，測試位於 [`test/`](test/) |
 | 查閱舊分支整合與模擬器管理方式 | [分支整合紀錄](docs/branch-integration.md) |
 
 ### 目錄結構
 
-根目錄保留專案文件、Git 與 npm 設定、Windows 啟動器，以及 README 和第二階段規格裡的命令入口。細項牌面校準、分析及驗收命令在 `scripts/`，原轉接檔集中於 `scripts/legacy/`。若以前從根目錄執行個別校準指令（例如 `node build-top-meld-profile.mjs`），改用 `node scripts/build-top-meld-profile.mjs`，參數相同。
+根目錄保留專案文件、Git 與 npm 設定、Windows 啟動器，以及供封存牌局重跑用的 `cli.mjs`。原命令轉接檔集中在 [`scripts/legacy/`](scripts/legacy/README.md)。原先從根目錄執行的其他 Node 命令，現在使用 `scripts/` 內的同名指令。既有 npm 指令名稱照常使用。
 
 ```text
 open-mahjong/
@@ -52,7 +52,7 @@ open-mahjong/
 - `npm test` 及兩階段驗收從 `test/` 收集測試。新增命令時，把實作放進 `scripts/`，瀏覽器資源透過第二階段服務的資源清單發佈。
 - 掃描快取依實際引擎模組的相對路徑與內容雜湊辨識版本。封存剪片可指定原有引擎工作目錄及 Git 提交。新剪片和舊回放均可照來源時間及幀號定位。
 
-`doc/`、`output/`、`.tmp/` 及辨識器的本機設定繼續由 `.gitignore` 管理。提交只包含來源程式、規格、測試及可公開的小型範例。 [忽略規則](.gitignore)
+`doc/` 存放本機來源，`output/` 存放交付和備份，`.tmp/profiles/` 存放從畫面建立的本機辨識校準檔。舊版若已把校準檔放在根目錄，程式在新位置缺檔時仍會讀取舊檔。這些本機資料由 Git 忽略。 [忽略規則](.gitignore)
 
 ## 目標與邊界
 第一階段用本機截圖與錄影驗證可回查的事件流。第二階段的產品目標是依可見牌桌與使用者選定的策略提供即時出牌決策。第一個整合里程碑以本機影片模擬《神來也麻將》的 Canvas，包含建議模式與由使用者控制的模擬代點。
@@ -65,7 +65,7 @@ open-mahjong/
 
 ## 分階段交付
 1. 離線牌局狀態辨識：先從自建或授權的截圖辨識牌局狀態，再將已結束的錄影整理成可核對、可更正的 JSON 狀態快照時間序列。
-2. 即時出牌決策。延續已驗證的影像事件流，以編譯後的策略規則包評估候選牌。影片模擬驗收開局與中途加入，Windows 即時面板也已用本機受控 Canvas 驗收。 [驗收結果與正式牌桌後續項目](PHASE2.md)
+2. 即時出牌決策。延續已驗證的影像事件流，以編譯後的策略規則包評估候選牌。影片模擬驗收開局與中途加入，Windows 即時面板也已用本機受控 Canvas 驗收。 [驗收結果與正式牌桌後續項目](docs/PHASE2.md)
 
 ## 驗收草案
 - 十份合成教材可匯入，重開後結果一致。
@@ -115,11 +115,11 @@ npm test
 node cli.mjs image "<截圖路徑>" --output output/image.json --report output/image-report.json
 node cli.mjs video "<影片路徑>" --output output/video.json --report output/video-report.json
 node cli.mjs validate output/video.json
-node audit-rounds.mjs output/video.json output/round-audit.json
-node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
+node scripts/audit-rounds.mjs output/video.json output/round-audit.json
+node scripts/acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 ```
 
-辨識器目前支援附件所示的牌桌版面。可用 `node build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。左右家的第二組副露可各記三個有畫面證據的位置，完整組數與疊牌仍可能未知。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。對家與兩側的花牌張數以原生版面驗證到三張，側家的牌名因原片字形過小而保留未知。
+辨識器目前支援附件所示的牌桌版面。可用 `node scripts/build-vision-profile.mjs "<經授權的參考影片>"` 從參考時間與區域重建本機辨識設定。設定與原始素材由 Git 忽略。對家和側家的可讀副露牌面另存證據欄位。左右家的第二組副露可各記三個有畫面證據的位置，完整組數與疊牌仍可能未知。底家明確露出疊牌時，快照記錄四個位置，並標記被遮住的位置。對家與兩側的花牌張數以原生版面驗證到三張，側家的牌名因原片字形過小而保留未知。
 
 結算快照保留畫面顯示的「當手贏得」「共得神幣」「總台數」、胡牌角色、各座位帶正負號的增減，以及最多四列可見的台數明細。項目名稱與台數各自保留未知，空白增減也保留未知。這些頁面資料可用來源時間、幀號及畫面座標回查。
 
@@ -129,8 +129,8 @@ node acceptance.mjs --image "<截圖路徑>" --video "<影片路徑>"
 已保存的整片輸出可用同一支來源影片重跑開局與未確認終局附近的影格。程式會驗證影片雜湊、保留原始時間戳與幀序，並另存重跑區段。參考標註可以直接對新舊輸出重驗。
 
 ```powershell
-node refine-video.mjs output/video.json "<影片路徑>" output/video-refined.json output/replay-report.json
-node evaluate-references.mjs output/image.json output/video-refined.json output/reference-report.json
+node scripts/refine-video.mjs output/video.json "<影片路徑>" output/video-refined.json output/replay-report.json
+node scripts/evaluate-references.mjs output/image.json output/video-refined.json output/reference-report.json
 ```
 
 
@@ -145,15 +145,15 @@ node evaluate-references.mjs output/image.json output/video-refined.json output/
 指定 `--recognition-commit <完整 Git 雜湊>` 時，程式會在辨識前後核對該工作目錄和追蹤檔案，並將執行版本、短片及辨識輸出的雜湊寫入 `engine-verification.json`。可用 `--git <執行檔>` 指定本機 Git。
 
 ```powershell
-node deliver-round-clip.mjs --original "<原影片>" --reference-dir "<已封存的原影片交付目錄>" --round round-1 --output output/round-1
-node render-round-flow.mjs output/round-1/events.json output/round-1/round.mp4 output/round-1/review-copy.html
+node scripts/deliver-round-clip.mjs --original "<原影片>" --reference-dir "<已封存的原影片交付目錄>" --round round-1 --output output/round-1
+node scripts/render-round-flow.mjs output/round-1/events.json output/round-1/round.mp4 output/round-1/review-copy.html
 ```
 
 `export-round-events.mjs` 從影片快照中匯出指定局的畫面觀察。事件包含首捨和結束、可辨的出牌動畫、牌河與副露變化、剩餘牌數、倒數、座位提示、畫面缺口及局後結算。快照保留每一筆事件的來源及完整狀態。剪輯有原片起點時，可提供原片起點的時間和幀序號，讓每筆事件同時定位短片與原片。
 
 ```powershell
-node export-round-events.mjs output/clip-snapshots.json output/events.json --round round-1 --source-offset-ms <毫秒> --source-offset-frame <起始幀>
-node verify-round-clip.mjs --original "<原影片>" --clip "<剪輯>" --snapshots output/clip-snapshots.json --analysis output/clip-analysis.json --reference-dir "<已封存的原影片交付目錄>" --round round-1 --first-frame <起始幀> --end-frame <第一張未收入的幀> --events output/events.json --output output/clip-validation.json
+node scripts/export-round-events.mjs output/clip-snapshots.json output/events.json --round round-1 --source-offset-ms <毫秒> --source-offset-frame <起始幀>
+node scripts/verify-round-clip.mjs --original "<原影片>" --clip "<剪輯>" --snapshots output/clip-snapshots.json --analysis output/clip-analysis.json --reference-dir "<已封存的原影片交付目錄>" --round round-1 --first-frame <起始幀> --end-frame <第一張未收入的幀> --events output/events.json --output output/clip-validation.json
 ```
 
 剪輯驗證會逐幀核對兩份影片的播放時間，並比對封存資料中的首捨、終局及可用的結算欄位。影格序號從 0 開始。
@@ -169,11 +169,11 @@ node verify-round-clip.mjs --original "<原影片>" --clip "<剪輯>" --snapshot
 ```
 
 ```powershell
-node catalog-cli.mjs output/library.sqlite import output/video.json
-node catalog-cli.mjs output/library.sqlite list
-node catalog-cli.mjs output/library.sqlite correct <紀錄ID> output/correction.json
-node catalog-cli.mjs output/library.sqlite backup output/library-backup.sqlite
-node catalog-cli.mjs output/library-restored.sqlite restore output/library-backup.sqlite
+node scripts/catalog-cli.mjs output/library.sqlite import output/video.json
+node scripts/catalog-cli.mjs output/library.sqlite list
+node scripts/catalog-cli.mjs output/library.sqlite correct <紀錄ID> output/correction.json
+node scripts/catalog-cli.mjs output/library.sqlite backup output/library-backup.sqlite
+node scripts/catalog-cli.mjs output/library-restored.sqlite restore output/library-backup.sqlite
 ```
 
 ### 既有的離線教學與復盤工具
@@ -183,9 +183,9 @@ node catalog-cli.mjs output/library-restored.sqlite restore output/library-backu
 合成練習涵蓋雙頭、站壁（邊張）以及畫面只露出部分選用手牌的情況。策略教材的推論依賴當時的可見資訊與玩家選擇。影片練習保留可回查的畫面事實，未露出的手牌與玩家意圖維持未知。
 
 ```powershell
-node teach.mjs practice output/practice.json
-node teach.mjs generate output/generated-practice.json 20261129 30
-node teach.mjs review output/video.json output/review.json
+node scripts/teach.mjs practice output/practice.json
+node scripts/teach.mjs generate output/generated-practice.json 20261129 30
+node scripts/teach.mjs review output/video.json output/review.json
 ```
 
 本機復盤頁可以按局定位首張捨牌、終局、可見牌組與原片結算。程式會核對影片雜湊，輸出 HTML 使用本機影片、可用鍵盤操作。HTML 與來源影片需保留相對路徑。
@@ -195,28 +195,28 @@ node teach.mjs review output/video.json output/review.json
 還原或更正教材庫後，可用同一支來源影片和指定紀錄重建復盤頁。預設使用目前資料，可加 `--original` 對照匯入時的版本。若有同一來源的終局亮牌資料，可用 `--reveals <檔案>` 一起載入。
 
 ```powershell
-node catalog-study.mjs output/library-restored.sqlite <紀錄 ID> "<原影片>" --output output/catalog-study
-node verify-study-browser.mjs output/catalog-study
+node scripts/catalog-study.mjs output/library-restored.sqlite <紀錄 ID> "<原影片>" --output output/catalog-study
+node scripts/verify-study-browser.mjs output/catalog-study
 ```
 
 ```powershell
-node deliver-study.mjs
+node scripts/deliver-study.mjs
 ```
 
 當 `doc` 裡各有一份圖片和影片時，程式會自動選用。其他情況可用 `--image` 和 `--video` 指定來源。這個命令會跑逐幀掃描、參考標註比對、局次稽核、必要區段的重驗、SQLite 備份還原及離線頁生成。可用 `--scan-dir` 指定有 `scan-receipt.json` 的逐幀掃描。自動沿用與手動指定都會核對來源、解碼環境、辨識設定和掃描檔案的雜湊。每次輸出到新的交付目錄，加上 `--fresh` 可強制重掃。欄位覆蓋率按可見牌桌時間統計，另有標註樣本的辨識比對。
 
-`node deliver-study.mjs --browser-check` 會用已安裝的 Chrome 或 Edge 核對本機影片、各局跳轉、鍵盤答題和小螢幕版面，再把檢查結果封存。可用 `--browser <執行檔>` 指定瀏覽器，或對已有的交付執行 `node verify-study-browser.mjs <交付目錄>`。
+`node scripts/deliver-study.mjs --browser-check` 會用已安裝的 Chrome 或 Edge 核對本機影片、各局跳轉、鍵盤答題和小螢幕版面，再把檢查結果封存。可用 `--browser <執行檔>` 指定瀏覽器，或對已有的交付執行 `node scripts/verify-study-browser.mjs <交付目錄>`。
 
 
-`delivery-report.json` 記錄內容驗收。程式建立雜湊清單後，會以獨立驗證程式重新核對內容、來源檔和還原庫，最後將結果寫入 `execution-status.json`。請以結束碼及這份收據的 `passed` 判讀整次交付。可用 `node verify-delivery.mjs verify <交付目錄> --image <原截圖> --video <原影片>` 再驗一次。
+`delivery-report.json` 記錄內容驗收。程式建立雜湊清單後，會以獨立驗證程式重新核對內容、來源檔和還原庫，最後將結果寫入 `execution-status.json`。請以結束碼及這份收據的 `passed` 判讀整次交付。可用 `node scripts/verify-delivery.mjs verify <交付目錄> --image <原截圖> --video <原影片>` 再驗一次。
 
 附帶影片有逐局回看的開局更正。程式核對原影片雜湊，確認更正影格和相鄰前一幀都能解碼，再將更正寫入交付快照。`opening-review-report.json` 記錄原辨識與更正的位置、畫面座標及原始掃描目錄。
 
 可從同一支原影片匯出每局首張捨牌與終局的精確畫格。`--reveals` 可加匯每局最早確認的亮牌畫格，`--opening-review` 可加匯更正影格的前一幀。清單記錄原始幀序、時間戳與 PNG 雜湊。
 
 ```powershell
-node export-round-evidence.mjs --input output/video.json --video "<影片路徑>" --output output/round-evidence
-node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --video "<原影片>" --reveals "<交付目錄>/post-round-reveals.json" --opening-review "<交付目錄>/opening-review-report.json" --output output/round-evidence-with-review
+node scripts/export-round-evidence.mjs --input output/video.json --video "<影片路徑>" --output output/round-evidence
+node scripts/export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --video "<原影片>" --reveals "<交付目錄>/post-round-reveals.json" --opening-review "<交付目錄>/opening-review-report.json" --output output/round-evidence-with-review
 ```
 
 
@@ -224,7 +224,7 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 - 聚焦非下注自建教學及賽後復盤的規則解說、教材一致性、可理解性及可重現驗收。
 - 以獨立審查減少重複人工工作；來源不足或不一致時明確揭露。
 
-整合驗收使用本機影片、合成局面及受控 Chrome Canvas。各項使用情境和正式網頁牌桌的後續範圍見[第二階段規格與驗收](PHASE2.md)。
+整合驗收使用本機影片、合成局面及受控 Chrome Canvas。各項使用情境和正式網頁牌桌的後續範圍見[第二階段規格與驗收](docs/PHASE2.md)。
 ## 本機十六張練習桌
 
 在 Open Mahjong 根目錄執行 `npm run simulator`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。原本的 `node scripts/serve-majiang-taiwan-fixture.mjs` 指令也能使用。
@@ -255,4 +255,4 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 
 勾選頁尾「Open Mahjong 自動出牌（不移動滑鼠）」後，本機練習桌把可見牌面送給出牌策略，收到建議後只啟動當下那個可打的手牌按鈕。叫牌、胡牌和換局由玩家決定。Windows 視窗擷取另走像素辨識及視窗訊息輸入。
 
-每個分頁的事件按序寫入 `output/local-table-logs/<session>.ndjson`。可依 `round`、`turn`、`seq` 對照操作、叫牌回覆、實際捨牌、結算、錯誤及心跳的等待原因。原版靜態伺服器上的新版頁面也可用頁尾的「下載本機牌局日誌」匯出最近三個分頁工作階段各最多 2,000 筆。自動驗收使用 `node scripts/verify-local-table-log.mjs <日誌路徑>`；加上 `--cursor <取樣檔>` 可核對出牌時段的實體游標。取樣指令為 `scripts/sample-windows-cursor.ps1 -OutputPath <檔案> -Seconds 60`。 [驗收與測試說明](PHASE2.md#本機網頁練習桌驗收)
+每個分頁的事件按序寫入 `output/local-table-logs/<session>.ndjson`。可依 `round`、`turn`、`seq` 對照操作、叫牌回覆、實際捨牌、結算、錯誤及心跳的等待原因。原版靜態伺服器上的新版頁面也可用頁尾的「下載本機牌局日誌」匯出最近三個分頁工作階段各最多 2,000 筆。自動驗收使用 `node scripts/verify-local-table-log.mjs <日誌路徑>`；加上 `--cursor <取樣檔>` 可核對出牌時段的實體游標。取樣指令為 `scripts/sample-windows-cursor.ps1 -OutputPath <檔案> -Seconds 60`。 [驗收與測試說明](docs/PHASE2.md#本機網頁練習桌驗收)

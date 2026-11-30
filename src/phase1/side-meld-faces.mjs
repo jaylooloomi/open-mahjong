@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { localProfileInput, visionProfileFiles } from '../shared/local-vision-profiles.mjs';
 
 const WIDTH = 24;
 const HEIGHT = 34;
@@ -24,7 +25,7 @@ function loadFaceProfiles() {
   const bySeat = new Map([...locations.keys()].map(position => [position, [[], [], []]]));
   let profile;
   try {
-    profile = JSON.parse(readFileSync(new URL('../../side-face-profile.local.json', import.meta.url), 'utf8'));
+    profile = JSON.parse(readFileSync(localProfileInput(visionProfileFiles.sideMeldFaces), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') {
       faceProfiles = bySeat;
