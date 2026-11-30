@@ -9,7 +9,14 @@ export const windowsRegionReselectionRequired = 'capture-region-reselection-requ
 const validInteger = value => Number.isSafeInteger(value) && value >= 0;
 const validLayoutValue = (value, limit) => validInteger(value) && value > 0 && value <= limit;
 const unavailable = reason => ({ performed: false, reason });
-const journalResult = (result, intentId, inputStatus) => intentId === undefined ? result : { ...result, intentId, inputStatus };
+const validEvidenceId = value => typeof value === 'string' && value.length > 0;
+const practiceControlNames = new Set([
+  'open-table', 'start', 'pass', 'chi', 'peng', 'kong', 'hu', 'ting', 'cancel-ting', 'chi-option', 'back', 'next-round',
+]);
+function clickResult(result, intentId, inputStatus, stepScoped) {
+  if (intentId !== undefined) return { ...result, intentId, inputStatus };
+  return stepScoped ? { ...result, inputStatus } : result;
+}
 function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
 }
@@ -92,7 +99,7 @@ export function openWindowsWindowWorker() {
 
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
 export function createWindowsWindowSource({ handle, region, processId = 0, layout,
-  now = () => performance.now(), worker, recordActionIntent } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, practiceControls = false } = {}) {
   if (!isWindowsWindowHandle(handle) || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
@@ -110,7 +117,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     layout = { clientWidth: layout.clientWidth, clientHeight: layout.clientHeight, dpi: layout.dpi };
   }
   const transport = worker ?? openWindowsWindowWorker();
-  const usedTurns = new Set();
+  const usedActions = new Set();
   let sequence = 0;
   let live;
   let auto = false;
@@ -141,6 +148,89 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
 
   async function waitForOverlayRequest() {
     while (pending) await pending.catch(() => {});
+  }
+
+  async function clickAt(frame, controlClick, {
+    runId, matchId, roundId, turnId, stepId, bounds, tile, control, deadlineAtMs,
+    clickMode: suppliedClickMode,
+  } = {}) {
+    if (requiresReselection) return unavailable(windowsRegionReselectionRequired);
+    if (controlClick && practiceControls !== true) return unavailable('practice-controls-disabled');
+    if (!auto) return unavailable('automation-off');
+    if (live?.frame !== frame || !frame?.geometry.foreground) return unavailable('frame-not-current');
+    const stepScoped = controlClick || (practiceControls === true && stepId !== undefined);
+    const defaultClickMode = stepScoped ? 'window' : 'pointer';
+    const clickMode = suppliedClickMode === undefined ? defaultClickMode : suppliedClickMode;
+    if (clickMode !== 'window' && (stepScoped || clickMode !== 'pointer')) return unavailable('invalid-click-mode');
+    const evidenceIds = [runId, matchId, roundId, turnId];
+    if (stepScoped) evidenceIds.push(stepId);
+    if (!evidenceIds.every(validEvidenceId) || !Array.isArray(bounds) || bounds.length !== 4 ||
+        !bounds.every(validInteger) || (controlClick ? !practiceControlNames.has(control) : !validEvidenceId(tile))) {
+      return unavailable(controlClick ? 'missing-control-evidence' : 'missing-tile-evidence');
+    }
+    const [x, y, w, h] = bounds;
+    if (w === 0 || h === 0 || x + w > frame.width || y + h > frame.height)
+      return unavailable(controlClick ? 'invalid-control-bounds' : 'invalid-tile-bounds');
+    const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
+    if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
+    const key = JSON.stringify(evidenceIds);
+    if (usedActions.has(key)) return unavailable('already-clicked');
+    if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
+    const selection = live;
+    const epoch = generation;
+    await Promise.resolve();
+    if (!auto || epoch !== generation || selection !== live) return unavailable('cancelled');
+    if (now() >= cutoff) return unavailable('click-deadline-passed');
+    if (usedActions.has(key)) return unavailable('already-clicked');
+    if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
+    usedActions.add(key);
+    lastAttemptedFrame = frame;
+    let intentId;
+    const windowMode = clickMode === 'window' ? { clickMode } : {};
+    const actionEvidence = { runId, matchId, roundId, turnId, ...windowMode,
+      ...(stepScoped && { stepId }), ...(controlClick ? { control } : { tile }) };
+    try {
+      const command = {
+        op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
+        ...windowMode,
+        x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
+        digest: frameDigest(selection),
+        until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
+      };
+      if (recordActionIntent) {
+        const correlation = randomUUID();
+        const { left, top } = frame.geometry;
+        try {
+          await recordActionIntent({
+            intentId: correlation, ...actionEvidence, frameIndex: frame.frameIndex,
+            window: { handle, processId, region: { ...rectangle }, geometryVersion: command.version },
+            bounds: [x, y, w, h], clientPoint: { x: command.x, y: command.y },
+            screenPoint: Number.isSafeInteger(left) && Number.isSafeInteger(top)
+              ? { x: left + command.x, y: top + command.y } : null,
+            rgbSha256Base64: command.digest, untilTickMs: command.until,
+          });
+        } catch {
+          usedActions.delete(key);
+          return unavailable('action-journal-unavailable');
+        }
+        intentId = correlation;
+        const refusal = !auto || epoch !== generation || selection !== live ? 'cancelled'
+          : now() >= cutoff ? 'click-deadline-passed' : null;
+        if (refusal !== null) {
+          usedActions.delete(key);
+          return clickResult(unavailable(refusal), intentId, 'refused', stepScoped);
+        }
+      }
+      const result = await request(command);
+      return clickResult({ performed: true, ...actionEvidence, frameIndex: frame.frameIndex,
+        geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs },
+      intentId, 'sent', stepScoped);
+    } catch (error) {
+      // A new frame is required after a known refusal. Uncertain input still consumes the action.
+      const refused = refusedBeforeInput.has(error.message);
+      if (refused) usedActions.delete(key);
+      return clickResult(unavailable(error.message), intentId, refused ? 'refused' : 'unconfirmed', stepScoped);
+    }
   }
 
   return Object.freeze({
@@ -214,74 +304,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       auto = !closed && !requiresReselection && enabled === true;
       generation++;
     },
-    async click(frame, { runId, matchId, roundId, turnId, bounds, tile, deadlineAtMs, clickMode = 'pointer' } = {}) {
-      if (requiresReselection) return unavailable(windowsRegionReselectionRequired);
-      if (!auto) return unavailable('automation-off');
-      if (live?.frame !== frame || !frame?.geometry.foreground) return unavailable('frame-not-current');
-      if (clickMode !== 'pointer' && clickMode !== 'window') return unavailable('invalid-click-mode');
-      if (![runId, matchId, roundId, turnId, tile].every(value => typeof value === 'string' && value.length > 0) ||
-          !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(validInteger)) return unavailable('missing-tile-evidence');
-      const [x, y, w, h] = bounds;
-      if (w === 0 || h === 0 || x + w > frame.width || y + h > frame.height) return unavailable('invalid-tile-bounds');
-      const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
-      if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
-      const key = JSON.stringify([runId, matchId, roundId, turnId]);
-      if (usedTurns.has(key)) return unavailable('already-clicked');
-      if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
-      const selection = live;
-      const epoch = generation;
-      await Promise.resolve();
-      if (!auto || epoch !== generation || selection !== live) return unavailable('cancelled');
-      if (now() >= cutoff) return unavailable('click-deadline-passed');
-      if (usedTurns.has(key)) return unavailable('already-clicked');
-      if (frame === lastAttemptedFrame) return unavailable('new-frame-required');
-      usedTurns.add(key);
-      lastAttemptedFrame = frame;
-      let intentId;
-      const windowMode = clickMode === 'window' ? { clickMode } : {};
-      try {
-        const command = {
-          op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
-          ...windowMode,
-          x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
-          digest: frameDigest(selection),
-          until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
-        };
-        if (recordActionIntent) {
-          const correlation = randomUUID();
-          const { left, top } = frame.geometry;
-          try {
-            await recordActionIntent({
-              intentId: correlation, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
-              ...windowMode,
-              window: { handle, processId, region: { ...rectangle }, geometryVersion: command.version },
-              bounds: [x, y, w, h], clientPoint: { x: command.x, y: command.y },
-              screenPoint: Number.isSafeInteger(left) && Number.isSafeInteger(top)
-                ? { x: left + command.x, y: top + command.y } : null,
-              rgbSha256Base64: command.digest, untilTickMs: command.until,
-            });
-          } catch {
-            usedTurns.delete(key);
-            return unavailable('action-journal-unavailable');
-          }
-          intentId = correlation;
-          const refusal = !auto || epoch !== generation || selection !== live ? 'cancelled'
-            : now() >= cutoff ? 'click-deadline-passed' : null;
-          if (refusal !== null) {
-            usedTurns.delete(key);
-            return journalResult(unavailable(refusal), intentId, 'refused');
-          }
-        }
-        const result = await request(command);
-        return journalResult({ performed: true, runId, matchId, roundId, turnId, tile, frameIndex: frame.frameIndex,
-          geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs, ...windowMode },
-        intentId, 'sent');
-      } catch (error) {
-        // Another frame is required. Keep the turn consumed for every uncertain transport result.
-        const refused = refusedBeforeInput.has(error.message);
-        if (refused) usedTurns.delete(key);
-        return journalResult(unavailable(error.message), intentId, refused ? 'refused' : 'unconfirmed');
-      }
+    click(frame, action) {
+      return clickAt(frame, false, action);
+    },
+    clickControl(frame, action) {
+      return clickAt(frame, true, action);
     },
     close() {
       closed = true;
