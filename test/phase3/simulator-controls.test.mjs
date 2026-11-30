@@ -86,6 +86,36 @@ test('a near-identical rendered button with an obscured hit area has no usable c
   assert.equal(locateSimulatorControls(frame).controls.some(control => control.clickPoint), false);
 });
 
+test('color and bounds without the action label cannot become a usable click', () => {
+  const frame = recoverFrame(cases.get('start'));
+  const { bounds } = locateSimulatorControls(frame).controls[0];
+  for (let y = bounds.y + 5; y < bounds.y + bounds.height - 5; y++) {
+    for (let x = bounds.x + 5; x < bounds.x + bounds.width - 5; x++) {
+      const at = 3 * (y * frame.width + x);
+      frame.rgb[at] = 249;
+      frame.rgb[at + 1] = 231;
+      frame.rgb[at + 2] = 190;
+    }
+  }
+  assert.equal(locateSimulatorControls(frame).controls.some(control => control.clickPoint), false);
+});
+
+test('a misplaced glyph on a correctly positioned claim rectangle cannot produce a click', () => {
+  const frame = recoverFrame(cases.get('kong-peng'));
+  const { controls } = locateSimulatorControls(frame);
+  const peng = controls.find(control => control.action === 'peng').bounds;
+  const pass = controls.find(control => control.action === 'pass').bounds;
+  for (let row = 4; row < peng.height - 4; row++) {
+    const from = 3 * ((pass.y + row) * frame.width + pass.x + 4);
+    const to = 3 * ((peng.y + row) * frame.width + peng.x + 4);
+    frame.rgb.copy(frame.rgb, to, from, from + 3 * (peng.width - 8));
+  }
+  const result = locateSimulatorControls(frame);
+  assert.equal(result.family, 'claim');
+  assert.equal(result.controls[1].clickPoint, null);
+  assert.equal(result.controls.filter(control => control.action === 'pass').length, 1);
+});
+
 test('refuses arbitrary frames and supplied bounds outside the capture', () => {
   assert.deepEqual(locateSimulatorControls({ width: 800, height: 800, rgb: Buffer.alloc(800 * 800 * 3) }),
     { family: 'unknown', board: null, controls: [] });
