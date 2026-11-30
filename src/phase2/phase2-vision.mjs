@@ -7,6 +7,7 @@ const riverHoldMs = 150;
 const mergeWindowMs = 3000;
 const animationBlinkMs = 180;
 const directDrawEvidenceMs = 400;
+const maxVisibleRiverIntervalMs = 650;
 const marker = value => typeof value === 'string' && face.test(value) ? value : null;
 
 function validRect(bounds, geometry) {
@@ -49,6 +50,7 @@ function hasOptionalReadyPrompt(prompt, call) {
 function ownTurnSignal(state, observation, geometry, call) {
   if (state.observation !== 'table' || observation.signals?.gap) return { canDiscard: null, candidateSlots: null };
   if (positions.includes(state.activeSeat) && state.activeSeat !== 'bottom') return { canDiscard: false, candidateSlots: null };
+  if (observation.signals?.discardEligibilityUnknown) return { canDiscard: null, candidateSlots: null };
   const advisoryOnly = state.actionPrompts?.visible === true;
   if (state.discardAnimation?.position === 'bottom' || advisoryOnly &&
       (!Number.isSafeInteger(state.countdownSeconds) || state.countdownSeconds <= 0 || !hasOptionalReadyPrompt(state.actionPrompts, call))) {
@@ -71,7 +73,7 @@ function createRound(number, discardHistoryComplete) {
   return {
     id: `round-${number}`, turnNumber: 0, turn: null, nextDiscard: 1, timeline: [],
     discardHistoryComplete,
-    rivers: positions.map(() => ({ last: null, candidate: null, pending: [], melds: null })),
+    rivers: positions.map(() => ({ last: null, candidate: null, pending: [], melds: null, visible: null })),
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
     ownMeldCount: null, ownCall: null,
     result: null, settled: false,
@@ -253,6 +255,60 @@ function updateRivers(round, state, current, emit) {
   }
 }
 
+function updateVisibleRivers(round, lanes, current, geometryVersion, emit) {
+  const now = current.source.timeMs;
+  const additions = [];
+  for (const [index, position] of positions.entries()) {
+    const river = round.rivers[index];
+    const lane = lanes[position];
+    if (!Array.isArray(lane)) { river.visible = null; continue; }
+    let previous = river.visible;
+    if (!previous || previous.version !== geometryVersion || now - previous.timeMs > maxVisibleRiverIntervalMs ||
+        previous.slots.length !== lane.length) {
+      previous = { version: geometryVersion, timeMs: now, slots: lane.map(() => ({ stable: null, lastSeenMs: null,
+        pending: null, everOccupied: false })) };
+    }
+    const stablePrefix = lane.map((slot, slotIndex) => !slot.empty && (slot.present === true || marker(slot.tile) !== null) &&
+      ![null, 'empty'].includes(previous.slots[slotIndex].stable));
+    for (const [slotIndex, slot] of lane.entries()) {
+      const tile = marker(slot.tile);
+      const value = slot.empty ? 'empty' : tile ?? (slot.present === true ? 'present' : null);
+      const entry = previous.slots[slotIndex];
+      if (value === null) { entry.pending = null; continue; }
+      if (entry.stable === value) {
+        entry.lastSeenMs = now;
+        entry.pending = null;
+        continue;
+      }
+      if (entry.pending?.value !== value) {
+        entry.pending = { value, root: current };
+        continue;
+      }
+      if (now - entry.pending.root.source.timeMs < riverHoldMs) continue;
+      const root = entry.pending.root;
+      if (tile !== null && !entry.everOccupied && entry.stable === 'empty' &&
+          root.source.timeMs - entry.lastSeenMs <= maxVisibleRiverIntervalMs &&
+          stablePrefix.slice(0, slotIndex).every(Boolean)) {
+        additions.push({ position, tile, root });
+      }
+      entry.everOccupied ||= value !== 'empty';
+      entry.stable = value;
+      entry.lastSeenMs = now;
+      entry.pending = null;
+    }
+    previous.timeMs = now;
+    river.visible = previous;
+  }
+  additions.sort((left, right) => left.root.source.timeMs - right.root.source.timeMs);
+  for (const { position, tile, root } of additions) {
+    const id = `${round.id}/discard-${round.nextDiscard++}`;
+    const latest = round.timeline.at(-1);
+    const ordering = additions.length === 1 && (!latest || latest.source.timeMs < root.source.timeMs) ? 'observed' : 'unknown';
+    round.timeline.push({ id, position, tile, source: root.source, ordering, turnId: null });
+    emit('discard', { discard: { id, position, tile, evidence: 'river', ordering } }, root);
+  }
+}
+
 function settlementIn(round, state) {
   const outcome = ['win', 'draw'].includes(state.settlement?.outcome) ? state.settlement.outcome : null;
   if (!outcome) return null;
@@ -330,7 +386,10 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     gap = blocked;
     if (round && blocked && !round.settled) {
       round.discardHistoryComplete = false;
-      for (const river of round.rivers) river.candidate = null;
+      for (const river of round.rivers) {
+        river.candidate = null;
+        river.visible = null;
+      }
       round.ownMeldCount = null;
       round.ownCall = null;
     }
@@ -346,6 +405,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     if (round && board && !round.settled && !fresh) {
       noteAnimation(round, observation, current, emit);
       updateRivers(round, state, current, emit);
+      if (observation.signals?.visibleRiverSlots) updateVisibleRivers(round, observation.signals.visibleRiverSlots,
+        current, geometry.version, emit);
       noteOwnCall(round, observation, geometry, source.timeMs);
     }
 

@@ -78,6 +78,35 @@ test('later identification and river confirmation share the initial discard iden
   assert.equal(confirmed.availableAtMs, 570);
 });
 
+test('a desktop river emits only a witnessed append, with unknown history and no native turn inferred from the wind badge', () => {
+  const engine = createPhaseTwoVision(context);
+  const empty = { empty: true, tile: null };
+  const occupied = { empty: false, present: true, tile: null };
+  const incoming = { empty: false, present: true, tile: '9p' };
+  const hidden = { empty: false, tile: null };
+  function take(time, slots, observation = 'table') {
+    const input = sample(time, { observation, activeSeat: 'bottom', rows: [null, null, null, null], countdownSeconds: null });
+    input.observation.signals = { discardEligibilityUnknown: true, visibleRiverSlots: { right: slots } };
+    return engine.push(input);
+  }
+  assert.equal(take(10, [occupied, empty]).at(-1).turn.canDiscard, null);
+  assert.equal(take(160, [occupied, empty]).at(-1).state.discardHistoryComplete, false);
+  assert.equal(take(360, [occupied, incoming]).some(message => message.type === 'discard'), false);
+  const confirmation = take(520, [occupied, incoming]);
+  const discard = confirmation.find(message => message.type === 'discard');
+  assert.deepEqual(discard.discard, { id: 'round-1/discard-1', position: 'right', tile: '9p', evidence: 'river', ordering: 'observed' });
+  assert.equal(discard.source.timeMs, 360);
+  assert.equal(discard.availableAtMs, 540);
+  assert.equal(confirmation.at(-1).state.discardHistoryComplete, false);
+  take(690, [hidden, empty]);
+  take(850, [hidden, empty]);
+  assert.equal(take(1040, [hidden, incoming]).some(message => message.type === 'discard'), false);
+  assert.equal(take(1210, [hidden, incoming]).some(message => message.type === 'discard'), false);
+  take(1370, [], 'unknown');
+  take(1550, [occupied, incoming]);
+  assert.equal(take(1730, [occupied, incoming]).some(message => message.type === 'discard'), false);
+});
+
 test('late settlement evidence shares its identity and unresolved gaps invalidate eligibility', () => {
   const engine = createPhaseTwoVision(context);
   const initial = engine.push(sample(50, { activeSeat: 'bottom' }));

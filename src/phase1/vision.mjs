@@ -213,6 +213,16 @@ function match(shape, templates, threshold, minGap) {
   return best && best.error <= threshold && second - best.error >= minGap ? best.label : null;
 }
 
+export function matchGamesofaDesktopTile(frame, glyphBounds) {
+  return match(describe(frame, glyphBounds, 'tile'), liveHandTiles, 0.2, 0.035);
+}
+
+export function matchGamesofaDesktopDigit(frame, glyphBounds) {
+  return match(describe(frame, glyphBounds, 'yellow'), digits, 0.18, 0.035);
+}
+
+export const hasGamesofaDesktopTileTemplates = () => liveHandTiles.length > 0;
+
 function tileGlyph(frame, x, y, width, height, exact = false) {
   if (!tiles.length) return null;
   const xMargin = Math.round(width * 0.09);

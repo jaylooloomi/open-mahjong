@@ -1,4 +1,5 @@
 import { mountOpponentSeatOverlay, mountOpponentWaitsPanel } from '../phase2/phase2-opponent-waits-panel.mjs';
+import { captureBlockLabel, mountLiveEventStream } from './live-events.mjs';
 
 const $ = id => document.getElementById(id);
 const unknown = '未知';
@@ -12,12 +13,6 @@ const seatEvidence = {
   'visible-non-wait': '候選牌未列在可確認的牌形等待',
   'visible-blocked-shape': '可見牌數排除成牌形狀',
   'declared-and-compatible-shape': '有宣告，且可見牌數無法排除牌形', 'reading-discard': '牌河可見同牌',
-};
-const blockedReasons = {
-  'window-identity-changed': '找不到選定的視窗', 'window-hidden-or-minimized': '視窗已隱藏或最小化',
-  'capture-region-reselection-required': '視窗大小或顯示比例已變，請重新框選。',
-  'capture-region-occluded': '擷取範圍被其他視窗蓋住', 'capture-region-not-on-one-monitor': '擷取範圍移出單一螢幕',
-  'capture-region-outside-client': '擷取範圍超出視窗', 'capture-geometry-changed': '擷取中視窗位置改變',
 };
 const refusedReasons = {
   'already-clicked': '此回合已點擊一次。', 'click-deadline-passed': '候選畫面已過期，等待新影格。',
@@ -43,6 +38,8 @@ const waitHost = globalThis.document?.getElementById('opponent-waits');
 const waitPanel = waitHost ? mountOpponentWaitsPanel(waitHost, { formatTile: tileText }) : null;
 const seatOverlay = globalThis.document?.getElementById('opponent-seat-overlay');
 const setSeatOverlay = seatOverlay ? mountOpponentSeatOverlay(seatOverlay, { formatTile: tileText }) : null;
+const eventHost = globalThis.document?.getElementById('live-events');
+const eventStream = eventHost ? mountLiveEventStream(eventHost, { formatTile: tileText }) : null;
 let config;
 let preferenceKey;
 let stream;
@@ -91,6 +88,39 @@ export function describeNextStrategy(strategy, result) {
     .filter(Boolean).join(' · ');
 }
 
+export function describeCapture(state) {
+  const waiting = '等待可出牌的畫面。';
+  if (state?.status === 'blocked') return { label: captureBlockLabel(state.blocked), waiting };
+  if (state?.status === 'selecting') return { label: '正在框選牌桌', waiting };
+  if (state?.paused) return { label: '擷取已暫停', waiting };
+  if (state?.status !== 'live') return { label: '等待擷取', waiting };
+  if (state.observation === 'settlement') return { label: '畫面擷取中 · 結算畫面', waiting: '本局結算中。' };
+  if (state.observation !== 'table') return {
+    label: '畫面擷取中 · 牌桌尚未辨識', waiting: '等待辨識牌桌後開始分析。',
+    hint: '確認預覽包含完整牌桌和下方手牌。若畫面被裁切，請重新框選。',
+  };
+  const label = `已定位牌桌 · 目標在${state.foreground ? '前景' : '背景'}`;
+  const turn = state.turn;
+  if (!turn?.activeSeat) return { label, waiting: '已定位牌桌，等待確認輪次。' };
+  if (turn.activeSeat !== turn.selfSeat) return { label, waiting: `目前輪到${seatNames[turn.activeSeat]}，等待你的回合。` };
+  if (turn.canDiscard !== true) return { label, waiting: '目前輪到你，等待確認可出牌。' };
+  return { label, waiting: '目前輪到你，等待確認可出牌的牌位。' };
+}
+
+export function describeBoardEvidence(evidence) {
+  const { remainingTiles, hand, rivers } = evidence ?? {};
+  const count = coverage => coverage.seen === 0 ? '0 張' : `${coverage.read}/${coverage.seen} 張`;
+  return {
+    remaining: Number.isSafeInteger(remainingTiles) ? `${remainingTiles} 張` : unknown,
+    hand: hand ? count(hand) : unknown,
+    rivers: rivers?.map(({ position, coverage }) => {
+      const seat = position === 'bottom' ? '我' : seatNames[position];
+      const label = coverage?.partial ? `已辨識 ${coverage.read} 張` : coverage ? count(coverage) : unknown;
+      return `${seat} ${label}`;
+    }).join(' · ') || unknown,
+  };
+}
+
 function renderMarkers(state) {
   const overlay = $('markers');
   const decision = state?.decision;
@@ -127,7 +157,7 @@ function renderMarkers(state) {
   }));
 }
 
-function renderRows(decision) {
+function renderRows(decision, waiting) {
   const turn = decision ? JSON.stringify([decision.runId, decision.roundId, decision.turnId]) : null;
   if (turn !== currentTurn) {
     currentTurn = turn;
@@ -135,12 +165,12 @@ function renderRows(decision) {
   }
   const key = turn + JSON.stringify(decision?.candidates.map(candidate => [candidate.slotId, candidate.tile,
     offenseText(candidate.offense), candidate.dealInRisk, candidate.nextSeatImpact]) ?? null) +
-    (decision?.recommendedSlotId ?? '');
+    (decision ? decision.recommendedSlotId ?? '' : waiting);
   if (key === previousRows) return;
   previousRows = key;
   if (!decision) {
     const row = node('tr', '');
-    const cell = node('td', '等待可出牌的畫面。');
+    const cell = node('td', waiting);
     cell.colSpan = 4;
     row.append(cell);
     $('candidates').replaceChildren(row);
@@ -191,9 +221,9 @@ function renderCandidateDetail(decision) {
     .map(reason => node('li', reason)));
 }
 
-function showDecision(state) {
+function showDecision(state, { waiting } = describeCapture(state)) {
   const decision = state?.decision;
-  renderRows(decision);
+  renderRows(decision, waiting);
   renderCandidateDetail(decision);
   const find = id => decision?.candidates.find(candidate => candidate.slotId === id);
   const choice = find(decision?.recommendedSlotId);
@@ -237,7 +267,7 @@ async function paint() {
     painted = preview;
     canvas.dataset.frame = String(preview.index);
     $('empty-view').hidden = true;
-    setSeatOverlay?.(report);
+    setSeatOverlay?.(latest.opponentWaits ? report : null);
     renderMarkers(latest);
   } catch {
     if (!abort.signal.aborted && latest?.preview?.index === preview.index) {
@@ -255,7 +285,9 @@ async function paint() {
 
 function render(state) {
   latest = state;
+  eventStream?.update(state?.eventSequence, config?.key);
   const report = state?.opponentWaits;
+  if (!report) setSeatOverlay?.(null);
   const waitKey = report ? JSON.stringify([report.runId, report.roundId, report.source.frameIndex, report.source.timeMs]) : null;
   if (waitKey !== displayedWaits) {
     displayedWaits = waitKey;
@@ -264,11 +296,10 @@ function render(state) {
   }
   const status = $('state');
   status.dataset.status = state?.status ?? 'waiting';
-  const liveLabel = state?.foreground ? '監看中 · 目標在前景' : '監看中 · 目標在背景';
-  setText('state', state?.status === 'live' ? liveLabel : state?.status === 'blocked' ?
-    blockedReasons[state.blocked] ?? '擷取中斷' : state?.status === 'selecting' ? '正在框選牌桌' :
-      state?.paused ? '擷取已暫停' : '等待擷取');
-  setText('target-status', {
+  status.dataset.observation = state?.observation ?? '';
+  const capture = describeCapture(state);
+  setText('state', capture.label);
+  setText('target-status', capture.hint ?? {
     selected: '已選取牌桌，從建議模式開始。', cancelled: '已取消框選。', failed: '請重新框選有效的牌桌範圍。',
   }[state?.selectionNotice] ?? '');
   const control = $('auto');
@@ -293,6 +324,10 @@ function render(state) {
   const remaining = state?.status === 'live' ? state.turn?.countdownSeconds : null;
   setText('countdown', Number.isInteger(remaining) ? remaining + ' 秒' : unknown);
   setText('turn', seatNames[state?.turn?.activeSeat] ?? unknown);
+  const evidence = describeBoardEvidence(state?.boardEvidence);
+  setText('remaining-tiles', evidence.remaining);
+  setText('hand-evidence', evidence.hand);
+  setText('river-evidence', evidence.rivers);
   const strategy = state?.strategy;
   if (!pendingControl) {
     $('mode').value = strategy?.mode ?? 'offense';
@@ -309,7 +344,7 @@ function render(state) {
   setText('result', result?.outcome === 'draw' ? '流局' : result?.outcome === 'win'
     ? `胡牌${Number.isFinite(result.netDelta) ? ` · 本人 ${result.netDelta}` : ''}` : unknown);
   clearTimeout(expiryTimer);
-  showDecision(state);
+  showDecision(state, capture);
   if (state?.decision && state.validMs > 0) {
     expiryTimer = setTimeout(() => {
       if (latest === state) {
@@ -375,6 +410,7 @@ function connect() {
 
 function leave() {
   if (!stream) return;
+  eventStream?.pause();
   navigator.sendBeacon(endpoint, new Blob(['{"command":"release"}'], { type: 'application/json' }));
   stream.close();
   stream = null;

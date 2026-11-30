@@ -26,6 +26,11 @@
             <div><dt>最近一次實際點擊</dt><dd id="action">尚未點擊</dd></div>
             <div><dt>最近結算</dt><dd id="result">未知</dd></div>
           </dl>
+          <section id="live-events" class="native-event-stream" aria-labelledby="live-events-title">
+            <h2 id="live-events-title">即時事件流</h2>
+            <p class="native-event-status" role="status">等待可辨識的牌局事件。</p>
+            <ol class="native-event-log" aria-label="已擷取的牌局事件" role="list" tabindex="0" hidden></ol>
+          </section>
         </section>
         <section class="phase2-hud native-hud" aria-label="即時建議">
           <div class="controls">
@@ -41,6 +46,11 @@
             <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>
             <div><dt>輪到</dt><dd id="turn">未知</dd></div>
             <div><dt>目前打法</dt><dd id="strategy">未知</dd></div>
+          </dl>
+          <dl class="native-evidence native-board-evidence" aria-label="目前牌桌辨識">
+            <div><dt>剩餘張數</dt><dd id="remaining-tiles">未知</dd></div>
+            <div><dt>手牌辨識</dt><dd id="hand-evidence">未知</dd></div>
+            <div class="native-river-evidence"><dt>四家牌河辨識</dt><dd id="river-evidence">未知</dd></div>
           </dl>
           <div class="phase2-switches">
             <label id="style-picker" hidden>打法 <select id="style" disabled></select></label>

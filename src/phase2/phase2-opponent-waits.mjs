@@ -55,8 +55,13 @@ function evidenceSeats(state) {
       const checked = path + '/' + field;
       return issue.path === path || issue.path === checked || issue.path?.startsWith(checked + '/');
     });
+    // An incomplete live river can contribute independently recognized faces
+    // to the forecast without claiming a complete row or an event order.
+    const discards = uncertain('discards') ? (
+      Array.isArray(seat.visibleDiscards) && seat.visibleDiscards.every(oneFace) ? seat.visibleDiscards : null
+    ) : seat.discards;
     return {
-      ...seat, hand: uncertain('hand') ? null : seat.hand, discards: uncertain('discards') ? null : seat.discards,
+      ...seat, hand: uncertain('hand') ? null : seat.hand, discards,
       melds: uncertain('melds') ? null : seat.melds,
       visibleMeldGroups: uncertain('visibleMeldGroups') ? null : seat.visibleMeldGroups,
     };

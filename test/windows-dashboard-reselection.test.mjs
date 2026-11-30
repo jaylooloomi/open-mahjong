@@ -14,7 +14,7 @@ function liveFixture({ handle, style, layout }) {
   let closed = false;
   const outcome = { frame: {
     width: 1, height: 1, data: new Uint8Array([handle, 0, 0]), frameIndex: 0, geometry: { foreground: true },
-  }, messages: [table] };
+  }, messages: [{ ...table, state: { ...table.state, observation: 'table' } }] };
   return {
     handle, layout, outcome, initialStyle: requestedStyle,
     get auto() { return auto; },
@@ -74,14 +74,19 @@ async function controller(dashboard) {
 
 test('the dashboard streams and records opponent waits independently of a discard decision', async () => {
   const recorded = Promise.withResolvers();
+  const source = liveFixture({ handle: 1 });
+  const playing = { ...table, state: { ...table.state, observation: 'table', remainingTiles: 27,
+    seats: table.state.seats.map(seat => seat.position === 'left'
+      ? { ...seat, discards: null, visibleDiscards: ['E', '2m'] } : seat.position === 'right'
+        ? { ...seat, discards: null } : seat) } };
+  source.outcome.messages = [playing];
   const report = {
     schemaVersion: 1, type: 'opponent-waits', source: table.source, roundId: table.roundId, runId: table.runId,
     seats: ['left', 'top', 'right'].map(position => ({ position, tiles: [] })),
   };
   const dashboard = await serveWindowsDashboard({
     handle: 1, region, port: 0, profile,
-    createLive(options) {
-      const source = liveFixture(options);
+    createLive() {
       Object.assign(source.outcome, { decision: null, opponentWaits: report, opponentWaitUpdate: report });
       return source;
     },
@@ -90,12 +95,32 @@ test('the dashboard streams and records opponent waits independently of a discar
   const view = await controller(dashboard);
   try {
     const visible = await view.state(state => state.status === 'live');
+    assert.equal(visible.observation, 'table');
     assert.deepEqual(visible.opponentWaits, report);
+    assert.deepEqual(visible.boardEvidence, { remainingTiles: 27, hand: { read: 2, seen: 3 }, rivers: [
+      { position: 'bottom', coverage: { read: 0, seen: 0, partial: false } },
+      { position: 'left', coverage: { read: 2, seen: 2, partial: true } },
+      { position: 'top', coverage: { read: 0, seen: 0, partial: false } },
+      { position: 'right', coverage: null },
+    ] });
     assert.equal(visible.decision, null);
     assert.ok((await recorded.promise).some(entry => entry.type === 'opponent-waits' && entry.report === report));
     const asset = await fetch(new URL('/phase2/phase2-opponent-waits-panel.mjs', dashboard.url));
     assert.equal(asset.status, 200);
     assert.match(await asset.text(), /export function mountOpponentWaitsPanel/u);
+    source.outcome.messages = [{ ...table, state: { ...table.state, observation: 'unknown' } }];
+    const unread = await view.state(state => state.observation === 'unknown');
+    assert.equal(unread.status, 'live');
+    assert.ok(unread.preview.index > visible.preview.index);
+    assert.equal(unread.opponentWaits, null);
+    assert.equal(unread.boardEvidence, null);
+    source.outcome.messages = [{ ...table, state: { ...table.state, observation: 'settlement' } }];
+    const settlement = await view.state(state => state.observation === 'settlement');
+    assert.equal(settlement.opponentWaits, null);
+    source.outcome.messages = [playing];
+    const restored = await view.state(state => state.observation === 'table');
+    assert.deepEqual(restored.opponentWaits, report);
+    assert.deepEqual(restored.boardEvidence, visible.boardEvidence);
   } finally {
     await view.close();
     await dashboard.close();

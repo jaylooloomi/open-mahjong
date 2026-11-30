@@ -5,10 +5,12 @@ import { setTimeout } from 'node:timers/promises';
 import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
 import { DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
 import { createWindowsPhaseTwoLive } from './windows-live.mjs';
+import { createWindowsEventTimeline } from './windows-event-timeline.mjs';
 
 const staticFiles = {
   '/': ['dashboard.html', 'text/html; charset=utf-8'],
   '/dashboard.mjs': ['dashboard.mjs', 'text/javascript; charset=utf-8'],
+  '/live-events.mjs': ['live-events.mjs', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/phase2-interface.css': ['../phase2/phase2-interface.css', 'text/css; charset=utf-8'],
   '/phase2/phase2-opponent-waits-panel.mjs': ['../phase2/phase2-opponent-waits-panel.mjs', 'text/javascript; charset=utf-8'],
@@ -16,9 +18,31 @@ const staticFiles = {
 const assets = new URL('../../web/windows/', import.meta.url);
 const leaseMs = 3500;
 const validViewer = value => /^[a-f0-9-]{36}$/u.test(value ?? '');
+const boardPositions = ['bottom', 'left', 'top', 'right'];
 const locator = table => table ? {
   runId: table.runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId, source: table.source,
 } : {};
+const timelineJournalEntry = event => ({ type: 'timeline', at: new Date().toISOString(), event });
+
+function summarizeBoardEvidence(state) {
+  if (state?.observation !== 'table') return null;
+  const seats = state.seats ?? [];
+  const coverage = tiles => Array.isArray(tiles) ? {
+    read: tiles.filter(tile => typeof tile === 'string').length, seen: tiles.length,
+  } : null;
+  return {
+    remainingTiles: Number.isSafeInteger(state.remainingTiles) && state.remainingTiles >= 0 ? state.remainingTiles : null,
+    hand: coverage(seats.find(seat => seat.position === 'bottom')?.hand),
+    rivers: boardPositions.map(position => {
+      const index = seats.findIndex(seat => seat.position === position);
+      const seat = seats[index];
+      const visible = Array.isArray(seat?.visibleDiscards);
+      const discards = coverage(visible ? seat.visibleDiscards : seat?.discards);
+      const partial = visible || (state.issues ?? []).some(issue => issue.path === `/seats/${index}/discards`);
+      return { position, coverage: discards && (!partial || discards.seen > 0) ? { ...discards, partial } : null };
+    }),
+  };
+}
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   port = 43183, record, calibrationModel, selectTarget, createLive = createWindowsPhaseTwoLive } = {}) {
@@ -28,6 +52,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   const key = randomBytes(32).toString('base64url');
   const viewers = new Map();
   const previews = new Map();
+  const timeline = createWindowsEventTimeline();
   const abort = new AbortController();
   let controller = null;
   let lastHeartbeat = 0;
@@ -77,9 +102,12 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     const active = cutoff !== null && now < cutoff;
     const { preview = null, table = null } = current ?? {};
     return { controller: id === controller, revision, status, paused, armed, journalFailed, preview, lastAction, lastResult,
+      eventSequence: timeline.latest(),
       selectionNotice,
       foreground: current?.foreground ?? false,
       overlay: live.overlayStatus(),
+      observation: table?.state?.observation ?? null,
+      boardEvidence: current?.boardEvidence ?? null,
       opponentWaits: current?.opponentWaits ?? null,
       turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
       validMs: active ? cutoff - now : 0,
@@ -146,9 +174,10 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     return { type: 'action-refused', at: new Date().toISOString(), reason, ...locator(table) };
   }
 
-  async function recordOutcome({ messages, decision, action, opponentWaitUpdate }, captureStatus) {
+  async function recordOutcome({ messages, decision, action, opponentWaitUpdate }, captureStatus, liveEvents) {
     if (!record || journalFailed) return;
     const records = captureStatus ? [captureStatus] : [];
+    for (const event of liveEvents) records.push(timelineJournalEntry(event));
     for (const observation of messages) if (observation.type !== 'table') records.push({ type: 'observation', observation });
     if (opponentWaitUpdate) records.push({ type: 'opponent-waits', report: opponentWaitUpdate });
     if (decision) {
@@ -189,6 +218,9 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       const replacement = openTarget(target, live.strategyStatus().requestedStyle);
       live.close();
       live = replacement;
+      const before = timeline.latest();
+      timeline.target();
+      await writeJournal(timeline.read(before).events.map(timelineJournalEntry));
       lastResult = null;
       lastAction = null;
       paused = false;
@@ -220,9 +252,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
           activeTick = live.tick();
           const outcome = await activeTick;
           const table = outcome.messages.at(-1);
+          const before = timeline.latest();
           let captureStatus = null;
           if (outcome.action?.reason === 'action-journal-unavailable') failJournal();
           if (generation === version && !abort.signal.aborted) {
+            timeline.observe(outcome.messages, outcome.blocked);
             if (outcome.blocked) {
               invalidate('blocked');
               current = { blocked: outcome.blocked };
@@ -234,7 +268,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
               if (previews.size > 3) previews.delete(previews.keys().next().value);
               current = { preview: { index, width: frame.width, height: frame.height }, table,
                 foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null,
-                opponentWaits: outcome.opponentWaits ?? null };
+                boardEvidence: summarizeBoardEvidence(table?.state),
+                opponentWaits: table?.state?.observation === 'table' ? outcome.opponentWaits ?? null : null };
               status = 'live';
               captureStatus = captureTransition(status, null, table, frame.geometry.foreground);
               if (action?.performed) lastAction = action;
@@ -242,15 +277,19 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
             }
             publish();
           }
-          await recordOutcome(outcome, captureStatus);
+          await recordOutcome(outcome, captureStatus, timeline.read(before).events);
         } catch (error) {
           if (!abort.signal.aborted && generation === version) {
             const reason = error instanceof Error ? error.message : 'capture-tick-failed';
             invalidate('blocked');
             current = { blocked: reason };
+            const before = timeline.latest();
+            timeline.observe([], reason);
             publish();
             const captureStatus = captureTransition('blocked', reason);
-            if (captureStatus) await writeJournal([captureStatus]);
+            const records = timeline.read(before).events.map(timelineJournalEntry);
+            if (captureStatus) records.unshift(captureStatus);
+            await writeJournal(records);
           }
         } finally {
           activeTick = null;
@@ -284,6 +323,14 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         key, leaseMs, canReselect: typeof selectTarget === 'function',
         strategy: { profileVersion: profile.version, styles: Object.keys(profile.styles) },
       });
+      if (request.method === 'GET' && url.pathname === '/events') {
+        if (url.searchParams.get('key') !== key) return json(response, 403, { error: 'viewer-authentication' });
+        const cursor = url.searchParams.get('after') ?? '';
+        if (!/^\d+$/u.test(cursor) || !Number.isSafeInteger(Number(cursor)) || Number(cursor) > timeline.latest()) {
+          return json(response, 400, { error: 'invalid-event-cursor' });
+        }
+        return json(response, 200, timeline.read(Number(cursor)));
+      }
       if (request.method === 'GET' && url.pathname.startsWith('/preview/')) {
         const preview = previews.get(Number(url.pathname.slice('/preview/'.length)));
         return preview ? send(response, 200, preview, 'application/octet-stream') : json(response, 404, { error: 'expired' });

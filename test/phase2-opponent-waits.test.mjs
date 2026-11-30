@@ -94,6 +94,29 @@ test('complete hands override hypotheses and impossible fifth copies are exclude
   assert.ok(row(report, 'top', '8m').estimatedProbability > 0);
 });
 
+test('confirmed faces in a partial live river update waits without inventing ordered discards', () => {
+  const tracker = createOpponentWaitTracker();
+  const observed = seats();
+  observed[0].discards = ['3p', null];
+  observed[0].visibleDiscards = ['3p'];
+  observed[1].discards = [null, '5m'];
+  observed[1].visibleDiscards = ['5m'];
+  observed[2].discards = ['7m', null];
+  const issues = [0, 1, 2].map(index => ({ path: `/seats/${index}/discards`, reason: 'unknown' }));
+  const report = tracker.observe(table(1, { seats: observed, issues, discardHistoryComplete: false }));
+  assert.match(row(report, 'left', '8m').evidence[0], /5萬/u);
+  assert.equal(row(report, 'top', '9m').estimatedProbability, null);
+  assert.match(selfTile(report, '2p').evidence[0], /3筒/u);
+  assert.equal(report.historyComplete, false);
+  assert.deepEqual(report.events, []);
+  assert.equal(tracker.observe(table(2, { seats: observed, issues, discardHistoryComplete: false })), null);
+  observed[1].discards.push('7s');
+  observed[1].visibleDiscards.push('7s');
+  const updated = tracker.observe(table(3, { seats: observed, issues, discardHistoryComplete: false }));
+  assert.match(row(updated, 'left', '9s').evidence[0], /7索/u);
+  assert.deepEqual(updated.events, []);
+});
+
 test('public meld and gap change outputs without converting unknowns or carrying them into the next round', () => {
   const tracker = createOpponentWaitTracker();
   tracker.observe(table(0));
