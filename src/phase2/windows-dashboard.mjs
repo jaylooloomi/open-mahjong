@@ -11,6 +11,7 @@ const staticFiles = {
   '/dashboard.mjs': ['dashboard.mjs', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
   '/phase2-interface.css': ['../phase2/phase2-interface.css', 'text/css; charset=utf-8'],
+  '/phase2/phase2-opponent-waits-panel.mjs': ['../phase2/phase2-opponent-waits-panel.mjs', 'text/javascript; charset=utf-8'],
 };
 const assets = new URL('../../web/windows/', import.meta.url);
 const leaseMs = 3500;
@@ -72,6 +73,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       selectionNotice,
       foreground: current?.foreground ?? false,
       overlay: live.overlayStatus(),
+      opponentWaits: current?.opponentWaits ?? null,
       turn: table?.turn ?? null, source: table?.source ?? null, strategy: live.strategyStatus(),
       validMs: active ? cutoff - now : 0,
       decision: active ? current?.decision : null, blocked: current?.blocked ?? null, refusal: current?.refusal ?? null };
@@ -104,10 +106,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     if (!response.destroyed && !response.writableEnded) response.end();
   }
 
-  async function recordOutcome({ messages, decision, action }) {
+  async function recordOutcome({ messages, decision, action, opponentWaitUpdate }) {
     if (!record || journalFailed) return;
     const records = messages.filter(message => message.type !== 'table')
       .map(observation => ({ type: 'observation', observation }));
+    if (opponentWaitUpdate) records.push({ type: 'opponent-waits', report: opponentWaitUpdate });
     if (decision) {
       const id = JSON.stringify([decision.runId, decision.roundId, decision.turnId, decision.strategyVersion,
         decision.strategyMode, decision.recommendedSlotId]);
@@ -184,7 +187,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
               if (previews.size > 3) previews.delete(previews.keys().next().value);
               const table = messages.at(-1);
               current = { preview: { index, width: frame.width, height: frame.height }, table,
-                foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null };
+                foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null,
+                opponentWaits: outcome.opponentWaits ?? null };
               status = 'live';
               if (action?.performed) lastAction = action;
               for (const event of messages.filter(event => event.type === 'settlement')) lastResult = event.settlement;

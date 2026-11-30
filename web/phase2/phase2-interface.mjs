@@ -1,4 +1,5 @@
 import { phaseTwoAdviceDeadline } from '../../src/phase2/phase2-contract.mjs';
+import { mountOpponentWaitsPanel } from './phase2-opponent-waits-panel.mjs';
 import { createPhaseTwoMockController, projectPhaseTwoSlot } from '../../src/phase2/phase2-mock.mjs';
 
 const unknown = '未知';
@@ -78,6 +79,7 @@ function mountMarkup(root) {
             </table>
           </div>
           <p id="phase2-categories" class="phase2-reason" hidden></p>
+          <div id="phase2-opponent-waits-host"></div>
           <div class="phase2-history">
             <label>建議回看 <select id="phase2-history"><option value="">目前回合</option></select></label>
             <button id="phase2-locate" type="button" hidden>定位影片</button>
@@ -95,6 +97,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
   const item = name => ui.get(name);
   const video = item('video');
   const stage = item('stage');
+  const opponents = mountOpponentWaitsPanel(item('opponent-waits-host'), { formatTile: tileLabel, formatTime: timestamp });
   const document = root.ownerDocument;
   const window = document.defaultView;
   const listeners = new AbortController();
@@ -292,6 +295,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
     item('categories').hidden = !categories;
     item('locate').hidden = !inspected;
     item('history-status').hidden = !inspected;
+    opponents.setVisible(inspected === null);
     if (inspected) text('history-status', `回看 ${timestamp(inspected.inputTable.source.timeMs)} 的既有建議 · ${inspected.inputTable.turnId}`);
     updateRows(live || inspected ? table : null, advice, manual);
     updateMarkers(live ? table : null, advice, manual);
@@ -305,6 +309,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
     frame = null;
     firstActiveFrameAtMs = 0;
     outcomes = new Map();
+    opponents.setReport(null);
     clock = window.performance.now();
     mock.beginRun(runId, mediaId, { preserveAuto });
     text('outcome', '尚無可確認的原片結算。');
@@ -520,6 +525,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
       item('style').replaceChildren(...styles.map(name => { const option = node('option', name); option.value = name; return option; }));
       item('style').value = selected;
     },
+    setOpponentWaits: opponents.setReport,
     setStatus(value) { currentStatus = value; render(); },
     readSession() {
       const value = mock.readState();
@@ -532,6 +538,7 @@ export function mountPhaseTwoInterface(root, { onFrame = () => {}, onRun = () =>
       stopFrame();
       observer.disconnect();
       mock.invalidate('disposed');
+      opponents.dispose();
       window.clearTimeout(expiryTimer);
       video.pause();
       root.replaceChildren();

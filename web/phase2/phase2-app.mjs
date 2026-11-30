@@ -4,6 +4,7 @@ import {
   compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE, loadStrategySelection, saveStrategySelection,
 } from '../../src/phase2/phase2-strategy.mjs';
 import { phaseTwoAdviceDeadline } from '../../src/phase2/phase2-contract.mjs';
+import { createOpponentWaitTracker } from '../../src/phase2/phase2-opponent-waits.mjs';
 
 export function frameAtMediaTime(frameTimes, mediaTimeMs) {
   let lower = 0;
@@ -57,6 +58,7 @@ async function launch(root) {
   const profile = config.strategyMarkdown ? await compileStrategyProfile(config.strategyMarkdown) : DEFAULT_STRATEGY_PROFILE;
   const observations = [];
   const actionLog = [];
+  const waitReports = [];
   const sampling = { captured: 0, recognized: 0, busy: 0, missingLocator: 0, expired: 0, errors: [] };
   let selectedStyle = loadStrategySelection(localStorage, profile);
   let pendingStyle = null;
@@ -121,6 +123,14 @@ async function launch(root) {
         }
       }
       syncStrategy();
+      // Wait estimates are observational and independent of action authorization.
+      for (const message of messages) {
+        const report = run.waits.observe(message);
+        if (report) {
+          waitReports.push(report);
+          view.setOpponentWaits(report);
+        }
+      }
     } catch (error) {
       if (error.name === 'AbortError') return;
       if (sampling.errors.length < 30) sampling.errors.push(error.message);
@@ -135,6 +145,7 @@ async function launch(root) {
       const run = {
         id: runId, cancel: new AbortController(), latestTurn: null,
         strategy: createStrategyRuntime(profile, selectedStyle, { calibrationModel: config.calibrationModel }),
+        waits: createOpponentWaitTracker({ calibrationModel: config.calibrationModel }),
         vision: createPhaseTwoVision({
           runId, mediaId, matchId: mediaId, originalOffsetMs: config.originalOffsetMs,
           originalOffsetFrame: config.originalOffsetFrame,
@@ -173,6 +184,7 @@ async function launch(root) {
   window.phaseTwo = Object.freeze({
     now: view.now,
     evidence() { return { session: view.readSession(), sampling, observations, actions: actionLog }; },
+    waitEvidence() { return waitReports; },
   });
   await view.open({ src: config.videoUrl, mediaId: config.mediaId });
 }

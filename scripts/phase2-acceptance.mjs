@@ -227,6 +227,23 @@ export async function acceptPhaseTwo(options) {
 
     await page.waitForFunction(() => document.querySelector('#phase2-video').ended, null, { timeout: 100000 });
     const full = await readEvidence(page);
+    const waits = await page.evaluate(() => {
+      const reports = window.phaseTwo.waitEvidence();
+      const discardReports = reports.filter(report => report.events.some(event => event.type === 'discard'));
+      return {
+        reports: reports.length,
+        discardReports: discardReports.length,
+        withThreeSeats: reports.every(report => report.seats.length === 3 &&
+          report.seats.every(seat => new Set(seat.tiles.map(entry => entry.tile)).size === 34)),
+        positionEstimates: ['left', 'top', 'right'].every(position => reports.some(report =>
+          report.seats.some(seat => seat.position === position &&
+            seat.tiles.some(entry => entry.probabilityKind === 'shape-model' && Number.isFinite(entry.estimatedProbability))))),
+        causal: discardReports.every(report => report.events.every(event => event.timeMs <= report.source.timeMs)),
+      };
+    });
+    assert.ok(waits.reports > 0 && waits.discardReports > 0 && waits.withThreeSeats && waits.positionEstimates && waits.causal,
+      'Confirmed discards must update three opponent wait reports at their available frame.');
+    cases.push({ id: 'opponent-waits-event-stream', covers: ['U2'], ...waits });
     const roundWindows = await readRoundDiscardTiming(page);
     cases.push({ id: 'all-round-discard-windows', covers: ['U2', 'U3'], windows: roundWindows });
     assert.deepEqual(roundWindows.filter(window => window.latencyMs === null).map(window => window.id), [],

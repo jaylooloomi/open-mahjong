@@ -72,6 +72,36 @@ async function controller(dashboard) {
   };
 }
 
+test('the dashboard streams and records opponent waits independently of a discard decision', async () => {
+  const recorded = Promise.withResolvers();
+  const report = {
+    schemaVersion: 1, type: 'opponent-waits', source: table.source, roundId: table.roundId, runId: table.runId,
+    seats: ['left', 'top', 'right'].map(position => ({ position, tiles: [] })),
+  };
+  const dashboard = await serveWindowsDashboard({
+    handle: 1, region, port: 0, profile,
+    createLive(options) {
+      const source = liveFixture(options);
+      Object.assign(source.outcome, { decision: null, opponentWaits: report, opponentWaitUpdate: report });
+      return source;
+    },
+    async record(entries) { recorded.resolve(entries); },
+  });
+  const view = await controller(dashboard);
+  try {
+    const visible = await view.state(state => state.status === 'live');
+    assert.deepEqual(visible.opponentWaits, report);
+    assert.equal(visible.decision, null);
+    assert.ok((await recorded.promise).some(entry => entry.type === 'opponent-waits' && entry.report === report));
+    const asset = await fetch(new URL('/phase2/phase2-opponent-waits-panel.mjs', dashboard.url));
+    assert.equal(asset.status, 200);
+    assert.match(await asset.text(), /export function mountOpponentWaitsPanel/u);
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});
+
 test('reselection waits for old input to settle, requires explicit rearming, and cannot reuse preview IDs', async () => {
   const sources = [];
   const opened = Promise.withResolvers();

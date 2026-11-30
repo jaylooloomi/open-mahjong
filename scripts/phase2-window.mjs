@@ -34,11 +34,11 @@ if (values.help) {
   process.on('SIGINT', stop);
   try {
     for (let count = 0; count < frames && !stopped; count++) {
-      const { frame, messages, decision, action, blocked, armed } = await live.tick();
+      const { frame, messages, decision, action, blocked, armed, opponentWaitUpdate } = await live.tick();
       const table = messages.at(-1);
       console.log(JSON.stringify({ frameIndex: frame?.frameIndex ?? null, blocked, armed,
         source: table.source, geometry: table.geometry, turn: table.turn, events: messages.slice(0, -1),
-        decision, action }));
+        decision, action, opponentWaitUpdate }));
       if (!stopped && count + 1 < frames) await setTimeout(120);
     }
   } finally {

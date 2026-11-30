@@ -5,6 +5,7 @@ import { recognizePhaseTwoFrame } from './phase2-live-frame.mjs';
 import { createPhaseTwoVision } from './phase2-vision.mjs';
 import { createStrategyRuntime, DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision } from './phase2-contract.mjs';
+import { createOpponentWaitTracker } from './phase2-opponent-waits.mjs';
 
 export function pickWindowsNativeSlot(table, decision) {
   if (!decision?.recommendedSlotId || table.turn.canDiscard !== true || table.turn.deadlineAtMs === null ||
@@ -26,6 +27,8 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
   const source = createWindowsWindowSource({ handle, region, processId, layout, recordActionIntent, worker, now });
   const overlay = createWindowsPhaseTwoOverlay(source, { now });
   const vision = createPhaseTwoVision({ runId, mediaId, matchId: mediaId });
+  const waits = createOpponentWaitTracker({ calibrationModel });
+  let opponentWaits = null;
   let armed = false;
   let lastTimeMs = -1;
   let active = false;
@@ -75,7 +78,9 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
         ({ position, hand: null, discards: null, melds: null, flowers: null })) },
       signals: { gap: true },
     });
-    return { frame: null, messages: [...messages, ...blocked], decision: null, action, blocked: reason, armed };
+    const joined = [...messages, ...blocked];
+    return { frame: null, messages: joined, decision: null, action, blocked: reason, armed,
+      opponentWaitUpdate: observeWaits(joined), opponentWaits };
   }
 
   async function tick() {
@@ -114,7 +119,17 @@ export function createWindowsPhaseTwoLive({ handle, region, processId, layout, p
         if (captureOverlayEpoch === overlayEpoch) overlayState = { ...result, enabled: true };
       }
     }
-    return { frame, messages, decision, action, blocked: null, armed, strategy: strategy.status() };
+    return { frame, messages, decision, action, blocked: null, armed, strategy: strategy.status(),
+      opponentWaitUpdate: observeWaits(messages), opponentWaits };
+  }
+
+  function observeWaits(messages) {
+    let updated = null;
+    for (const message of messages) {
+      const report = waits.observe(message);
+      if (report) updated = opponentWaits = report;
+    }
+    return updated;
   }
 
   function frameMessages(frame, observation) {

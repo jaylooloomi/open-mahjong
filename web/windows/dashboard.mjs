@@ -1,3 +1,5 @@
+import { mountOpponentWaitsPanel } from '../phase2/phase2-opponent-waits-panel.mjs';
+
 const $ = id => document.getElementById(id);
 const unknown = '未知';
 const honors = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白' };
@@ -37,6 +39,8 @@ const setText = (id, content) => { if ($(id).textContent !== content) $(id).text
 const node = (tag, content) => Object.assign(document.createElement(tag), { textContent: content });
 const canvas = globalThis.document?.getElementById('board');
 const graphics = canvas?.getContext('2d');
+const waitHost = globalThis.document?.getElementById('opponent-waits');
+const waitPanel = waitHost ? mountOpponentWaitsPanel(waitHost, { formatTile: tileText }) : null;
 let config;
 let preferenceKey;
 let stream;
@@ -51,6 +55,7 @@ let pendingControl = false;
 let inspectedSlot = null;
 let currentTurn = null;
 let previousDetail = '';
+let displayedWaits = null;
 
 export function describeCandidateDetails(candidate) {
   return {
@@ -238,6 +243,13 @@ async function paint() {
 
 function render(state) {
   latest = state;
+  const report = state?.opponentWaits;
+  const waitKey = report ? JSON.stringify([report.runId, report.roundId, report.source.frameIndex, report.source.timeMs]) : null;
+  if (waitKey !== displayedWaits) {
+    displayedWaits = waitKey;
+    waitPanel?.setReport(report ?? null);
+    waitPanel?.setVisible(report != null);
+  }
   const status = $('state');
   status.dataset.status = state?.status ?? 'waiting';
   const liveLabel = state?.foreground ? '監看中 · 目標在前景' : '監看中 · 目標在背景';

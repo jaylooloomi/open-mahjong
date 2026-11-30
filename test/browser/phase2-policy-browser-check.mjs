@@ -21,6 +21,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     const evidence = await page.evaluate(async ({ videoUrl, mediaId, table, settlement, hand, opponents }) => {
       const { mountPhaseTwoInterface } = await import('/web/phase2/phase2-interface.mjs');
       const { createStrategyRuntime } = await import('/src/phase2/phase2-strategy.mjs');
+      const { FACE_ORDER } = await import('/src/phase2/phase2-hand-efficiency.mjs');
       const element = id => document.getElementById('phase2-' + id);
       let runtime = createStrategyRuntime();
       let latestFrame;
@@ -116,8 +117,55 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
           rows: rows.length };
       }
 
+      async function opponentWaitPanel() {
+        const panel = element('opponent-waits');
+        const left = panel.querySelector('[data-position="left"]');
+        const top = panel.querySelector('[data-position="top"]');
+        const right = panel.querySelector('[data-position="right"]');
+        const cue = detail => detail.querySelector('summary').textContent;
+        const open = detail => new Promise(resolve => {
+          detail.addEventListener('toggle', resolve, { once: true });
+          detail.open = true;
+        });
+        const model = (tile, probability, priority, evidence = []) => ({
+          tile, estimatedProbability: probability, priority, probabilityKind: 'shape-model', evidence,
+        });
+        const observed = (tile, probability) => ({ tile, estimatedProbability: probability, probabilityKind: 'observed-shape' });
+        const allFaces = entries => FACE_ORDER.map(tile => entries.find(entry => entry.tile === tile) ?? { tile });
+        const initiallyHidden = panel.hidden;
+        const evidenceCount = 2;
+        const fixture = { event: { type: 'discard', position: 'left', tile: '5m', timeMs: 14100 }, seats: [
+          { position: 'left', evidenceCount, tiles: allFaces([model('8m', .356, 4, ['公開牌局形狀及捨牌']), model('5m', 0, 0)]) },
+          { position: 'top', evidenceCount, tiles: allFaces([observed('F', 1), observed('S', 0)]) },
+          { position: 'right', evidenceCount, tiles: allFaces([{ tile: '2p', priority: 1, estimatedProbability: .25, probabilityKind: 'calibrated' }]) },
+        ] };
+        view.setOpponentWaits(fixture);
+        const visibleBeforeOwnTurn = !panel.hidden && !view.readSession().observation;
+        await Promise.all([open(left), open(top), open(right)]);
+        const tileText = (detail, tile) => detail.querySelector(`[data-tile="${tile}"]`).textContent;
+        const first = {
+          event: element('opponent-waits-event').textContent,
+          faces: [left, top, right].map(detail => detail.querySelectorAll('[data-tile]').length),
+          leftCue: cue(left),
+          shape: tileText(left, '8m'),
+          zero: tileText(left, '5m'),
+          noEvidence: tileText(left, '9s'),
+          observed: tileText(top, 'F'),
+          ruledOut: tileText(top, 'S'),
+          calibrated: tileText(right, '2p'),
+        };
+        view.setOpponentWaits({ ...fixture, event: { type: 'pon', position: 'right', tile: '2p', timeMs: 16100 },
+          seats: [{ ...fixture.seats[0], evidenceCount: 3, tiles: allFaces([model('3m', .4, 5), ...fixture.seats[0].tiles]) },
+            ...fixture.seats.slice(1)] });
+        const changed = { event: element('opponent-waits-event').textContent, cue: cue(left), expanded: left.open,
+          rankedFirst: left.querySelector('[data-tile]').dataset.tile };
+        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel };
+      }
+
       try {
+        const { panel, ...waits } = await opponentWaitPanel();
         await view.open({ src: videoUrl, mediaId });
+        waits.clearOnRun = panel.hidden;
         view.video.muted = true;
         await view.video.play();
         const startedAt = view.video.currentTime;
@@ -155,14 +203,29 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
             unchangedSource: view.video.currentSrc === videoUrl, mockActions: session.actions.length },
           outcomes: { afterLoss, afterNextRound, afterFirstWin, afterSecondWin, afterWinningRounds },
           risk: { first, second, third, manualReset, repeated, nextFirst, nextSecond, nextThird },
+          waits,
         };
       } finally {
         view.dispose();
       }
     }, { videoUrl, mediaId, table, settlement, hand, opponents });
 
-    const { playback, outcomes, risk } = evidence;
+    const { playback, outcomes, risk, waits } = evidence;
     assert.deepEqual(playback, { rate: 1, advanced: true, unchangedSource: true, mockActions: 0 });
+    assert.ok(waits.initiallyHidden && waits.visibleBeforeOwnTurn && waits.clearOnRun);
+    assert.deepEqual(waits.first.faces, [34, 34, 34]);
+    assert.match(waits.first.event, /00:14.*左家.*捨5萬/u);
+    assert.match(waits.first.leftCue, /8萬 35.6%.*若已聽牌/u);
+    assert.match(waits.first.shape, /35.6%.*若已聽牌.*公開牌局形狀及捨牌/u);
+    assert.match(waits.first.zero, /不符合目前牌型假設/u);
+    assert.match(waits.first.noEvidence, /未知/u);
+    assert.match(waits.first.observed, /牌型可證.*等此牌/u);
+    assert.match(waits.first.ruledOut, /牌型可證.*未等此牌/u);
+    assert.match(waits.first.calibrated, /25.0%.*校準估計/u);
+    assert.match(waits.changed.event, /00:16.*右家.*碰2筒/u);
+    assert.equal(waits.changed.expanded, true);
+    assert.match(waits.changed.cue, /3萬 40.0%、8萬 35.6%/u);
+    assert.equal(waits.changed.rankedFirst, '3m');
     assert.equal(outcomes.afterLoss.mode, 'offense');
     assert.match(outcomes.afterLoss.outcome, /-100/u);
     assert.match(outcomes.afterLoss.next, /下一局.* (?:偏防守).*連勝 0/u);
