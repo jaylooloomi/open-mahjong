@@ -1,12 +1,11 @@
 import { readTaiwanWallCount } from '../phase1/majiang-taiwan-board.mjs';
 import { readPracticeActiveSeat, readPracticeRack, readPracticeSettlement } from './practice-board.mjs';
 import { createPracticeRiverTracker } from './practice-river.mjs';
+import { readPracticeWallCount } from './practice-wall.mjs';
 import { locateSimulatorControls } from './simulator-controls.mjs';
 
 const seats = ['bottom', 'left', 'top', 'right'];
 const interactiveTable = new Set(['table', 'claim', 'variants', 'win-choice']);
-const isModernWallInk = color => (color >>> 16) > 190 && ((color >>> 8) & 255) > 150 &&
-  (color & 255) > 95 && (color & 255) < 190;
 
 function noteIssues(seat, index) {
   const issues = [];
@@ -25,7 +24,8 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
   let settled = false;
 
   return frame => {
-    const pixels = { width: frame.width, height: frame.height, rgb: frame.rgb ?? frame.data };
+    const pixels = { width: frame.width, height: frame.height, rgb: frame.rgb ?? frame.data,
+      observedAtMs: frame.observedAtMs };
     const view = locateSimulatorControls(pixels);
     const table = interactiveTable.has(view.family);
     const board = view.board;
@@ -39,7 +39,7 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const ownMelds = visibleMelds?.bottom?.melds;
     const ownRack = table ? readPracticeRack(pixels, board, { meldCount: ownMelds?.length ?? 0 }) : null;
     const observedRiver = table ? river.observe(pixels, board, activeSeat) : null;
-    const wall = table ? readTaiwanWallCount(pixels, board, { isInk: isModernWallInk }) ?? readTaiwanWallCount(pixels, board) : null;
+    const wall = table ? readPracticeWallCount(pixels, board) ?? readTaiwanWallCount(pixels, board) : null;
     const hands = seats.map(position => {
       const isOwn = position === 'bottom';
       const hand = isOwn && ownRack?.slots.length ? ownRack.slots.map(slot => slot.tile) : null;

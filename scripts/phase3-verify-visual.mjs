@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs, isDeepStrictEqual } from 'node:util';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
+import { createPhaseTwoVision } from '../src/phase2/phase2-vision.mjs';
 
 const require = createRequire(import.meta.url);
 const bundledPng = join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/pngjs');
@@ -15,7 +16,7 @@ const { PNG } = require(process.env.OPEN_MAHJONG_PNGJS ?? (existsSync(bundledPng
 const faces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
   .concat([...'ESWNFCP'], Array.from({ length: 8 }, (_, index) => `flower-${index + 1}`));
 const seats = ['bottom', 'right', 'top', 'left'];
-const relevantButton = /^(?:我要打麻將！|開始|吃|碰|槓|胡|胡了！|我胡了|過|聽牌|取消聽牌|返回|取消|打下一局|對子|不，我還能更大\.\.\.|\d{3}[萬條筒])$/u;
+const relevantButton = /^(?:我要打麻將！|開始|吃|碰|槓|補槓|胡|胡了！|我胡了|過|聽牌|取消聽牌|返回|取消|打下一局|對子|不，我還能更大\.\.\.|\d{3}[萬條筒])$/u;
 const canonicalLabel = label => label?.replace(/[「」\s]/gu, '');
 
 function inside(point, bounds, frame) {
@@ -44,6 +45,10 @@ function checkFrame(expected, frame, readout, verify) {
     const relevant = view.controls.filter(control => canonicalLabel(control.label) === canonicalLabel(button.label));
     verify(`button:${canonicalLabel(button.label)}`, button.enabled, relevant.some(control => control.state === 'enabled' &&
       inside(control.clickPoint, button.rect, frame)));
+  }
+  for (const control of view.controls.filter(control => control.state === 'enabled' && relevantButton.test(canonicalLabel(control.label) ?? ''))) {
+    if (!expected.buttons.some(button => button.enabled && canonicalLabel(button.label) === canonicalLabel(control.label) &&
+        inside(control.clickPoint, button.rect, frame))) verify('unexpectedButton', false, canonicalLabel(control.label));
   }
   if (!cover && expected.activeSeat !== null) verify('activeSeat', seats[expected.activeSeat], observation.state.activeSeat);
   const visibleWall = /^剩餘\s*(\d+)\s*張$/u.exec(expected.remaining);
@@ -92,10 +97,14 @@ for (const entry of manifest.cases) {
   const expected = new Map(witness.evidence.map(row => [row.frameId, row]));
   assert.equal(expected.size, entry.frames.length);
   const read = createPracticeObservationReader({ readMelds: readPracticeMelds });
+  const vision = createPhaseTwoVision({ runId: `audit-${entry.seed}`, matchId: `practice-${entry.seed}`,
+    mediaId: `practice-${entry.seed}` });
+  const emittedDiscards = new Map();
   const counts = {};
   const failures = [];
   let lastTime = -1;
-  for (const frame of entry.frames) {
+  let lastSourceTime = -1;
+  for (const [frameIndex, frame] of entry.frames.entries()) {
     assert.ok(frame.atMs >= lastTime, 'Screenshot times must be ordered.');
     lastTime = frame.atMs;
     const witnessFrame = expected.get(frame.id);
@@ -110,7 +119,15 @@ for (const entry of manifest.cases) {
       rgb[output + 1] = data[input + 1];
       rgb[output + 2] = data[input + 2];
     }
-    const readout = read({ width, height, rgb });
+    const readout = read({ width, height, rgb, observedAtMs: frame.atMs });
+    lastSourceTime = Math.max(lastSourceTime + 0.001, frame.atMs);
+    const messages = vision.push({ source: { timeMs: lastSourceTime, frameIndex },
+      observedAtMs: frame.atMs, availableAtMs: frame.atMs, geometry: { version: `${width}x${height}`, width, height },
+      observation: readout.observation });
+    for (const message of messages) {
+      if (message.type === 'discard') emittedDiscards.set(message.discard.id,
+        [message.discard.position, message.discard.tile]);
+    }
     checkFrame({ ...witnessFrame, outcome: witness.result }, frame, readout, (field, wanted, actual) => {
       const count = counts[field] ??= { checked: 0, missed: 0, mismatched: 0 };
       count.checked++;
@@ -120,12 +137,17 @@ for (const entry of manifest.cases) {
       failures.push({ frame: frame.id, screenshot: frame.path, step: frame.stepId, field, expected: wanted, actual });
     });
   }
-  cases.push({ seed: entry.seed, purpose: entry.purpose, frames: entry.frames.length, counts, failures });
+  const expectedDiscards = witness.engine.filter(event => event.type === 'discard')
+    .map(event => [seats[event.details.seat], faces[event.details.face]]);
+  const actualDiscards = [...emittedDiscards.values()];
+  const timeline = { expected: expectedDiscards, actual: actualDiscards, passed: isDeepStrictEqual(expectedDiscards, actualDiscards) };
+  cases.push({ seed: entry.seed, purpose: entry.purpose, frames: entry.frames.length, counts, failures, timeline });
   console.log(`Seed ${entry.seed}: ${entry.frames.length} frames, ${failures.length} visual discrepancies.`);
 }
 const coverage = cases.length >= 3 && cases.some(entry => entry.purpose === 'holdout') &&
   cases.every(entry => entry.counts.ownHand && entry.counts.riverFaces && entry.counts.settlement);
-const report = { version: 1, source: manifestPath, coverage, passed: coverage && cases.every(entry => !entry.failures.length), cases };
+const report = { version: 1, source: manifestPath, coverage,
+  passed: coverage && cases.every(entry => !entry.failures.length && entry.timeline.passed), cases };
 const output = resolve(values.output ?? join(directory, 'visual-report.json'));
 await writeFile(output, JSON.stringify(report, null, 2) + '\n');
 console.log(output);

@@ -6,18 +6,21 @@ import { createTableJournal, readLocalJson } from './local-table-journal.mjs';
 import { prepareMajiangTaiwan } from './prepare-majiang-taiwan.mjs';
 import { createStrategyRuntime } from '../src/phase2/phase2-strategy.mjs';
 
-const [checkout, requestedPort = '8766'] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const optical = args[0] === '--optical';
+const [checkout, requestedPort = optical ? '8768' : '8766'] = optical ? args.slice(1) : args;
 const host = '127.0.0.1';
 const port = Number(requestedPort);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error('Usage: node scripts/serve-majiang-taiwan-fixture.mjs [game-checkout] [port]');
+  throw new Error('Usage: node scripts/serve-majiang-taiwan-fixture.mjs [--optical] [game-checkout] [port]');
 }
 const gameRoot = checkout ? await realpath(checkout) : await prepareMajiangTaiwan();
 const fixturePrefix = '/_open-mahjong';
 const cssPath = `${fixturePrefix}/visual.css`;
 const css = new URL('../simulator/majiang-taiwan-visual.css', import.meta.url);
 const accessibleClient = new URL('../simulator/majiang-taiwan-accessibility.mjs', import.meta.url);
-const journal = createTableJournal(fileURLToPath(new URL('../output/local-table-logs/', import.meta.url)));
+const journalDirectory = optical ? '../output/phase3-table-logs/' : '../output/local-table-logs/';
+const journal = createTableJournal(fileURLToPath(new URL(journalDirectory, import.meta.url)));
 const marks = ['origin', 'corner', 'eligibility', 'active', 'result'].map(name =>
   `<span class="open-fixture-mark open-fixture-${name}" aria-hidden="true"></span>`).join('\n');
 async function renderBoard() {
@@ -25,6 +28,9 @@ async function renderBoard() {
   if (!source.includes('</head>') || !source.includes('</main>')) {
     throw new Error('The game checkout does not expose the expected board markup.');
   }
+  if (optical) return source.replace('</head>',
+    `<meta name="local-game-journal" content="${fixturePrefix}/journal">\n</head>`)
+    .replace('</title>', '｜Open Mahjong Phase Three</title>');
   return source.replace('</head>', `<meta name="local-game-journal" content="${fixturePrefix}/journal">
   <script type="module" src="${fixturePrefix}/accessibility.mjs"></script>
   <link rel="stylesheet" href="${cssPath}">\n</head>`)
@@ -73,7 +79,7 @@ const server = createServer(async (request, response) => {
         await journal(await readLocalJson(request));
         return send(200, 'application/json', '{}');
       }
-      if (request.url === `${fixturePrefix}/recommend`) {
+      if (!optical && request.url === `${fixturePrefix}/recommend`) {
         const table = await readLocalJson(request);
         if (table?.state?.seats?.length !== 4 || table.state.seats[0].hand?.length > 17 ||
             !Array.isArray(table.turn?.candidateSlots) || table.turn.candidateSlots.length > 17) {
@@ -89,8 +95,8 @@ const server = createServer(async (request, response) => {
   try {
     const pathname = decodeURIComponent(new URL(request.url, `http://${host}:${port}`).pathname);
     if (pathname === '/' || pathname === '/index.html') return send(200, 'text/html; charset=utf-8', await renderBoard());
-    if (pathname === cssPath) return send(200, 'text/css; charset=utf-8', await readFile(css));
-    if (pathname === `${fixturePrefix}/accessibility.mjs`) return send(200, 'text/javascript; charset=utf-8', await readFile(accessibleClient));
+    if (!optical && pathname === cssPath) return send(200, 'text/css; charset=utf-8', await readFile(css));
+    if (!optical && pathname === `${fixturePrefix}/accessibility.mjs`) return send(200, 'text/javascript; charset=utf-8', await readFile(accessibleClient));
     if (pathname === `${fixturePrefix}/input-check`) return send(200, 'text/html; charset=utf-8', inputCheckPage);
     if (!/^\/(src|img|audio)\//.test(pathname) || pathname.includes('\\')) return send(404, 'text/plain', 'Not found');
     const extension = pathname.split('.').at(-1).toLowerCase();
@@ -107,6 +113,6 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Open Mahjong browser fixture http://${host}:${port}/`);
+  console.log(`Open Mahjong ${optical ? 'optical practice table' : 'browser fixture'} http://${host}:${port}/`);
   console.log(`Trusted mouse input check http://${host}:${port}${fixturePrefix}/input-check`);
 });

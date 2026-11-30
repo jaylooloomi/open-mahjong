@@ -79,8 +79,13 @@ window.addEventListener('majiang:audio-event', ({ detail }) => log(detail.type, 
 board.addEventListener('click', event => {
   const choice = event.target.closest('button');
   const tile = event.target.closest('.player:first-child > game-tile, .discards > game-tile');
-  if (choice || tile) log('ui.click', { label: choice?.textContent.trim(), face: tile?.getAttribute('tile'),
-    selectable: tile?.classList.contains('selectable'), trusted: event.isTrusted, wait: visibleState().wait });
+  if (!choice && !tile) return;
+  const { x, y, width, height } = board.getBoundingClientRect();
+  const ownRack = tile?.matches('.player:first-child > game-tile:not([locked], [bonus], [hidden])')
+    ? [...tile.parentElement.querySelectorAll(':scope > game-tile:not([locked], [bonus], [hidden])')] : [];
+  log('ui.click', { label: choice?.textContent.trim(), face: tile?.getAttribute('tile'),
+    selectable: tile?.classList.contains('selectable'), trusted: event.isTrusted, wait: visibleState().wait,
+    boardPoint: [event.clientX - x, event.clientY - y], boardSize: [width, height], slot: ownRack.indexOf(tile) });
 }, true);
 window.addEventListener('error', e => log('error', { message: String(e.message).slice(0, 400),
   file: e.filename?.split('/').at(-1)?.split('?')[0], line: e.lineno, column: e.colno }));

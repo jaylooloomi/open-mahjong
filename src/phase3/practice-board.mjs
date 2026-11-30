@@ -38,11 +38,25 @@ function hasNaturalDiscardPrompt(frame, board) {
   // The normal table shows its own instruction in this centered dark tray.
   // Requiring this and the active nameplate avoids treating an animation as a turn.
   const instructionBackground = (r, g, b) => r === 48 && g === 35 && b === 43;
-  return colorCount(frame, board, [264, 602, 520, 609], instructionBackground) > 0.5;
+  return colorCount(frame, board, [264, 602, 520, 609], instructionBackground) > 0.5 ||
+    colorCount(frame, board, [264, 624, 520, 628], instructionBackground) > 0.75;
 }
 
 export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanTile, meldCount = 0 } = {}) {
-  const rack = readMajiangTaiwanRack(frame, board, matchTile);
+  function matchRackTile(pixels, bounds) {
+    const direct = matchTile(pixels, bounds);
+    if (direct) return direct;
+    // A highlighted border can move the estimated glyph center by one pixel.
+    // Only recover a face when independent small crop corrections agree.
+    const candidates = [
+      { ...bounds, y: bounds.y - 1, width: bounds.width + 1 },
+      { ...bounds, x: bounds.x - 1, y: bounds.y - 1 },
+      { ...bounds, width: bounds.width - 1 },
+    ].map(box => matchTile(pixels, box)).filter(candidate => candidate?.error <= 10);
+    return candidates.length >= 2 && candidates.every(candidate => candidate.tile === candidates[0].tile)
+      ? candidates[0] : null;
+  }
+  const rack = readMajiangTaiwanRack(frame, board, matchRackTile);
   const flowers = rack.slots.filter(slot => slot.tile?.startsWith('flower-')).map(slot => slot.tile);
   const hand = rack.slots.filter(slot => !slot.tile?.startsWith('flower-'));
   const ready = readPracticeActiveSeat(frame, board) === 'bottom' && hasNaturalDiscardPrompt(frame, board) &&

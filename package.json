@@ -17,6 +17,7 @@
     "phase3:baseline": "node scripts/phase3-practice-baseline.mjs",
     "phase3:window": "node scripts/phase3-windows-practice.mjs",
     "accept:phase3": "node scripts/phase3-acceptance.mjs",
-    "simulator": "node scripts/serve-majiang-taiwan-fixture.mjs"
+    "simulator": "node scripts/serve-majiang-taiwan-fixture.mjs",
+    "simulator:phase3": "node scripts/serve-majiang-taiwan-fixture.mjs --optical"
   }
 }

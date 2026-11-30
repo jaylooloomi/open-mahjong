@@ -94,12 +94,10 @@ const wallDigits = [
   '011110011001101100011110001111000110111111000011000001101111000',
 ];
 
-const goldWallInk = color => (color >>> 16) > 200 && ((color >>> 8) & 255) > 165 && (color & 255) < 80;
-
-export function readTaiwanWallCount(frame, board, { isInk = goldWallInk } = {}) {
+export function readTaiwanWallCount(frame, board) {
   const gold = Array.from({ length: 13 }, (_, y) => Array.from({ length: 22 }, (_, x) => {
     const color = readMark(frame, board, 635 + x, 96 + y);
-    return isInk(color);
+    return (color >>> 16) > 200 && ((color >>> 8) & 255) > 165 && (color & 255) < 80;
   }));
   const groups = [];
   let left = null;
