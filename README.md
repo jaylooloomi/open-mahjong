@@ -226,6 +226,8 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 
 在專案根目錄執行 `node scripts/serve-majiang-taiwan-fixture.mjs`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。
 
+選「我要打麻將！」時，「每手間隔」決定換人出牌的速度，例如 1500 毫秒是 1.5 秒。選「看電腦自動打」時則調整「電腦自動打延遲」。
+
 啟動指令會用 Git 取得指定版本的 `chymmike/majiang-taiwan`，套用本專案的變更並快取在 `.tmp/`。初次啟動需要網路。已有修改中的遊戲 checkout 時，可用 `node scripts/serve-majiang-taiwan-fixture.mjs ../majiang-taiwan` 測試那一份。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
 
 上家打五筒時，「吃」會在桌面動作列展開可用順子，例如 **345筒** 和 **456筒**，並標出五。點框外仍可選。「返回」回到動作列，最右邊的「過」放棄這一次叫牌。可叫牌時牌桌會等候明確選擇。預設你的右手邊是下家，左手邊是上家。上家的牌不能明槓，牌牆最後三張限制吃、碰及明槓。 [神來也行牌禁制](https://www.gamesofa.com/mj/?op=rule_guide&t=1&topic=j)

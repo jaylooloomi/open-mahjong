@@ -391,3 +391,9 @@ A、B、C 各有自己的檔案範圍。共用資料契約由整合 Agent 維護
 | 診斷 | 比對 `ui.click`、`claim.responses`、`turn.start`、`discard`、`round.score` 和 `heartbeat` 的等待原因。每個分頁有獨立工作階段、巡次和遞增序號。 |
 
 固定情境可用 `wall_hack=open_mahjong_two_dot_chows`、`open_mahjong_upstream_kong`、`open_mahjong_kong_supplement`、`open_mahjong_declare_tenpai` 或 `open_mahjong_draw_after_first_discard` 重跑。設定加在本機牌桌網址的查詢參數。 [啟動方式](README.md#本機十六張練習桌)
+
+### 風位顯示位置提案
+
+建議把場風與局次移到綠色牌桌上緣外側，靠左顯示「東風圈 · 第 1 局」，右側列出實際座位的門風，莊家旁加上「莊」。換莊、換圈或切換出牌方向時，座位標示須跟著實際牌局更新。有連莊時一併標出次數。
+
+局況列應占用自己的版面空間。窄視窗可讓門風換到第二行。驗收時需在牌河滿牌、手牌展開及吃碰胡選單出現時，確認文字、標記均位於牌桌邊框之外，原有牌張點擊位置與擷取定位仍對齊。
