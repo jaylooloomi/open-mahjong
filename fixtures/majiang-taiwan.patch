@@ -73,10 +73,19 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..46c1e9c75100ace419cf95919b0f39f5
 \ No newline at end of file
 +</html>
 diff --git a/src/config.js b/src/config.js
-index 88e6586a36adf6a82ed54cb44b3dd96428027f09..b3277e16ee5a7eca20f73743583ed8095acf645d 100644
+index 88e6586a36adf6a82ed54cb44b3dd96428027f09..c81a34d623cf3e02dc64364ff0d58899dcd12148 100644
 --- a/src/config.js
 +++ b/src/config.js
-@@ -21,6 +21,11 @@ const DEFAULT_CONFIG = {
+@@ -5,6 +5,8 @@ import "./js/core/scoring/taiwan-classical.js";
+ 
+ const noop = () => { };
+ const __console_debug = console.debug.bind(console);
++const computerSpeedPresets = Object.freeze({ extreme: 100, fast: 600, normal: 1200, slow: 2000 });
++const computerTimingKeys = ["PLAY_INTERVAL", "BOT_PLAY_DELAY"];
+ 
+ const DEFAULT_CONFIG = {
+   // This flag needs no explanation
+@@ -21,6 +23,11 @@ const DEFAULT_CONFIG = {
    // The ruleset to play with.
    RULES: `Taiwan Classical`,
  
@@ -88,10 +97,72 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..b3277e16ee5a7eca20f73743583ed809
    // This determines whether you get asked to
    // choose normal vs. automated play when you
    // load the page.
-@@ -116,6 +121,30 @@ let urlConfig = Object.fromEntries(params.entries());
+@@ -69,7 +76,7 @@ const DEFAULT_CONFIG = {
+ 
+   // The number of milliseconds between
+   // players taking their turn.
+-  PLAY_INTERVAL: 100,
++  PLAY_INTERVAL: computerSpeedPresets.normal,
+ 
+   // The number of milliseconds pause
+   // between playing "hands".
+@@ -87,7 +94,7 @@ const DEFAULT_CONFIG = {
+   // When autoplay is enabled, how fast
+   // should the bots play, for people to
+   // be able to enjoy what's happening?
+-  BOT_PLAY_DELAY: 50,
++  BOT_PLAY_DELAY: computerSpeedPresets.normal,
+ 
+   // Turning on wall hacks will set the wall
+   // to very specific walls for debugging
+@@ -102,8 +109,36 @@ const DEFAULT_CONFIG = {
+   WRITE_GAME_LOG: false,
+ };
+ 
+-const fromStorage = JSON.parse(localStorage.getItem("mahjongConfig") || "{}");
+-let currentConfig = Object.assign(fromStorage, DEFAULT_CONFIG);
++function readStoredConfiguration() {
++  try {
++    const stored = JSON.parse(localStorage.getItem("mahjongConfig") || "{}");
++    return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
++  } catch {
++    return {};
++  }
++}
++
++function parseComputerDelay(value) {
++  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
++  const delay = Number(value);
++  return Number.isFinite(delay) && delay >= 0 ? delay : undefined;
++}
++
++function saveComputerTiming(playInterval, botPlayDelay) {
++  const stored = readStoredConfiguration();
++  for (const [index, value] of [playInterval, botPlayDelay].entries()) {
++    const key = computerTimingKeys[index];
++    const delay = parseComputerDelay(value);
++    delete stored[key.toLowerCase()];
++    if (delay === undefined) delete stored[key];
++    else stored[key] = delay;
++  }
++  if (Object.keys(stored).length) localStorage.setItem("mahjongConfig", JSON.stringify(stored));
++  else localStorage.removeItem("mahjongConfig");
++}
++
++const fromStorage = readStoredConfiguration();
++let currentConfig = { ...fromStorage, ...DEFAULT_CONFIG };
+ 
+ // runtime overrides?
+ let queryArgs = globalThis.location.search.replace(
+@@ -115,6 +150,34 @@ let params = new URLSearchParams(queryArgs);
+ let urlConfig = Object.fromEntries(params.entries());
  
  currentConfig = Object.assign(currentConfig, urlConfig);
- 
++for (const key of computerTimingKeys) {
++  const savedDelay = parseComputerDelay(fromStorage[key]) ?? parseComputerDelay(fromStorage[key.toLowerCase()]);
++  currentConfig[key] = parseComputerDelay(urlConfig[key]) ?? savedDelay ?? DEFAULT_CONFIG[key];
++}
++
 +const turnDirectionPreference = "mahjongTurnDirection";
 +const openHandsPreference = "mahjongShowOpenHands";
 +const requestedTurnDirection = urlConfig.TURN_DIRECTION ?? localStorage.getItem(turnDirectionPreference);
@@ -115,11 +186,10 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..b3277e16ee5a7eca20f73743583ed809
 +function shouldShowOpenHands() {
 +  return config.SHOW_OPEN_HANDS || config.BOT_PLAY || config.FORCE_OPEN_BOT_PLAY;
 +}
-+
+ 
  for (const [key, value] of Object.entries(currentConfig)) {
    if (value === "true") currentConfig[key] = true;
-   if (value === "false") currentConfig[key] = false;
-@@ -125,10 +154,7 @@ for (const [key, value] of Object.entries(currentConfig)) {
+@@ -125,10 +188,7 @@ for (const [key, value] of Object.entries(currentConfig)) {
  
  console.log("playing with", currentConfig);
  
@@ -131,12 +201,12 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..b3277e16ee5a7eca20f73743583ed809
  
  // Taiwan 16-tile mahjong: hand size and set count
  const HAND_TILE_COUNT = 16;  // 台灣麻將：16 張手牌
-@@ -385,4 +411,4 @@ config.set({ DEBUG: currentConfig.DEBUG });
+@@ -385,4 +445,4 @@ config.set({ DEBUG: currentConfig.DEBUG });
  config.log = playlog.log;
  config.flushLog = playlog.flush;
  
 -export { config, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
-+export { config, saveTurnDirection, saveOpenHands, shouldShowOpenHands, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
++export { config, computerSpeedPresets, saveComputerTiming, saveTurnDirection, saveOpenHands, shouldShowOpenHands, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
 diff --git a/src/css/animations.css b/src/css/animations.css
 index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af0d0589bd 100644
 --- a/src/css/animations.css
@@ -3607,16 +3677,27 @@ index 0a5ebc296e1b901cf7b7eec105b772101dcc1330..59f385c8db47a17c1006018f8fc46a49
      let table = document.createElement('table');
      let data = [
 diff --git a/src/js/page/modal/settings.js b/src/js/page/modal/settings.js
-index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..0463edbac39cf455c48a37110774c5e7a34a8bda 100644
+index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..83996c549a69327e05b34fe4e311fd82186b4c79 100644
 --- a/src/js/page/modal/settings.js
 +++ b/src/js/page/modal/settings.js
-@@ -1,4 +1,4 @@
+@@ -1,7 +1,15 @@
 -import { config } from "../../../config.js";
-+import { config, saveOpenHands, saveTurnDirection } from "../../../config.js";
++import { computerSpeedPresets, config, saveComputerTiming, saveOpenHands, saveTurnDirection } from "../../../config.js";
  
  import { WallHack } from "../../core/game/wall/wall-hack.js";
  
-@@ -12,7 +12,7 @@ class SettingsModal {
++const computerSpeedLabels = {
++  extreme: "極快",
++  fast: "快速",
++  normal: "正常",
++  slow: "慢速（方便看牌）",
++  custom: "自訂",
++};
++
+ class SettingsModal {
+   constructor(modal) {
+     this.modal = modal;
+@@ -12,7 +20,7 @@ class SettingsModal {
      panel.innerHTML = `
        <h3>遊戲設定</h3>
        <p>
@@ -3625,7 +3706,17 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..0463edbac39cf455c48a37110774c5e7
        </p>
      `;
      const options = this.getOptions();
-@@ -40,18 +40,28 @@ class SettingsModal {
+@@ -26,6 +34,9 @@ class SettingsModal {
+ 
+   addFormControls(panel, form, options) {
+     const table = form.querySelector(`table`);
++    const playInterval = form.querySelector(".play_interval");
++    const botPlayDelay = form.querySelector(".bot_play_delay");
++    this.bindComputerSpeed(form.querySelector(".computer_speed"), [playInterval, botPlayDelay]);
+     let row = document.createElement(`tr`);
+     row.classList.add(`spacer-1`);
+     row.innerHTML = `
+@@ -40,18 +51,55 @@ class SettingsModal {
  
      form.addEventListener(`submit`, (evt) => {
        evt.preventDefault();
@@ -3637,8 +3728,9 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..0463edbac39cf455c48a37110774c5e7
 +      const direction = form.querySelector(".turn_direction").value;
 +      saveTurnDirection(direction);
 +      saveOpenHands(form.querySelector(".show_open_hands").value === "true");
++      saveComputerTiming(playInterval.value, botPlayDelay.value);
 +      const values = new URLSearchParams(options
-+        .filter((entry) => entry.key && entry.value != entry.default_value)
++        .filter((entry) => entry.key && entry.key !== "computer_speed" && entry.value != entry.default_value)
 +        .map((entry) => [entry.key, entry.value]));
 +      const search = values.size ? `?${values}` : "";
 +      if (globalThis.location.search === search) globalThis.location.reload();
@@ -3654,13 +3746,39 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..0463edbac39cf455c48a37110774c5e7
 +      evt.preventDefault();
 +      saveTurnDirection();
 +      saveOpenHands();
++      saveComputerTiming();
 +      if (globalThis.location.search) globalThis.location.search = "";
 +      else globalThis.location.reload();
 +    });
++  }
++
++  bindComputerSpeed(select, timings) {
++    let applyingPreset = false;
++    select.addEventListener("input", () => {
++      const delay = computerSpeedPresets[select.value];
++      if (delay === undefined) return;
++      applyingPreset = true;
++      for (const field of timings) {
++        field.value = String(delay);
++        field.dispatchEvent(new Event("input"));
++      }
++      applyingPreset = false;
++    });
++    for (const field of timings) {
++      field.setAttribute("type", "number");
++      field.setAttribute("min", "0");
++      field.setAttribute("step", "any");
++      field.required = true;
++      field.addEventListener("input", () => {
++        if (applyingPreset) return;
++        select.value = "custom";
++        select.dispatchEvent(new Event("input"));
++      });
++    }
    }
  
    getOptions() {
-@@ -61,9 +71,19 @@ class SettingsModal {
+@@ -61,9 +109,25 @@ class SettingsModal {
          // basic boolean flags:
        },
        {
@@ -3679,20 +3797,51 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..0463edbac39cf455c48a37110774c5e7
 +        key: "show_open_hands",
          toggle: true,
 +        optionLabels: { true: "開啟", false: "關閉" },
++      },
++      {
++        label: "電腦出牌速度",
++        key: "computer_speed",
++        options: Object.keys(computerSpeedLabels),
++        optionLabels: computerSpeedLabels,
        },
        {
          label: `✨ 標示可吃碰的牌`,
-@@ -123,6 +143,10 @@ class SettingsModal {
-         key: `bot_chicken_threshold`,
+@@ -124,7 +188,11 @@ class SettingsModal {
          debug_only: true,
        },
-+      {
+       {
+-        label: `每手間隔 (毫秒)`,
 +        label: "叫牌等待（毫秒）",
 +        key: "claim_interval",
 +      },
-       {
-         label: `每手間隔 (毫秒)`,
++      {
++        label: "人機對局每手間隔（毫秒）",
          key: `play_interval`,
+       },
+       {
+@@ -136,7 +204,7 @@ class SettingsModal {
+         key: `bot_delay_before_discard_ends`,
+       },
+       {
+-        label: `電腦自動打延遲 (毫秒)`,
++        label: "觀戰每手間隔（毫秒）",
+         key: `bot_play_delay`,
+       },
+       // and debug hacking
+@@ -150,7 +218,12 @@ class SettingsModal {
+ 
+     options.forEach((entry) => {
+       const { key } = entry;
+-      if (key) {
++      if (key === "computer_speed") {
++        entry.value = Object.keys(computerSpeedPresets).find(
++          preset => computerSpeedPresets[preset] === config.PLAY_INTERVAL && computerSpeedPresets[preset] === config.BOT_PLAY_DELAY
++        ) ?? "custom";
++        entry.default_value = "normal";
++      } else if (key) {
+         const CONFIG_KEY = key.toUpperCase();
+         entry.value = config[CONFIG_KEY];
+         entry.default_value = config.DEFAULT_CONFIG[CONFIG_KEY];
 diff --git a/src/js/page/page-pause.js b/src/js/page/page-pause.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..1bb2d1f0adf2e633b93682734384ff5dca8fafad
@@ -5028,6 +5177,181 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +  assert.equal(await new Promise(resolve => player.getDiscard(20, resolve)), hand[4]);
 +  assert.equal(player.canKongAfterClaim(), true);
 +  assert.equal(player.canDiscardTile(hand[0]), true);
++});
+diff --git a/test/computer-speed-settings.test.mjs b/test/computer-speed-settings.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fee85cbef264111d3c7c1a942cf7daefae26adc
+--- /dev/null
++++ b/test/computer-speed-settings.test.mjs
+@@ -0,0 +1,169 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++class Element extends EventTarget {
++  children = [];
++  attributes = new Map();
++  dataset = {};
++  style = {};
++  classes = new Set();
++  classList = {
++    add: name => this.classes.add(name),
++    remove: name => this.classes.delete(name),
++    contains: name => this.classes.has(name),
++    toggle: name => this.classes.has(name) ? this.classes.delete(name) : this.classes.add(name),
++  };
++
++  constructor(tag) {
++    super();
++    this.tag = tag;
++  }
++
++  setAttribute(name, value) { this.attributes.set(name, value); }
++  append(...children) { children.forEach(child => this.appendChild(child)); }
++  appendChild(child) {
++    child.parentNode?.removeChild(child);
++    child.parentNode = this;
++    this.children.push(child);
++  }
++  removeChild(child) {
++    this.children = this.children.filter(node => node !== child);
++    child.parentNode = undefined;
++  }
++  focus() {}
++  click() { this.dispatchEvent(new Event("click", { cancelable: true })); }
++
++  // The real settings renderer creates the field and footer inputs as table-row markup.
++  set innerHTML(markup) {
++    if (this.tag !== "tr") return;
++    const label = markup.match(/data-toggle="([^"]+)"/)?.[1];
++    if (label) {
++      const cell = new Element("td");
++      cell.setAttribute("data-toggle", label);
++      this.append(cell);
++    }
++    const select = markup.match(/<select class="([^"]+)">([\s\S]*?)<\/select>/);
++    const input = markup.match(/<input class="([^"]+)"[^>]*value="([^"]*)"/);
++    if (select || input) {
++      const cell = new Element("td");
++      const field = new Element(select ? "select" : "input");
++      (select ?? input)[1].split(" ").forEach(name => field.classList.add(name));
++      if (select) {
++        field.options = [...select[2].matchAll(/<option value="([^"]*)"( selected)?>(.*?)<\/option>/g)]
++          .map(([, value, selected, label]) => ({ value, selected: Boolean(selected), label }));
++        field.value = field.options.find(option => option.selected)?.value ?? field.options[0].value;
++      } else field.value = input[2];
++      cell.append(field);
++      this.append(cell);
++    }
++    for (const [, id] of markup.matchAll(/<input id="([^"]+)"/g)) {
++      const field = new Element("input");
++      field.id = id;
++      this.append(field);
++    }
++  }
++
++  querySelector(selector) {
++    const attribute = selector.match(/^\[data-toggle="([^"]+)"\]$/);
++    for (const child of this.children) {
++      if (selector.startsWith(".") ? child.classList.contains(selector.slice(1))
++        : selector.startsWith("#") ? child.id === selector.slice(1)
++        : attribute ? child.attributes.get("data-toggle") === attribute[1]
++        : child.tag === selector) return child;
++      const nested = child.querySelector(selector);
++      if (nested) return nested;
++    }
++    return null;
++  }
++}
++
++const board = new Element("main");
++board.classList.add("board");
++const overlay = new Element("div");
++overlay.classList.add("modal");
++const stored = new Map();
++const location = { search: "", reloads: 0, reload() { this.reloads++; } };
++Object.assign(globalThis, {
++  document: Object.assign(new EventTarget(), {
++    documentElement: { dataset: {} },
++    createElement: tag => new Element(tag),
++    querySelector: selector => selector === ".board" ? board : overlay,
++  }),
++  localStorage: {
++    getItem: key => stored.get(key) ?? null,
++    setItem: (key, value) => stored.set(key, value),
++    removeItem: key => stored.delete(key),
++  },
++  location,
++  HTMLElement: Element,
++  Image: class {},
++  customElements: { define() {} },
++});
++await import("../src/js/core/utils/utils.js");
++const { config, computerSpeedPresets } = await import("../src/config.js");
++const { modal } = await import("../src/js/page/modal/modal.js");
++
++const input = (field, value) => {
++  field.value = value;
++  field.dispatchEvent(new Event("input"));
++};
++const delays = config => [config.PLAY_INTERVAL, config.BOT_PLAY_DELAY];
++
++test("actual settings opens at 正常, applies every preset, and saves/reset independent custom delays", async () => {
++  assert.deepEqual(delays(config), [1200, 1200]);
++  assert.equal(config.CLAIM_INTERVAL, 5000);
++  modal.pickPlaySettings();
++  const form = overlay.querySelector("form");
++  const select = form.querySelector(".computer_speed");
++  const play = form.querySelector(".play_interval");
++  const watch = form.querySelector(".bot_play_delay");
++  const timing = () => [play.value, watch.value];
++  assert.equal(select.attributes.get("aria-label"), "電腦出牌速度");
++  assert.deepEqual(select.options.map(option => option.label), ["極快", "快速", "正常", "慢速（方便看牌）", "自訂"]);
++  assert.equal(select.value, "normal");
++  assert.deepEqual(timing(), ["1200", "1200"]);
++
++  for (const [preset, delay] of Object.entries(computerSpeedPresets)) {
++    input(select, preset);
++    assert.equal(select.value, preset);
++    assert.deepEqual(timing(), [String(delay), String(delay)]);
++  }
++  input(select, "custom");
++  assert.deepEqual(timing(), ["2000", "2000"]);
++  input(select, "fast");
++  input(play, "725");
++  assert.equal(select.value, "custom");
++  assert.equal(watch.value, "600");
++  input(watch, "2500");
++  assert.equal(select.value, "custom");
++  assert.equal(stored.size, 0);
++  form.dispatchEvent(new Event("submit", { cancelable: true }));
++  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 725, BOT_PLAY_DELAY: 2500 });
++  const query = new URLSearchParams(location.search);
++  assert.equal(query.get("play_interval"), "725");
++  assert.equal(query.get("bot_play_delay"), "2500");
++  assert.equal(query.has("computer_speed"), false);
++  assert.deepEqual(delays((await import("../src/config.js?speed-case=saved-url")).config), [725, 2500]);
++  form.querySelector("#reset").click();
++  assert.equal(location.search, "");
++  assert.equal(stored.has("mahjongConfig"), false);
++  assert.deepEqual(delays((await import("../src/config.js?speed-case=reset")).config), [1200, 1200]);
++});
++
++test("old saved speeds and explicit URL keys retain independent values and open as 自訂", async () => {
++  stored.set("mahjongConfig", JSON.stringify({ PLAY_INTERVAL: 1700, bot_play_delay: "3300", unrelated: true }));
++  assert.deepEqual(delays((await import("../src/config.js?speed-case=old-saved")).config), [1700, 3300]);
++  location.search = "?play_interval=0&claim_interval=900";
++  const loaded = (await import("../src/config.js?speed-case=partial-url")).config;
++  assert.deepEqual(delays(loaded), [0, 3300]);
++  assert.equal(loaded.CLAIM_INTERVAL, 900);
++  config.set({ PLAY_INTERVAL: 0, BOT_PLAY_DELAY: 3300 });
++  modal.close();
++  modal.pickPlaySettings();
++  const form = overlay.querySelector("form");
++  assert.equal(form.querySelector(".computer_speed").value, "custom");
++  assert.equal(form.querySelector(".play_interval").value, "0");
++  assert.equal(form.querySelector(".bot_play_delay").value, "3300");
++  form.querySelector("#reset").click();
++  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: true });
 +});
 diff --git a/test/hand-result.test.mjs b/test/hand-result.test.mjs
 new file mode 100644

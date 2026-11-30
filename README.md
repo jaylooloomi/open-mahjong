@@ -226,7 +226,7 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 
 在專案根目錄執行 `node scripts/serve-majiang-taiwan-fixture.mjs`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。
 
-選「我要打麻將！」時，「每手間隔」決定換人出牌的速度，例如 2000 毫秒是 2 秒。選「看電腦自動打」時則調整「電腦自動打延遲」。正常出牌時，牌從該座位的方向飛進牌河，飛行時間約半秒。擷取靜態校準圖時才停用動畫。
+到「設定 → 電腦出牌速度」可選極快（0.1 秒）、快速（0.6 秒）、正常（1.2 秒）或慢速（2 秒）。新安裝預設正常；想看清楚每家從哪裡打出牌，可選慢速。選「使用這些設定開始」會儲存速度並重開牌局，同時套用在人機對局及電腦觀戰。選「自訂」可分別調整「每手間隔」與「電腦自動打延遲」。正常出牌時，牌從出牌人的座位飛進牌河，動畫約半秒。
 
 啟動指令會用 Git 取得指定版本的 `chymmike/majiang-taiwan`，套用本專案的變更並快取在 `.tmp/`。初次啟動需要網路。已有修改中的遊戲 checkout 時，可用 `node scripts/serve-majiang-taiwan-fixture.mjs ../majiang-taiwan` 測試那一份。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
 
