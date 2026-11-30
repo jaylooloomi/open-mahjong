@@ -28,7 +28,8 @@ function sent(frame, control) {
 test('rejects empty, excessive and non-control sequences and copies valid input', () => {
   for (const input of [[], new Array(2), Array(17).fill('ting'), 'ting', ['discard'], [[15, 22]],
     [{ action: 'chi', x: 15 }], [{ action: 'claim-variant', label: 'unrelated' }],
-    [{ action: 'claim-variant', label: '456萬', x: 15 }]]) {
+    [{ action: 'claim-variant', label: '456萬', x: 15 }], [{ action: 'discard', tile: 'flower-1' }],
+    [{ action: 'discard', tile: 'N', x: 15 }]]) {
     assert.throws(() => createPracticeControlExercise(input), TypeError);
   }
   const request = { action: 'claim-variant', label: '456萬' };
@@ -43,9 +44,9 @@ test('accepts only requested, uniquely visible targets in compatible families', 
   const fallback = () => pass;
   const exercise = createPracticeControlExercise(['kong']);
   assert.deepEqual(exercise.select(seen('claim', button('kong', { state: 'disabled' }), pass), sample(1), fallback),
-    { control: null, allowDiscard: false });
+    { control: null, allowDiscard: false, discardTile: null });
   assert.deepEqual(exercise.select(seen('claim', control, button('kong', { x: 110 }), pass), sample(2), fallback),
-    { control: null, allowDiscard: false });
+    { control: null, allowDiscard: false, discardTile: null });
   assert.equal(exercise.select(seen('unknown', control, pass), sample(3), fallback).control, null);
   assert.equal(exercise.select(seen('obscured', control, pass), sample(4), fallback).control, null);
   assert.equal(exercise.select(seen('claim', control), sample(5, false)).control, null);
@@ -65,6 +66,24 @@ test('unrelated visible windows may use the normal strategy without consuming th
   assert.equal(exercise.progress().completed, 0);
   assert.equal(exercise.select(seen('table'), sample(2)).allowDiscard, true);
   assert.equal(exercise.select(seen('claim', button('chi', { state: 'disabled' })), sample(3)).allowDiscard, false);
+});
+
+test('an explicit prep discard requests a face without exposing input coordinates or a default discard', () => {
+  const exercise = createPracticeControlExercise([{ action: 'discard', tile: 'N' }, 'kong']);
+  const frame = sample(2);
+  const planOnModal = exercise.select(seen('claim', button('pass')), sample(1));
+  assert.equal(planOnModal.discardTile, null);
+  const select = () => exercise.select(seen('table'), frame);
+  const intent = { ...scope, action: 'discard', tile: 'N', bounds: [31, 42, 4, 5] };
+  const outcome = { ...sent(frame), tile: 'N' };
+  const prepare = select();
+  assert.deepEqual(prepare, { control: null, allowDiscard: false, discardTile: 'N' });
+  assert.equal(exercise.recordDispatch({ plan: prepare, frame, intent: { ...intent, tile: 'S' }, action: outcome }), false);
+  assert.equal(exercise.recordDispatch({ plan: select(), frame, intent, action: { ...outcome, tile: 'S' } }), false);
+  assert.equal(exercise.recordDispatch({ plan: select(), frame, intent: { ...intent, bounds: [31, 42, 0, 5] },
+    action: outcome }), false);
+  assert.equal(exercise.recordDispatch({ plan: select(), frame, intent, action: outcome }), true);
+  assert.deepEqual(exercise.progress().next, { action: 'kong' });
 });
 
 test('a variant without an exact label must be unique, and duplicate labels still block', () => {
@@ -101,7 +120,7 @@ test('advances a control only on a matching confirmed Windows dispatch', () => {
   assert.equal(exercise.progress().completed, 1);
   const unknown = sample(3);
   assert.equal(retry(unknown, { performed: false, inputStatus: 'unconfirmed' }), false);
-  assert.deepEqual(exercise.select(table, sample(4)), { control: null, allowDiscard: false });
+  assert.deepEqual(exercise.select(table, sample(4)), { control: null, allowDiscard: false, discardTile: null });
   assert.equal(exercise.progress().completed, 1);
 });
 
@@ -143,5 +162,5 @@ test('the actual action runner rechecks a two-frame choice and dispatches each v
   assert.equal(await tick(sample(11), 'claim-b', peng), true);
   assert.deepEqual(clicks, ['chi', 'chi-option', 'back', 'ting', 'peng']);
   assert.deepEqual(exercise.progress(), { completed: 5, total: 5, next: null, complete: true });
-  assert.deepEqual(exercise.select(seen('table'), sample(12)), { control: null, allowDiscard: false });
+  assert.deepEqual(exercise.select(seen('table'), sample(12)), { control: null, allowDiscard: false, discardTile: null });
 });
