@@ -157,7 +157,7 @@ async function setupPage(page) {
   }
   await page.addStyleTag({ content: 'html, body { overflow: hidden !important; }' });
   await page.getByRole('button', { name: '我要打麻將！', exact: true }).click();
-  await page.getByRole('button', { name: '開始！', exact: true }).waitFor();
+  await page.getByRole('button', { name: '開始', exact: true }).waitFor();
   const board = await page.locator('.board').boundingBox();
   assert.deepEqual([board?.width, board?.height], [boardSize, boardSize]);
   assert.equal(await page.evaluate(() => devicePixelRatio), 1);
@@ -260,7 +260,7 @@ try {
   diagnostics.stage = 'game-ready';
   const board = await setupPage(game);
   if (values.calibrate) {
-    await game.getByRole('button', { name: '開始！', exact: true }).click();
+    await game.getByRole('button', { name: '開始', exact: true }).click();
     await game.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgb(59, 230, 210)', waitSelector);
     await game.screenshot({ path: join(out, 'board.png'), clip: board });
     await writeFile(join(out, 'opening.json'), JSON.stringify(await game.evaluate(() => ({
@@ -314,7 +314,7 @@ try {
       return state?.controller && state?.status === 'live' && state;
     }, 10000, 'The dashboard did not start capturing the owned game window.');
     assert.equal(snapshot.armed, false);
-    const start = game.getByRole('button', { name: '開始！', exact: true });
+    const start = game.getByRole('button', { name: '開始', exact: true });
     if (await start.isVisible()) await start.click({ timeout: 2000 });
     await eventually(() => game.evaluate(selector => getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgb(59, 230, 210)', waitSelector),
       4000, 'The owned practice game did not enter its first discard turn.');

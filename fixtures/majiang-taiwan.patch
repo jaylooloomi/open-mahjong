@@ -122,10 +122,10 @@ index d3721a375aaec1b2500c7f66f2809d418f177a47..a305758c60a4ebca7d6b8e46cc8d5776
 \ No newline at end of file
 +</html>
 diff --git a/src/config.js b/src/config.js
-index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d45f2948e0 100644
+index 88e6586a36adf6a82ed54cb44b3dd96428027f09..9530db6592614e544faedbe0f7f8d82daa9298e7 100644
 --- a/src/config.js
 +++ b/src/config.js
-@@ -5,6 +5,8 @@ import "./js/core/scoring/taiwan-classical.js";
+@@ -5,10 +5,12 @@ import "./js/core/scoring/taiwan-classical.js";
  
  const noop = () => { };
  const __console_debug = console.debug.bind(console);
@@ -133,7 +133,13 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
 +const computerTimingKeys = ["PLAY_INTERVAL", "BOT_PLAY_DELAY"];
  
  const DEFAULT_CONFIG = {
-   // This flag needs no explanation
+-  // This flag needs no explanation
+-  DEBUG: false,
++  // Show advanced diagnostics and enable browser console debug output.
++  DEBUG: true,
+ 
+   // This flag also needs no explanation
+   USE_SOUND: true,
 @@ -21,6 +23,11 @@ const DEFAULT_CONFIG = {
    // The ruleset to play with.
    RULES: `Taiwan Classical`,
@@ -164,7 +170,7 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
  
    // Turning on wall hacks will set the wall
    // to very specific walls for debugging
-@@ -102,8 +109,36 @@ const DEFAULT_CONFIG = {
+@@ -102,8 +109,40 @@ const DEFAULT_CONFIG = {
    WRITE_GAME_LOG: false,
  };
  
@@ -177,6 +183,11 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
 +  } catch {
 +    return {};
 +  }
++}
++
++function writeStoredConfiguration(stored) {
++  if (Object.keys(stored).length) localStorage.setItem("mahjongConfig", JSON.stringify(stored));
++  else localStorage.removeItem("mahjongConfig");
 +}
 +
 +function parseComputerDelay(value) {
@@ -194,8 +205,7 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
 +    if (delay === undefined) delete stored[key];
 +    else stored[key] = delay;
 +  }
-+  if (Object.keys(stored).length) localStorage.setItem("mahjongConfig", JSON.stringify(stored));
-+  else localStorage.removeItem("mahjongConfig");
++  writeStoredConfiguration(stored);
 +}
 +
 +const fromStorage = readStoredConfiguration();
@@ -203,10 +213,13 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
  
  // runtime overrides?
  let queryArgs = globalThis.location.search.replace(
-@@ -115,6 +150,58 @@ let params = new URLSearchParams(queryArgs);
+@@ -115,6 +154,68 @@ let params = new URLSearchParams(queryArgs);
  let urlConfig = Object.fromEntries(params.entries());
  
  currentConfig = Object.assign(currentConfig, urlConfig);
++currentConfig.DEBUG = parseBooleanPreference(urlConfig.DEBUG) ??
++  parseBooleanPreference(fromStorage.DEBUG) ??
++  parseBooleanPreference(fromStorage.debug) ?? DEFAULT_CONFIG.DEBUG;
 +for (const key of computerTimingKeys) {
 +  const savedDelay = parseComputerDelay(fromStorage[key]) ?? parseComputerDelay(fromStorage[key.toLowerCase()]);
 +  currentConfig[key] = parseComputerDelay(urlConfig[key]) ?? savedDelay ?? DEFAULT_CONFIG[key];
@@ -218,15 +231,23 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
 +const requestedTurnDirection = urlConfig.TURN_DIRECTION ?? localStorage.getItem(turnDirectionPreference);
 +currentConfig.TURN_DIRECTION = requestedTurnDirection === "clockwise" ? "clockwise" : DEFAULT_CONFIG.TURN_DIRECTION;
 +currentConfig.SHOW_OPEN_HANDS = (urlConfig.SHOW_OPEN_HANDS ?? localStorage.getItem(openHandsPreference)) === "true";
-+currentConfig.USE_SOUND = parseSoundPreference(urlConfig.USE_SOUND) ??
-+  parseSoundPreference(localStorage.getItem(soundPreference)) ??
-+  parseSoundPreference(fromStorage.USE_SOUND ?? fromStorage.use_sound) ?? DEFAULT_CONFIG.USE_SOUND;
++currentConfig.USE_SOUND = parseBooleanPreference(urlConfig.USE_SOUND) ??
++  parseBooleanPreference(localStorage.getItem(soundPreference)) ??
++  parseBooleanPreference(fromStorage.USE_SOUND ?? fromStorage.use_sound) ?? DEFAULT_CONFIG.USE_SOUND;
 +document.documentElement.dataset.turnDirection = currentConfig.TURN_DIRECTION;
 +
-+function parseSoundPreference(value) {
++function parseBooleanPreference(value) {
 +  if ([true, "true", 1, "1"].includes(value)) return true;
 +  if ([false, "false", 0, "0"].includes(value)) return false;
 +  return undefined;
++}
++
++function saveDebugPreference(enabled) {
++  const stored = readStoredConfiguration();
++  delete stored.debug;
++  if (enabled === undefined || enabled === DEFAULT_CONFIG.DEBUG) delete stored.DEBUG;
++  else stored.DEBUG = enabled;
++  writeStoredConfiguration(stored);
 +}
 +
 +function saveSoundPreference(enabled) {
@@ -236,8 +257,7 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
 +    if (!Object.hasOwn(stored, "USE_SOUND") && !Object.hasOwn(stored, "use_sound")) return;
 +    delete stored.USE_SOUND;
 +    delete stored.use_sound;
-+    if (Object.keys(stored).length) localStorage.setItem("mahjongConfig", JSON.stringify(stored));
-+    else localStorage.removeItem("mahjongConfig");
++    writeStoredConfiguration(stored);
 +  } else {
 +    localStorage.setItem(soundPreference, String(enabled));
 +  }
@@ -262,7 +282,7 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
  
  for (const [key, value] of Object.entries(currentConfig)) {
    if (value === "true") currentConfig[key] = true;
-@@ -125,10 +212,7 @@ for (const [key, value] of Object.entries(currentConfig)) {
+@@ -125,10 +226,7 @@ for (const [key, value] of Object.entries(currentConfig)) {
  
  console.log("playing with", currentConfig);
  
@@ -274,12 +294,12 @@ index 88e6586a36adf6a82ed54cb44b3dd96428027f09..26d9a498dfd11e0d717528a2ae2ba0d4
  
  // Taiwan 16-tile mahjong: hand size and set count
  const HAND_TILE_COUNT = 16;  // 台灣麻將：16 張手牌
-@@ -385,4 +469,4 @@ config.set({ DEBUG: currentConfig.DEBUG });
+@@ -385,4 +483,4 @@ config.set({ DEBUG: currentConfig.DEBUG });
  config.log = playlog.log;
  config.flushLog = playlog.flush;
  
 -export { config, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
-+export { config, computerSpeedPresets, saveComputerTiming, saveTurnDirection, saveOpenHands, saveSoundPreference, shouldShowOpenHands, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
++export { config, computerSpeedPresets, saveComputerTiming, saveTurnDirection, saveOpenHands, saveDebugPreference, saveSoundPreference, shouldShowOpenHands, CLAIM, Constants, TILE_NAMES, TILE_GLYPHS, SUIT_NAMES, HAND_TILE_COUNT, REQUIRED_SETS, BASE_SCORE, TAI_SCORE };
 diff --git a/src/css/animations.css b/src/css/animations.css
 index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af0d0589bd 100644
 --- a/src/css/animations.css
@@ -393,7 +413,7 @@ index c093c707f2f767cdcc5bf9f73aae7f8ba831c9f6..5fa34b7600a1e6c9c68d41b42632a5af
 +  text-underline-offset: 0.18em;
 +}
 diff --git a/src/css/board.css b/src/css/board.css
-index bde65c1fbe596c1e3627addd1f2cfafd5933b098..34417557b9cbed5767a26b39732e0fa0ddf662b9 100644
+index bde65c1fbe596c1e3627addd1f2cfafd5933b098..fb769bab2166728bf20a23ffc8df9bfe8352615e 100644
 --- a/src/css/board.css
 +++ b/src/css/board.css
 @@ -23,6 +23,17 @@
@@ -414,7 +434,7 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..34417557b9cbed5767a26b39732e0fa0
  .board .corner {
    position: absolute;
    width: 7.5rem;
-@@ -44,16 +55,184 @@
+@@ -44,16 +55,180 @@
    top: calc(var(--ph) * 1.5);
  }
  
@@ -427,7 +447,7 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..34417557b9cbed5767a26b39732e0fa0
 +  position: absolute;
 +  inset-block-start: -2rem;
 +  inset-inline-end: 0;
-+  z-index: 101;
++  z-index: var(--table-tools-layer, 101);
 +  display: flex;
 +  align-items: center;
 +  gap: 0.25rem;
@@ -472,10 +492,6 @@ index bde65c1fbe596c1e3627addd1f2cfafd5933b098..34417557b9cbed5767a26b39732e0fa0
 +  stroke-linecap: round;
 +  stroke-linejoin: round;
 +  pointer-events: none;
-+}
-+
-+.board:has(.modal:not(.hidden)) .table-tools button:not(.table-sound) {
-+  visibility: hidden;
 +}
 +
 +.table-sound [data-sound-icon] {
@@ -634,7 +650,7 @@ index 88f1560f6ed153773a66a26bf1f5f61da8d85018..6fec19de59960fa8b7efbc11ed61a8b8
 +}
 +.turn-instruction:empty { display: none; }
 diff --git a/src/css/modal.css b/src/css/modal.css
-index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d8783850256ffeb 100644
+index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..0e73fc2252d5cf1cb2bf152c429403c151d2643f 100644
 --- a/src/css/modal.css
 +++ b/src/css/modal.css
 @@ -14,7 +14,12 @@
@@ -651,7 +667,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
    background: var(--modal-panel-background);
    padding: 0em 1em 1em;
    display: inline-block;
-@@ -24,6 +29,19 @@
+@@ -24,6 +29,45 @@
    box-shadow: 0 0 5px 0 var(--modal-panel-border);
  }
  
@@ -668,10 +684,36 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
 +  min-block-size: 2.75em;
 +}
 +
++.modal .gameplay-choice:has(> button:only-of-type) {
++  align-items: center;
++  column-gap: .6em;
++}
++
++.modal .gameplay-choice:has(> button:only-of-type) > .claim-options-heading {
++  flex-basis: auto;
++  margin: 0;
++  padding-inline-start: .2em;
++  font: 600 .91em/1.3 system-ui, sans-serif;
++}
++
++.modal .gameplay-choice > .action-button:only-of-type {
++  display: inline-grid;
++  place-items: center;
++  min-inline-size: 3.25em;
++  padding: .4em .65em;
++  line-height: 1.25;
++  text-align: center;
++}
++
++.modal .gameplay-choice > .action-button:only-of-type:focus-visible {
++  outline: 2px solid #6c542d;
++  outline-offset: -4px;
++}
++
  .modal .panel h1 {
    font-size: 1rem;
    text-align: center;
-@@ -50,7 +68,7 @@
+@@ -50,7 +94,7 @@
    top: -1em;
  }
  
@@ -680,18 +722,18 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
    display: block;
    width: 100%;
    white-space: nowrap;
-@@ -98,8 +116,8 @@
+@@ -98,8 +142,8 @@
    filter: grayscale() opacity(0.5);
  }
  
 -.modal .panel button:active,
 -.modal .panel button:focus {
-+.modal .panel button:not(.action-button):active,
-+.modal .panel button:not(.action-button):focus {
++.modal .panel:not(:where(.settings, .table-theme-picker)) button:not(.action-button):active,
++.modal .panel:not(:where(.settings, .table-theme-picker)) button:not(.action-button):focus {
    border: 3px solid;
    border-radius: 3px;
    border-left-color: var(--modal-light);
-@@ -108,7 +126,7 @@
+@@ -108,7 +152,7 @@
    border-bottom-color: var(--modal-dark);
  }
  
@@ -700,7 +742,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
    margin-top: 3px;
  }
  
-@@ -216,6 +234,164 @@
+@@ -216,6 +260,164 @@
    height: auto;
  }
  
@@ -865,7 +907,7 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
  
  form table tr th:first-child {
      text-align: left;
-@@ -229,4 +405,231 @@ form table tr th:last-child {
+@@ -229,4 +431,266 @@ form table tr th:last-child {
  form table tr td:last-child {
    text-align: left;
    padding-left: 2em;
@@ -884,6 +926,20 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
 +  inset: 0;
 +  padding: .8rem;
 +  background: rgb(11 21 20 / 64%);
++}
++
++/* Keep pending calls intact until the player closes the tool panel. */
++.board:has(.modal:not(.hidden) > :is(.settings, .table-theme-picker):last-child) {
++  --table-tools-layer: 201;
++}
++
++.board:has(.modal:not(.hidden) > :is(.settings, .table-theme-picker):last-child)
++  > :is(.claim-options, .claim-feedback, .announcement) {
++  visibility: hidden;
++}
++
++.modal:has(> :is(.settings, .table-theme-picker):last-child) {
++  z-index: 200;
 +}
 +
 +.modal .panel:is(.settings, .table-theme-picker, .choice-panel) {
@@ -1014,6 +1070,8 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
 +  color: var(--options-ink);
 +  font: 600 .85rem/1.35 system-ui, sans-serif;
 +  cursor: pointer;
++  appearance: none;
++  -webkit-tap-highlight-color: transparent;
 +}
 +
 +.modal .panel .settings-actions .settings-reset {
@@ -1037,6 +1095,15 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
 +.modal .panel .settings-actions button:hover,
 +.modal .panel.table-theme-picker .table-theme-close:hover {
 +  filter: brightness(1.12);
++}
++
++.modal .panel .settings-actions button:active,
++.modal .panel.table-theme-picker .table-theme-close:active {
++  filter: brightness(.91);
++}
++
++.modal .panel .settings-actions button:focus:not(:focus-visible) {
++  outline: none;
 +}
 +
 +.modal .panel.choice-panel {
@@ -1089,10 +1156,20 @@ index 1872ba8e729dcf94ee3db6fe05b4c0ab3aeb5edd..5c4a5d2cb53d96f0b3326ef99d878385
 +  outline-offset: 2px;
 +}
 +
-+@media (max-width: 49rem), (max-height: 42rem) {
++@media (max-width: 49rem), (max-height: 53rem) {
 +  .modal:has(> :is(.settings, .table-theme-picker, .choice-panel):last-child) {
 +    position: fixed;
-+    z-index: 110;
++    z-index: 200;
++    padding-block-start: 2.65rem;
++  }
++
++  .board:has(.modal:not(.hidden) > :is(.settings, .table-theme-picker, .choice-panel):last-child) .table-tools {
++    position: fixed;
++    inset-block-start: .25rem;
++    inset-inline-end: .8rem;
++    z-index: 201;
++    border-radius: .4rem;
++    background: var(--board-background);
 +  }
 +}
 +
@@ -2971,7 +3048,7 @@ index 60d3e1e78bb530a74319e7d2c034aa03f9819b45..a1dd429f1def7440fb204b332e32f8c0
      if (this.ui) this.ui.lockClaim(tiles);
    }
 diff --git a/src/js/core/players/ui/client-ui-master.js b/src/js/core/players/ui/client-ui-master.js
-index e193b8d1c3546b42c74496f42f8b83cef8936520..86993fbfdb94bd43c5e05adb47013dcb3dc26ef1 100644
+index e193b8d1c3546b42c74496f42f8b83cef8936520..56011397240c1d42d225afea9baa97613777189b 100644
 --- a/src/js/core/players/ui/client-ui-master.js
 +++ b/src/js/core/players/ui/client-ui-master.js
 @@ -1,9 +1,10 @@
@@ -3065,7 +3142,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..86993fbfdb94bd43c5e05adb47013dcb
      let heading = `準備好了嗎？`;
      if (redraw) heading = `重新打這局？`;
 -    modal.choiceInput(heading, [{ label: `開始！`, value: false }], resolve);
-+    modal.gameplayChoice(heading, [{ label: `開始！`, value: false }], resolve);
++    modal.gameplayChoice(heading, [{ label: `開始`, value: false }], resolve);
    }
  
    /**
@@ -3226,7 +3303,7 @@ index e193b8d1c3546b42c74496f42f8b83cef8936520..86993fbfdb94bd43c5e05adb47013dcb
      bank.append(create(-1));
      this.sortTiles(bank);
 diff --git a/src/js/core/players/ui/client-ui.js b/src/js/core/players/ui/client-ui.js
-index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b17f3b83fa 100644
+index ceee78f5d65e75e37786a93ae30195d792e7d090..405174bbeffff1de88c350dc70c9962cd53e7093 100644
 --- a/src/js/core/players/ui/client-ui.js
 +++ b/src/js/core/players/ui/client-ui.js
 @@ -1,8 +1,38 @@
@@ -3313,7 +3390,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
    }
  
    listen(target, event, handler) {
-@@ -47,47 +115,54 @@ class ClientUI extends ClientUIMaster {
+@@ -47,47 +115,58 @@ class ClientUI extends ClientUIMaster {
      return () => removals.forEach(data => this.listen(data.target, data.event, data.handler));
    }
  
@@ -3390,6 +3467,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 +      this.readyButton.textContent = selectingReady ? '取消聽牌' : '聽牌';
 +      this.readyButton.setAttribute('aria-pressed', String(selectingReady));
 +      this.listen(this.readyButton, 'click', () => {
++        if (!modal.isHidden()) return;
 +        this.gameBoard.focus();
 +        this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, readyDiscards, selectingReady: !selectingReady });
 +      });
@@ -3398,14 +3476,17 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 +    const kongOptions = selectingReady ? [] : this.player.ownKongOptions();
 +    if (kongOptions.length) {
 +      this.kongButton.hidden = false;
-+      this.listen(this.kongButton, 'click', () => modal.gameplayChoice('選擇要槓的牌', [
-+        ...kongOptions.map(option => ({ label: kongOptionLabel(option), value: option })), { label: '取消' },
-+      ], option => { if (option) this.discardForKong(option, suggestions, resolve); }));
++      this.listen(this.kongButton, 'click', () => {
++        if (!modal.isHidden()) return;
++        modal.gameplayChoice('選擇要槓的牌', [
++          ...kongOptions.map(option => ({ label: kongOptionLabel(option), value: option })), { label: '取消' },
++        ], option => { if (option) this.discardForKong(option, suggestions, resolve); });
++      });
 +    }
  
      // Add keyboard and mouse event listening for navigating
      // the selectable tiles and picking a discard.
-@@ -99,6 +174,13 @@ class ClientUI extends ClientUIMaster {
+@@ -99,6 +178,13 @@ class ClientUI extends ClientUIMaster {
     * Mouse/touch interaction for discard selection.
     */
    listenForDiscardFromMouse(tiles, suggestions, resolve) {
@@ -3419,7 +3500,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
      tiles.forEach(tile => this.addMouseEventsToTile(tile, suggestions, resolve));
    }
  
-@@ -107,17 +189,34 @@ class ClientUI extends ClientUIMaster {
+@@ -107,21 +193,38 @@ class ClientUI extends ClientUIMaster {
     * (discardable) tiles in the player's tilebank.
     */
    addMouseEventsToTile(tile, suggestions, resolve) {
@@ -3454,11 +3535,16 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
     * Keyboard interaction for discard selection.
     */
    listenForDiscardFromKeys(evt, tiles, suggestions, resolve) {
-+    if (!modal.isHidden() || evt.target.closest?.('button, input, select, textarea')) return;
++    if (!modal.isHidden() || evt.target.closest?.('button, input, select, textarea, .claim-options')) return;
      let code = evt.keyCode;
      let willBeHandled = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SIGNAL, VK_START, VK_END].some(supported => supported[code]);
      if (!willBeHandled) return;
-@@ -133,7 +232,8 @@ class ClientUI extends ClientUIMaster {
+-    if (VK_SIGNAL[code] && evt.repeat) return; // ignore all "action" key repeats
++    if (evt.repeat && (VK_SIGNAL[code] || VK_UP[code] || VK_DOWN[code])) return;
+ 
+     evt.preventDefault();
+ 
+@@ -133,7 +236,8 @@ class ClientUI extends ClientUIMaster {
      if (VK_RIGHT[code]) curid = (currentTile === false) ? 0 : (curid === tlen - 1) ? 0 : curid + 1;
      if (VK_START[code]) curid = 0;
      if (VK_END[code]) curid = tlen - 1;
@@ -3468,7 +3554,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
  
      // "up"/"signal" is the discard action.
      if (VK_UP[code] || VK_SIGNAL[code]) {
-@@ -151,22 +251,28 @@ class ClientUI extends ClientUIMaster {
+@@ -151,22 +255,28 @@ class ClientUI extends ClientUIMaster {
    /**
     * Highlight a particular tile
     */
@@ -3506,7 +3592,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
      return this.currentTile;
    };
  
-@@ -176,14 +282,17 @@ class ClientUI extends ClientUIMaster {
+@@ -176,14 +286,17 @@ class ClientUI extends ClientUIMaster {
     * the discard action, as well as by touch-up events.
     */
    initiateLongPress(evt, suggestions, resolve) {
@@ -3525,7 +3611,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
          this.spawnDeclarationModal(suggestions, resolve, restoreClickHandling);
        }, 1000);
      }
-@@ -222,29 +331,148 @@ class ClientUI extends ClientUIMaster {
+@@ -222,29 +335,148 @@ class ClientUI extends ClientUIMaster {
    /**
     * The user can win with the tiles they currently have. Do they want to?
     */
@@ -3689,7 +3775,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
      this.cancelLongPress();
      suggestions.forEach(suggestion => {
        if (suggestion) {
-@@ -252,11 +480,19 @@ class ClientUI extends ClientUIMaster {
+@@ -252,11 +484,19 @@ class ClientUI extends ClientUIMaster {
          suggestion.setTitle('');
        }
      })
@@ -3713,7 +3799,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
    }
  
    /**
-@@ -265,46 +501,30 @@ class ClientUI extends ClientUIMaster {
+@@ -265,46 +505,30 @@ class ClientUI extends ClientUIMaster {
     * form a kong or that they have won on their own turn.
     */
    spawnDeclarationModal(suggestions, resolve, restore) {
@@ -3738,7 +3824,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -      canWin = this.player.rules.checkForLimit(allTiles);
 -    }
 +    const currentTile = this.currentTile;
-+    if (!currentTile || this.selectingReady) return restore?.();
++    if (!currentTile || this.selectingReady || !modal.isHidden()) return restore?.();
 +    const kong = this.player.ownKongOptions().find(option => option.tiles.includes(currentTile));
 +    const canWin = this.player.canWinOnOwnTurn();
  
@@ -3773,7 +3859,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
        }
      });
    }
-@@ -314,264 +534,203 @@ class ClientUI extends ClientUIMaster {
+@@ -314,264 +538,208 @@ class ClientUI extends ClientUIMaster {
     * lets the user decide whether or not to claim the discard
     * in order to form a specific set, or even win.
     */
@@ -3788,15 +3874,30 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -    // show general claim suggestions
 -    if (config.SHOW_CLAIM_SUGGESTION) {
 -      this.tryClaimHighlight(pid, tile, mayChow);
--    }
++  listenForClaim(pid, discard, suggestion, resolve, interrupt, legalMelds) {
++    const tile = this.discards.lastChild;
++
++    const choices = this.discardClaimOptions(tile, legalMelds);
++    if (!legalMelds.has(CLAIM.KONG) && this.getAllTilesInHand(tile.getTileFace()).length === 3) {
++      choices[2].reason = exposedKongReason({
++        upstream: this.player.mayChow(pid),
++        tilesRemaining: this.player.tilesLeft,
++        declaredReady: this.player.declaredReady,
++      });
+     }
 -
 -    // show the bot's play suggestions
 -    if (config.SHOW_BOT_SUGGESTION && suggestion) {
 -      if (suggestion && suggestion.claimtype) {
 -        tile.mark('suggestion');
 -      }
--    }
--
++    // A human claim keeps the game waiting for an explicit selection.
++    interrupt();
++    if (!choices.some(choice => choice.options.length > 0)) {
++      if (choices[2].reason) this.showClaimFeedback(choices[2].reason);
++      return resolve({ claimtype: CLAIM.IGNORE });
+     }
+ 
 -    // an unpause protection, so that a mousedown/touchstart that
 -    // resumes a paused state does not then also allow the click
 -    // from the same event interaction to go through
@@ -3805,7 +3906,13 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -    // Start listening for discard claim events
 -    this.setupInputListening(tile, mayChow, interrupt, resolve);
 -  }
--
++    const clearPrompt = () => {
++      panel.remove();
++      tile.unmark("selectable", "highlight", "suggestion");
++      this.gameBoard.focus();
++    };
++    const panel = this.showDiscardClaimOptions(choices, clearPrompt, resolve);
+ 
 -  /**
 -   * Set up all the event listening necessary to enable
 -   * keyboard and mouse triggers for claims.
@@ -3827,17 +3934,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -  verifyPauseProtection() {
 -    if (this.paused) {
 -      this.pause_protection = true;
-+  listenForClaim(pid, discard, suggestion, resolve, interrupt, legalMelds) {
-+    const tile = this.discards.lastChild;
-+
-+    const choices = this.discardClaimOptions(tile, legalMelds);
-+    if (!legalMelds.has(CLAIM.KONG) && this.getAllTilesInHand(tile.getTileFace()).length === 3) {
-+      choices[2].reason = exposedKongReason({
-+        upstream: this.player.mayChow(pid),
-+        tilesRemaining: this.player.tilesLeft,
-+        declaredReady: this.player.declaredReady,
-+      });
-     }
+-    }
 -  };
 -
 -  /**
@@ -3849,34 +3946,25 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -    let midpoint = { x: (bbox.left + bbox.right) / 2, y: (bbox.top + bbox.bottom) / 2 };
 -    let vector = { x: midpoint.x - evt.clientX, y: midpoint.y - evt.clientY };
 -    return Math.sqrt(vector.x ** 2 + vector.y ** 2);
--  }
--
++    if (config.SHOW_CLAIM_SUGGESTION) tile.mark("highlight");
++    if (config.SHOW_BOT_SUGGESTION && suggestion?.claimtype) tile.mark("suggestion");
+   }
+ 
 -  /**
 -   * Register that user interaction has occurred.
 -   */
 -  registerUIInput(interrupt) {
 -    if (this.countdownTimer) this.countdownTimer.cancel();
-+    // A human claim keeps the game waiting for an explicit selection.
-     interrupt();
+-    interrupt();
 -  }
-+    if (!choices.some(choice => choice.options.length > 0)) {
-+      if (choices[2].reason) this.showClaimFeedback(choices[2].reason);
-+      return resolve({ claimtype: CLAIM.IGNORE });
-+    }
- 
+-
 -  /**
 -   * Handle key events during listenForClaim.
 -   */
 -  handleKeyDuringClaim(evt, tile, mayChow, interrupt, resolve) {
 -    // Prevent keyrepeat immediately kicking in off of a discard action, which uses the same signal:
 -    if (vk_signal_lock) return;
-+    const clearPrompt = () => {
-+      panel.remove();
-+      tile.unmark("selectable", "highlight", "suggestion");
-+      this.gameBoard.focus();
-+    };
-+    const panel = this.showDiscardClaimOptions(choices, clearPrompt, resolve);
- 
+-
 -    let code = evt.keyCode;
 -    let willBeHandled = (VK_LEFT[code] || VK_RIGHT[code] || VK_UP[code] || VK_SIGNAL[code]);
 -    if (!willBeHandled) return;
@@ -3884,8 +3972,14 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -    this.removeAllListeners();
 -    if (VK_UP[code] || VK_SIGNAL[code]) return this.triggerClaimDialog(tile, mayChow, interrupt, resolve);
 -    return this.ignoreDiscard(tile, interrupt, resolve);
-+    if (config.SHOW_CLAIM_SUGGESTION) tile.mark("highlight");
-+    if (config.SHOW_BOT_SUGGESTION && suggestion?.claimtype) tile.mark("suggestion");
++  discardClaimOptions(tile, legalMelds) {
++    const face = tile.getTileFace();
++    return [
++      { label: "吃", options: chowDisplayOrder.filter(type => legalMelds.has(type)).map(type => chowOption(face, type)) },
++      { label: "碰", options: legalMelds.has(CLAIM.PUNG) ? [{ label: "碰", value: CLAIM.PUNG }] : [] },
++      { label: "槓", options: legalMelds.has(CLAIM.KONG) ? [{ label: "槓", value: CLAIM.KONG }] : [] },
++      { label: "胡", options: this.discardWinOptions(tile), win: true },
++    ];
    }
  
 -  /**
@@ -3899,14 +3993,15 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -    tile.unmark('selectable');
 -    this.removeAllListeners();
 -    resolve({ claimtype: CLAIM.IGNORE });
-+  discardClaimOptions(tile, legalMelds) {
-+    const face = tile.getTileFace();
-+    return [
-+      { label: "吃", options: chowDisplayOrder.filter(type => legalMelds.has(type)).map(type => chowOption(face, type)) },
-+      { label: "碰", options: legalMelds.has(CLAIM.PUNG) ? [{ label: "碰", value: CLAIM.PUNG }] : [] },
-+      { label: "槓", options: legalMelds.has(CLAIM.KONG) ? [{ label: "槓", value: CLAIM.KONG }] : [] },
-+      { label: "胡", options: this.discardWinOptions(tile), win: true },
-+    ];
++  makeClaimPanel() {
++    this.claimFeedback?.remove();
++    const panel = document.createElement("div");
++    panel.className = "claim-options";
++    panel.setAttribute("role", "group");
++    panel.inert = !modal.isHidden();
++    panel.tabIndex = -1;
++    this.gameBoard.append(panel);
++    return panel;
    }
  
 -  /**
@@ -3922,15 +4017,8 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 -      return this.ignoreDiscard(tile, interrupt, resolve);
 -    }
 -    this.triggerClaimDialog(tile, mayChow, interrupt, resolve);
-+  makeClaimPanel() {
-+    this.claimFeedback?.remove();
-+    const panel = document.createElement("div");
-+    panel.className = "claim-options";
-+    panel.setAttribute("role", "group");
-+    this.gameBoard.append(panel);
-+    return panel;
-   }
- 
+-  }
+-
 -  /**
 -   * Can we highlight the latest discard as a signal
 -   * to the user that it's (technically, but not
@@ -3970,7 +4058,7 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 +        button.append(document.createTextNode(suit));
 +      } else {
 +        button.textContent = label;
-+      }
+       }
 +      if (reason) {
 +        const note = document.createElement("span");
 +        note.className = "claim-options-heading";
@@ -3978,11 +4066,14 @@ index ceee78f5d65e75e37786a93ae30195d792e7d090..d5fcb1b3d3e1831349f9a702afd7b1b1
 +        note.textContent = reason;
 +        notes.push(note);
 +        button.setAttribute("aria-describedby", note.id);
-       }
++      }
 +      if (title || reason) button.title = title || reason;
 +      button.disabled = disabled;
 +      button.addEventListener("click", () => {
-+        if (!disabled && button.parentNode === panel && panel.parentNode === this.gameBoard) select();
++        if (!disabled && modal.isHidden() && button.parentNode === panel && panel.parentNode === this.gameBoard) select();
++      });
++      button.addEventListener("keydown", event => {
++        if (!modal.isHidden() || (event.repeat && VK_SIGNAL[event.keyCode])) event.preventDefault();
 +      });
 +      return button;
 +    });
@@ -4867,7 +4958,7 @@ index d91bdab55fad2f203fabb2330949c38225a2d5a2..6464fbded669ad18c3b1bff28dde6662
 +
 +export { bindTableSound, playClip, playTableCue };
 diff --git a/src/js/page/modal/colors.js b/src/js/page/modal/colors.js
-index 30a09bab1c613db95280b5e3d33f590bc55dec00..f34fbc0243de5267464815d9e256d9503290d857 100644
+index 30a09bab1c613db95280b5e3d33f590bc55dec00..ca2da1e0670447588d1059f26040c8bc34101351 100644
 --- a/src/js/page/modal/colors.js
 +++ b/src/js/page/modal/colors.js
 @@ -1,10 +1,10 @@
@@ -4883,6 +4974,15 @@ index 30a09bab1c613db95280b5e3d33f590bc55dec00..f34fbc0243de5267464815d9e256d950
      // TODO: update `overrides` based on the localStorage data
    }
  
+@@ -42,7 +42,7 @@ class ColorModal {
+    * then relaunch the game on the appropriate URL.
+    */
+   show() {
+-    const panel = this.modal.makePanel(`settings`);
++    const panel = this.modal.makePanel(`settings`, { tableTool: "colors" });
+     panel.innerHTML = `<h3>CSS 配色</h3>`;
+     const options = this.getOptions(panel);
+     const table = this.modal.buildPanelContent(options);
 diff --git a/src/js/page/modal/hand-result.js b/src/js/page/modal/hand-result.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b8ee35cd2
@@ -5001,10 +5101,18 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 +
 +export { renderHandResult };
 diff --git a/src/js/page/modal/modal.js b/src/js/page/modal/modal.js
-index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7e6c4338d 100644
+index 76142e8419178c8ec83681b89f1b34ea309184b8..dd2581e640ff10117ab04c1678b2229feef71ed2 100644
 --- a/src/js/page/modal/modal.js
 +++ b/src/js/page/modal/modal.js
-@@ -20,7 +20,7 @@ class Modal {
+@@ -4,6 +4,7 @@ import { SettingsModal } from "./settings.js";
+ import { ScoreModal } from "./scores.js";
+ import { ThemeModal } from "./theming.js";
+ import { ColorModal } from "./colors.js";
++import { VK_SIGNAL } from "../virtual-keys.js";
+ 
+ /**
+  * A modal dialog handling class. The actual dialog
+@@ -20,13 +21,14 @@ class Modal {
      this.choice = new OptionsDialog(this);
      this.settings = new SettingsModal(this);
      this.theming = new ThemeModal(this);
@@ -5013,27 +5121,61 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7
      this.scores = new ScoreModal(this);
    }
  
-@@ -39,6 +39,11 @@ class Modal {
-     this.modal.classList.add("hidden");
+   // show the modal stack
+   reveal() {
+     this.modal.classList.remove("hidden");
++    for (const panel of this.inlineClaimPanels()) panel.inert = true;
    }
  
+   // is the modal stack visible?
+@@ -37,19 +39,42 @@ class Modal {
+   // hide the modal stack
+   hide() {
+     this.modal.classList.add("hidden");
++    for (const panel of this.inlineClaimPanels()) panel.inert = false;
++  }
++
++  inlineClaimPanels() {
++    return Array.from(this.gameBoard.querySelectorAll?.(":scope > .claim-options") ?? []);
++  }
++
++  isPanelActive(panel) {
++    return !this.isHidden() && this.panels.at(-1) === panel;
++  }
++
 +  syncPanelAppearance() {
 +    if (this.panels.at(-1)?.classList.contains("gameplay-choice")) this.modal.classList.add("gameplay-choices");
 +    else this.modal.classList.remove("gameplay-choices");
-+  }
-+
+   }
+ 
    /**
     * Create a new modal panel to show data in.
     */
-@@ -50,6 +55,7 @@ class Modal {
-     panels.forEach((p) => (p.style.display = "none"));
-     panels.push(panel);
-     this.modal.appendChild(panel);
+-  makePanel(name) {
++  makePanel(name, { tableTool } = {}) {
+     let panels = this.panels;
+     let panel = document.createElement("div");
+     panel.classList.add("panel");
+     if (name) panel.classList.add(name);
+-    panels.forEach((p) => (p.style.display = "none"));
+-    panels.push(panel);
+-    this.modal.appendChild(panel);
++    if (tableTool) panel.dataset.tableTool = tableTool;
++    const toolIndex = tableTool ? -1 : panels.findIndex(open => open.dataset.tableTool);
++    if (toolIndex === -1) {
++      panels.forEach(open => { open.style.display = "none"; });
++      panels.push(panel);
++      this.modal.appendChild(panel);
++    } else {
++      panel.style.display = "none";
++      this.modal.insertBefore(panel, panels[toolIndex]);
++      panels.splice(toolIndex, 0, panel);
++    }
 +    this.syncPanelAppearance();
      return panel;
    }
  
-@@ -59,15 +65,16 @@ class Modal {
+@@ -59,19 +84,20 @@ class Modal {
     */
    close(unbind = []) {
      unbind.forEach((opt) => {
@@ -5052,7 +5194,12 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7
        if (panel.gainFocus) panel.gainFocus();
      } else {
        this.hide();
-@@ -114,7 +121,7 @@ class Modal {
+-      this.gameBoard.focus();
++      (this.inlineClaimPanels().at(-1) ?? this.gameBoard).focus();
+     }
+   }
+ 
+@@ -114,7 +140,7 @@ class Modal {
              ${options.map(
            (opt) =>
              `<option value="${opt}"${opt === value ? ` selected` : ``
@@ -5061,7 +5208,7 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7
          )}
            </select>`;
        }
-@@ -149,6 +156,7 @@ class Modal {
+@@ -149,6 +175,7 @@ class Modal {
        table.appendChild(row);
  
        const input = row.querySelector(`.field`);
@@ -5069,20 +5216,50 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7
        input.addEventListener(evtType || `input`, (evt) => {
          if (handler) {
            handler(entry, evt);
-@@ -200,9 +208,11 @@ class Modal {
+@@ -200,23 +227,32 @@ class Modal {
    addFooter(panel, modalLabel = "確定", resolve = () => { }, botDismissible) {
      let ok = document.createElement("button");
      ok.textContent = modalLabel;
 +    ok.classList.add("action-button");
++    ok.addEventListener("keydown", event => {
++      if (!this.isPanelActive(panel) || (event.repeat && VK_SIGNAL[event.keyCode])) event.preventDefault();
++    });
      ok.addEventListener("click", () => {
-+      if (this.panels.at(-1) !== panel) return;
++      if (!this.isPanelActive(panel)) return;
        this.close([
 -        { object: document, evntName: "focus", handler: panel.gainFocus },
 +        { object: document, eventName: "focus", handler: panel.gainFocus },
        ]);
        resolve();
      });
-@@ -233,17 +243,21 @@ class Modal {
+     panel.appendChild(ok);
+ 
+-    // Auto-dismiss the score panel during bot play,
+-    // UNLESS the user interacts with the modal.
+-    if (config.BOT_PLAY && botDismissible) {
+-      let dismiss = () => ok.click();
+-      setTimeout(() => dismiss(), config.HAND_INTERVAL);
+-      panel.addEventListener("click", () => (dismiss = () => { }));
+-    }
+-
+-    panel.gainFocus = () => ok.focus();
++    let autoDismiss = config.BOT_PLAY && botDismissible;
++    let dismissScheduled = false;
++    if (autoDismiss) panel.addEventListener("click", () => { autoDismiss = false; });
++    panel.gainFocus = () => {
++      if (!this.isPanelActive(panel)) return;
++      ok.focus();
++      if (!autoDismiss || dismissScheduled) return;
++      dismissScheduled = true;
++      setTimeout(() => {
++        dismissScheduled = false;
++        if (autoDismiss && this.isPanelActive(panel)) ok.click();
++      }, config.HAND_INTERVAL);
++    };
+     document.addEventListener("focus", panel.gainFocus);
+ 
+     let defaultFocus = (evt) => {
+@@ -233,17 +269,21 @@ class Modal {
    /**
     * Offer a button dialog modal
     */
@@ -5108,10 +5285,61 @@ index 76142e8419178c8ec83681b89f1b34ea309184b8..1ec8c21af313347de8bf01724ed1adb7
    }
  
    /**
+@@ -258,24 +298,39 @@ class Modal {
+    * Show all available settings for the game.
+    */
+   pickPlaySettings() {
+-    this.reveal();
+-    this.settings.show();
++    this.openTableTool("settings", this.settings);
+   }
+ 
+   /**
+    * Show theming options for the game
+    */
+   pickTheming() {
++    this.openTableTool("theme", this.theming);
++  }
++
++  openTableTool(name, tool) {
+     this.reveal();
+-    this.theming.show();
++    const index = this.panels.findIndex(panel => panel.dataset.tableTool === name);
++    if (index === -1) return tool.show();
++
++    const panel = this.panels[index];
++    const active = this.panels.at(-1);
++    if (active !== panel) {
++      active.style.display = "none";
++      this.panels.splice(index, 1);
++      this.panels.push(panel);
++      this.modal.appendChild(panel);
++      panel.style.display = "";
++      this.syncPanelAppearance();
++    }
++    panel.gainFocus?.();
+   }
+ 
+   /**
+    * Show theming options for the game
+    */
+   pickColors() {
+-    this.reveal();
+-    this.colors.show();
++    this.openTableTool("colors", this.colors);
+   }
+ }
+ 
 diff --git a/src/js/page/modal/options-dialog.js b/src/js/page/modal/options-dialog.js
-index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6e14d9d5e2f74b014b2799b084819fc2cf961487 100644
+index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6eee1762c4d496fb209e7d76b41f9ba2ee2f806f 100644
 --- a/src/js/page/modal/options-dialog.js
 +++ b/src/js/page/modal/options-dialog.js
+@@ -1,4 +1,4 @@
+-import { VK_UP, VK_DOWN, VK_START, VK_END } from "../virtual-keys.js";
++import { VK_UP, VK_DOWN, VK_START, VK_END, VK_SIGNAL } from "../virtual-keys.js";
+ 
+ class OptionsDialog {
+   constructor(modal) {
 @@ -10,13 +10,23 @@ class OptionsDialog {
     * to pick from. Buttons can be navigated with the
     * cursor keys for one handed play.
@@ -5139,7 +5367,7 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6e14d9d5e2f74b014b2799b084819fc2
  
      options.filter(v=>v).forEach(data => {
        if (Object.keys(data).length===0) {
-@@ -38,10 +48,13 @@ class OptionsDialog {
+@@ -38,16 +48,23 @@ class OptionsDialog {
  
        let btn = document.createElement("button");
        btn.textContent = data.label;
@@ -5149,12 +5377,22 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6e14d9d5e2f74b014b2799b084819fc2
        btn.addEventListener("click", e => {
          e.stopPropagation();
 -        if (!data.back) this.modal.close([{ object:this.modal.gameBoard, evntName:'focus', handler: panel.gainFocus }]);
-+        if (this.modal.panels.at(-1) !== panel) return;
++        if (!this.modal.isPanelActive(panel)) return;
 +        if (!data.back) close();
          resolve(data.value);
        });
  
-@@ -61,23 +74,22 @@ class OptionsDialog {
+       btn.addEventListener("keydown", e => {
+         e.stopPropagation();
+         let code = e.keyCode;
++        if (!this.modal.isPanelActive(panel) || (e.repeat && VK_SIGNAL[code])) {
++          e.preventDefault();
++          return;
++        }
+         let willBeHandled = (VK_UP[code] || VK_DOWN[code] || VK_START[code] || VK_END[code]);
+         if (!willBeHandled) return;
+         e.preventDefault();
+@@ -61,23 +78,24 @@ class OptionsDialog {
        panel.appendChild(btn);
      });
  
@@ -5162,7 +5400,7 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6e14d9d5e2f74b014b2799b084819fc2
 +    if (cancel && !gameplay) {
        let handleKey = evt => {
 -        if (evt.keyCode === 27) {
-+        if (evt.keyCode === 27 && this.modal.panels.at(-1) === panel) {
++        if (evt.keyCode === 27 && this.modal.isPanelActive(panel)) {
            evt.preventDefault();
 -          this.modal.close([
 -            { object:document, evntName:'focus', handler: panel.gainFocus },
@@ -5177,7 +5415,10 @@ index 9336e8d4a2527ffd0a1cdd60544008bc053a14c0..6e14d9d5e2f74b014b2799b084819fc2
      }
  
      btns = panel.querySelectorAll(`button`);
-     panel.gainFocus = () => btns[bid].focus();
+-    panel.gainFocus = () => btns[bid].focus();
++    panel.gainFocus = () => {
++      if (this.modal.isPanelActive(panel)) btns[bid]?.focus();
++    };
      document.addEventListener('focus', panel.gainFocus);
 +    listeners.push({ object: document, eventName: "focus", handler: panel.gainFocus });
      panel.addEventListener('click', panel.gainFocus);
@@ -5350,14 +5591,14 @@ index 0a5ebc296e1b901cf7b7eec105b772101dcc1330..4dace422f562efd3cd9e8217b117d517
      let table = document.createElement('table');
      let data = [
 diff --git a/src/js/page/modal/settings.js b/src/js/page/modal/settings.js
-index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b914b479977 100644
+index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..05d218ae1c192f44e77328b793c99e31bc33f074 100644
 --- a/src/js/page/modal/settings.js
 +++ b/src/js/page/modal/settings.js
-@@ -1,162 +1,207 @@
+@@ -1,162 +1,226 @@
 -import { config } from "../../../config.js";
 -
 +import {
-+  computerSpeedPresets, config, saveComputerTiming, saveOpenHands, saveSoundPreference, saveTurnDirection,
++  computerSpeedPresets, config, saveComputerTiming, saveDebugPreference, saveOpenHands, saveSoundPreference, saveTurnDirection,
 +} from "../../../config.js";
  import { WallHack } from "../../core/game/wall/wall-hack.js";
  
@@ -5369,6 +5610,12 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +  custom: "自訂",
 +};
 +const toggleLabels = { true: "開啟", false: "關閉" };
++
++function matchingComputerSpeed(playInterval, botPlayDelay) {
++  return Object.keys(computerSpeedPresets).find(
++    preset => computerSpeedPresets[preset] === playInterval && computerSpeedPresets[preset] === botPlayDelay
++  ) ?? "custom";
++}
 +
 +const settingsGroups = [
 +  {
@@ -5437,7 +5684,7 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 -    this.addFormControls(panel, form, options);
 -    this.modal.addFooter(panel, "關閉（不儲存）");
 -  }
-+    const panel = this.modal.makePanel("settings");
++    const panel = this.modal.makePanel("settings", { tableTool: "settings" });
 +    const heading = document.createElement("h2");
 +    heading.id = "game-settings-heading";
 +    heading.className = "settings-heading";
@@ -5445,6 +5692,11 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +    heading.tabIndex = -1;
 +    panel.setAttribute("role", "dialog");
 +    panel.setAttribute("aria-labelledby", heading.id);
++
++    const intro = document.createElement("p");
++    intro.className = "settings-intro";
++    intro.setAttribute("aria-live", "polite");
++    intro.textContent = "儲存設定會結束目前的牌局並重新開始。";
  
 -  addFormControls(panel, form, options) {
 -    const table = form.querySelector(`table`);
@@ -5459,17 +5711,6 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 -      </td>
 -    `;
 -    table.appendChild(row);
-+    const intro = document.createElement("p");
-+    intro.className = "settings-intro";
-+    intro.textContent = "套用或恢復預設會結束目前的牌局。";
- 
--    form.addEventListener(`submit`, (evt) => {
--      evt.preventDefault();
--      let suffix = options
--        .filter((e) => e.value != e.default_value)
--        .map((e) => `${e.key}=${e.value}`)
--        .join("&");
--      globalThis.location.search = suffix ? `?${suffix}` : ``;
 +    const form = document.createElement("form");
 +    form.name = "settings";
 +    form.className = "settings-form";
@@ -5492,10 +5733,19 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +      group.append(legend, fields);
 +      groups.append(group);
 +    }
-+
+ 
+-    form.addEventListener(`submit`, (evt) => {
+-      evt.preventDefault();
+-      let suffix = options
+-        .filter((e) => e.value != e.default_value)
+-        .map((e) => `${e.key}=${e.value}`)
+-        .join("&");
+-      globalThis.location.search = suffix ? `?${suffix}` : ``;
 +    const playInterval = controls.get("play_interval");
 +    const botPlayDelay = controls.get("bot_play_delay");
 +    const speed = controls.get("computer_speed");
++    const defaults = config.DEFAULT_CONFIG;
++    let restoredDefaults = false;
 +    speed.addEventListener("input", () => {
 +      const delay = computerSpeedPresets[speed.value];
 +      if (delay === undefined) return;
@@ -5505,24 +5755,35 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +    for (const timing of [playInterval, botPlayDelay]) {
 +      timing.addEventListener("input", () => { speed.value = "custom"; });
 +    }
++
++    form.addEventListener("submit", event => {
++      event.preventDefault();
++      const draftValue = key => controls.get(key)?.value ?? String((restoredDefaults ? defaults : config)[key.toUpperCase()]);
++      const savedValue = key => {
++        const value = draftValue(key);
++        return restoredDefaults && value === String(defaults[key.toUpperCase()]) ? undefined : value;
++      };
++      const savedToggle = key => {
++        const value = savedValue(key);
++        return value === undefined ? undefined : value === "true";
++      };
++      saveTurnDirection(savedValue("turn_direction"));
++      saveOpenHands(savedToggle("show_open_hands"));
++      saveSoundPreference(savedToggle("use_sound"));
++      saveDebugPreference(savedToggle("debug"));
++      saveComputerTiming(savedValue("play_interval"), savedValue("bot_play_delay"));
  
 -    let ok = table.querySelector(`#ok`);
 -    panel.gainFocus = () => ok.focus();
-+    form.addEventListener("submit", event => {
-+      event.preventDefault();
-+      saveTurnDirection(controls.get("turn_direction").value);
-+      saveOpenHands(controls.get("show_open_hands").value === "true");
-+      saveSoundPreference(controls.get("use_sound").value === "true");
-+      saveComputerTiming(playInterval.value, botPlayDelay.value);
-+      const params = new URLSearchParams();
-+      for (const { settings } of settingsGroups) {
-+        for (const { key } of settings) {
-+          if (key === "computer_speed") continue;
-+          const configKey = key.toUpperCase();
-+          // Keep query options even when their debug controls are not shown.
-+          const value = controls.get(key)?.value ?? String(config[configKey]);
-+          if (value !== String(config.DEFAULT_CONFIG[configKey])) params.set(key, value);
-+        }
++      const keys = settingsGroups.flatMap(({ settings }) => settings.map(({ key }) => key));
++      const params = new URLSearchParams(restoredDefaults ? "" : globalThis.location.search);
++      for (const key of [...params.keys()]) {
++        if (keys.includes(key.toLowerCase())) params.delete(key);
++      }
++      for (const key of keys) {
++        if (key === "computer_speed") continue;
++        const value = draftValue(key);
++        if (value !== String(defaults[key.toUpperCase()])) params.set(key, value);
 +      }
 +      restartWith(params.size ? `?${params}` : "");
 +    });
@@ -5537,16 +5798,17 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +    reset.className = "settings-reset";
 +    reset.textContent = "恢復預設";
 +    reset.addEventListener("click", () => {
-+      saveTurnDirection();
-+      saveOpenHands();
-+      saveSoundPreference();
-+      saveComputerTiming();
-+      restartWith("");
++      restoredDefaults = true;
++      for (const [key, control] of controls) {
++        if (key !== "computer_speed") control.value = String(defaults[key.toUpperCase()]);
++      }
++      speed.value = matchingComputerSpeed(defaults.PLAY_INTERVAL, defaults.BOT_PLAY_DELAY);
++      intro.textContent = "已填入預設值。你可以繼續修改，或儲存並重新開局。";
 +    });
 +    const cancel = document.createElement("button");
 +    cancel.type = "button";
 +    cancel.className = "settings-cancel";
-+    cancel.textContent = "關閉（不儲存）";
++    cancel.textContent = "取消";
 +    cancel.addEventListener("click", () => {
 +      if (this.modal.panels.at(-1) === panel) this.modal.close();
 +    });
@@ -5554,7 +5816,7 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +    apply.type = "submit";
 +    apply.id = "ok";
 +    apply.className = "settings-apply";
-+    apply.textContent = "套用並重新開局";
++    apply.textContent = "儲存並重新開局";
 +    actions.append(reset, cancel, apply);
 +    form.append(groups, actions);
 +    panel.append(heading, intro, form);
@@ -5690,9 +5952,7 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
 +      control.required = true;
 +    }
 +    if (key === "computer_speed") {
-+      control.value = Object.keys(computerSpeedPresets).find(
-+        preset => computerSpeedPresets[preset] === config.PLAY_INTERVAL && computerSpeedPresets[preset] === config.BOT_PLAY_DELAY
-+      ) ?? "custom";
++      control.value = matchingComputerSpeed(config.PLAY_INTERVAL, config.BOT_PLAY_DELAY);
 +    } else {
 +      const current = config[key.toUpperCase()];
 +      control.value = String(choices === toggleLabels ? Boolean(current) : current);
@@ -5704,10 +5964,10 @@ index 661e7d99a0bbc4487fa5c4aa5ffa070176b11ed9..1b741c8479879dcdb42bceb3f83b0b91
  }
  
 diff --git a/src/js/page/modal/theming.js b/src/js/page/modal/theming.js
-index fc561e7a42f6b76c4380506328a951ded3e81b6d..7648e70eae301e467cb5ed24661ab297f83fefad 100644
+index fc561e7a42f6b76c4380506328a951ded3e81b6d..4fe2453fd7d63f7d71f5f86e8aeb46e95586dba2 100644
 --- a/src/js/page/modal/theming.js
 +++ b/src/js/page/modal/theming.js
-@@ -1,180 +1,133 @@
+@@ -1,180 +1,125 @@
  import { setStyleSheet, TileSetManager } from "../utils.js";
  
 -function fileLoader(evt) {
@@ -5905,36 +6165,7 @@ index fc561e7a42f6b76c4380506328a951ded3e81b6d..7648e70eae301e467cb5ed24661ab297
 -      fileLoader(evt).then((file) => {
 -        this[`save${fnName}`](file.dataURL);
 -        this[`load${fnName}`]();
-+    const panel = this.modal.makePanel("table-theme-picker");
-+    panel.setAttribute("role", "dialog");
-+    panel.setAttribute("aria-modal", "true");
-+    panel.setAttribute("aria-labelledby", "table-theme-title");
-+
-+    const title = element("h3", "table-theme-title", "外觀主題");
-+    title.id = "table-theme-title";
-+    const choices = element("div", "table-theme-choices");
-+    const buttons = themes.map(({ id, name }) => {
-+      const button = element("button", "table-theme-choice");
-+      button.type = "button";
-+      button.dataset.themeChoice = id;
-+      button.setAttribute("aria-pressed", String(id === this.currentTheme));
-+
-+      const preview = element("span", "table-theme-preview");
-+      preview.setAttribute("aria-hidden", "true");
-+      const tiles = element("span", "table-theme-preview-tiles");
-+      for (const face of [0, 13, 22]) {
-+        const tile = element("span", "table-theme-preview-tile");
-+        tile.setAttribute("tile", String(face));
-+        tiles.append(tile);
-+      }
-+      preview.append(tiles);
-+      button.append(preview, element("span", "table-theme-name", name));
-+      button.addEventListener("click", () => {
-+        this.select(id);
-+        for (const choice of buttons) {
-+          choice.setAttribute("aria-pressed", String(choice.dataset.themeChoice === this.currentTheme));
-+        }
-       });
+-      });
 -
 -    const options = [
 -      {
@@ -5964,6 +6195,35 @@ index fc561e7a42f6b76c4380506328a951ded3e81b6d..7648e70eae301e467cb5ed24661ab297
 -        evtType: `click`,
 -        handler: (entry, evt) => {
 -          this.modal.pickColors();
++    const panel = this.modal.makePanel("table-theme-picker", { tableTool: "theme" });
++    panel.setAttribute("role", "dialog");
++    panel.setAttribute("aria-labelledby", "table-theme-title");
++
++    const title = element("h3", "table-theme-title", "外觀主題");
++    title.id = "table-theme-title";
++    const choices = element("div", "table-theme-choices");
++    const buttons = themes.map(({ id, name }) => {
++      const button = element("button", "table-theme-choice");
++      button.type = "button";
++      button.dataset.themeChoice = id;
++      button.setAttribute("aria-pressed", String(id === this.currentTheme));
++
++      const preview = element("span", "table-theme-preview");
++      preview.setAttribute("aria-hidden", "true");
++      const tiles = element("span", "table-theme-preview-tiles");
++      for (const face of [0, 13, 22]) {
++        const tile = element("span", "table-theme-preview-tile");
++        tile.setAttribute("tile", String(face));
++        tiles.append(tile);
++      }
++      preview.append(tiles);
++      button.append(preview, element("span", "table-theme-name", name));
++      button.addEventListener("click", () => {
++        this.select(id);
++        for (const choice of buttons) {
++          choice.setAttribute("aria-pressed", String(choice.dataset.themeChoice === this.currentTheme));
+         }
++      });
 +      return button;
 +    });
 +    choices.append(...buttons);
@@ -5978,13 +6238,6 @@ index fc561e7a42f6b76c4380506328a951ded3e81b6d..7648e70eae301e467cb5ed24661ab297
 +      if (event.key === "Escape") {
 +        event.preventDefault();
 +        dismiss();
-+      } else if (event.key === "Tab") {
-+        const next = event.shiftKey && event.target === buttons[0] ? close
-+          : !event.shiftKey && event.target === close ? buttons[0] : null;
-+        if (next) {
-+          event.preventDefault();
-+          next.focus();
-         }
        }
 -    ];
 +    });
@@ -7388,10 +7641,10 @@ index 0000000000000000000000000000000000000000..a5ed2de597c5cb622436f954c8f8c455
 +});
 diff --git a/test/claim-options.test.mjs b/test/claim-options.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff28ba0115
+index 0000000000000000000000000000000000000000..b13e693d3d9d037e0172a06dd09fec69c7881cde
 --- /dev/null
 +++ b/test/claim-options.test.mjs
-@@ -0,0 +1,447 @@
+@@ -0,0 +1,485 @@
 +import assert from "node:assert/strict";
 +import { setTimeout as delay } from "node:timers/promises";
 +import test from "node:test";
@@ -7454,9 +7707,12 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +    this.parentNode?.removeChild(this);
 +  }
 +
-+  focus() {}
++  focus() { document.activeElement = this; }
 +  querySelector() { return new Element(); }
-+  querySelectorAll(tagName) { return this.children.filter(child => child.tagName === tagName); }
++  querySelectorAll(tagName) {
++    if (tagName === ":scope > .claim-options") return this.children.filter(child => child.className === "claim-options");
++    return this.children.filter(child => child.tagName === tagName);
++  }
 +
 +  click() {
 +    if (!this.disabled) this.dispatchEvent(new Event("click"));
@@ -7465,6 +7721,7 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +
 +const board = new Element();
 +const overlay = new Element();
++overlay.classList.add("hidden");
 +const document = new EventTarget();
 +Object.assign(document, {
 +  createElement: tagName => new Element(tagName),
@@ -7647,6 +7904,40 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +  find("過").click();
 +  assert.deepEqual(claims, [{ claimtype: CLAIM.IGNORE }]);
 +  assert.equal(board.children.length, 0);
++});
++
++test("inline claim panels suspend actions behind toolbar dialogs and regain focus without passing", () => {
++  for (const existingClaim of [true, false]) {
++    const { ui, tile, melds } = setup();
++    const claims = [];
++    const showClaim = () => ui.listenForClaim(3, tile, undefined, claim => claims.push(claim), () => {}, melds());
++    if (existingClaim) showClaim();
++    modal.pickPlaySettings();
++    const retainedFocus = document.activeElement;
++    if (!existingClaim) showClaim();
++    const panel = board.lastChild;
++    assert.equal(panel.inert, true);
++    assert.equal(document.activeElement, retainedFocus);
++    const pass = panel.querySelectorAll("button").find(button => button.textContent === "過");
++    const enter = Object.assign(new Event("keydown", { cancelable: true }), { keyCode: 13 });
++    pass.dispatchEvent(enter);
++    pass.click();
++    assert.equal(enter.defaultPrevented, true);
++    assert.deepEqual(claims, []);
++
++    modal.close();
++    assert.equal(panel.inert, false);
++    assert.equal(document.activeElement, panel);
++    assert.deepEqual(claims, []);
++    const heldEnter = Object.assign(new Event("keydown", { cancelable: true }), { keyCode: 13, repeat: true });
++    pass.dispatchEvent(heldEnter);
++    assert.equal(heldEnter.defaultPrevented, true);
++    assert.deepEqual(claims, []);
++    panel.querySelectorAll("button").find(button => button.textContent === "吃").click();
++    panel.querySelectorAll("button").find(button => button.className === "chow-sequence").click();
++    assert.deepEqual(claims, [{ claimtype: CLAIM.CHOW3 }]);
++    assert.equal(board.children.length, 0);
++  }
 +});
 +
 +test("過 is last and declines once from the action group, chow chooser and rob-kong", () => {
@@ -7841,10 +8132,10 @@ index 0000000000000000000000000000000000000000..29b60836478c035bd4cdf7f70db3a3ff
 +});
 diff --git a/test/computer-speed-settings.test.mjs b/test/computer-speed-settings.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31ba3f31fb
+index 0000000000000000000000000000000000000000..0a55bbd7eab4dfd3c4c6b4531a1b50ce273133b7
 --- /dev/null
 +++ b/test/computer-speed-settings.test.mjs
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,495 @@
 +import assert from "node:assert/strict";
 +import test from "node:test";
 +
@@ -7875,11 +8166,16 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +    child.parentNode = this;
 +    this.children.push(child);
 +  }
++  insertBefore(child, reference) {
++    child.parentNode?.removeChild(child);
++    child.parentNode = this;
++    this.children.splice(this.children.indexOf(reference), 0, child);
++  }
 +  removeChild(child) {
 +    this.children = this.children.filter(node => node !== child);
 +    child.parentNode = undefined;
 +  }
-+  focus() {}
++  focus() { document.activeElement = this; }
 +  click() {
 +    if (!this.dispatchEvent(new Event("click", { cancelable: true })) || this.type !== "submit") return;
 +    let form = this.parentNode;
@@ -7888,14 +8184,17 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  }
 +
 +  querySelector(selector) {
-+    for (const child of this.children) {
-+      if (selector.startsWith(".") ? child.classList.contains(selector.slice(1))
++    return this.querySelectorAll(selector)[0] ?? null;
++  }
++
++  querySelectorAll(selector) {
++    return this.children.flatMap(child => {
++      const match = selector.startsWith(".") ? child.classList.contains(selector.slice(1))
 +        : selector.startsWith("#") ? child.id === selector.slice(1)
-+        : child.tag === selector) return child;
-+      const nested = child.querySelector(selector);
-+      if (nested) return nested;
-+    }
-+    return null;
++        : child.tag === selector;
++      const descendants = child.querySelectorAll(selector);
++      return match ? [child, ...descendants] : descendants;
++    });
 +  }
 +}
 +
@@ -7904,7 +8203,12 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +const overlay = new Element("div");
 +overlay.classList.add("modal");
 +const stored = new Map();
-+const location = { search: "", reloads: 0, reload() { this.reloads++; } };
++const location = {
++  query: "", navigations: 0,
++  get search() { return this.query; },
++  set search(value) { this.query = value; this.navigations++; },
++  reload() { this.navigations++; },
++};
 +Object.assign(globalThis, {
 +  document: Object.assign(new EventTarget(), {
 +    documentElement: { dataset: {} },
@@ -7930,6 +8234,111 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  field.dispatchEvent(new Event("input"));
 +};
 +const delays = config => [config.PLAY_INTERVAL, config.BOT_PLAY_DELAY];
++
++test("settings and themes can open from each start prompt without advancing it or duplicating tools", () => {
++  for (const gameplay of [false, true]) {
++    const accepted = [];
++    const heading = gameplay ? "準備好了嗎？" : "歡迎！請選擇模式";
++    modal.choiceInput(heading, [{ label: "開始", value: "start" }], value => accepted.push(value), undefined, { gameplay });
++    const prompt = modal.panels.at(-1);
++    assert.equal(overlay.classList.contains("gameplay-choices"), gameplay);
++
++    modal.pickPlaySettings();
++    const settings = modal.panels.at(-1);
++    const speed = settings.querySelector(".computer_speed");
++    input(speed, "extreme");
++    modal.pickPlaySettings();
++    assert.deepEqual(modal.panels, [prompt, settings]);
++    assert.deepEqual(overlay.children, modal.panels);
++    assert.equal(prompt.style.display, "none");
++    assert.equal(overlay.classList.contains("gameplay-choices"), false);
++    assert.equal(document.activeElement, settings.querySelector(".settings-heading"));
++
++    modal.pickTheming();
++    const themes = modal.panels.at(-1);
++    modal.pickTheming();
++    assert.deepEqual(modal.panels, [prompt, settings, themes]);
++    modal.pickPlaySettings();
++    assert.deepEqual(modal.panels, [prompt, themes, settings]);
++    assert.deepEqual(overlay.children, modal.panels);
++    assert.equal(settings.querySelector(".computer_speed"), speed);
++    assert.equal(speed.value, "extreme");
++    assert.deepEqual(accepted, []);
++
++    settings.querySelector(".settings-cancel").click();
++    assert.deepEqual(overlay.children, [prompt, themes]);
++    assert.equal(themes.style.display, "");
++    themes.querySelector(".table-theme-close").click();
++    assert.deepEqual(modal.panels, [prompt]);
++    assert.deepEqual(overlay.children, [prompt]);
++    assert.equal(prompt.style.display, "");
++    assert.equal(overlay.classList.contains("gameplay-choices"), gameplay);
++    assert.deepEqual(accepted, []);
++    prompt.querySelector("button").click();
++    assert.deepEqual(accepted, ["start"]);
++    assert.equal(modal.isHidden(), true);
++  }
++});
++
++test("arriving play choices wait behind toolbar dialogs without capturing focus or submitting", () => {
++  modal.pickPlaySettings();
++  const settings = modal.panels.at(-1);
++  modal.pickTheming();
++  const themes = modal.panels.at(-1);
++  const themeFocus = document.activeElement;
++  const accepted = [];
++  modal.gameplayChoice("是否宣告胡牌？", [{ label: "胡", value: "win" }, { label: "過", value: "pass" }], value => accepted.push(value));
++  const prompt = modal.panels[0];
++  assert.equal(prompt.style.display, "none");
++  assert.equal(document.activeElement, themeFocus);
++  assert.equal(overlay.classList.contains("gameplay-choices"), false);
++  const [win, pass] = prompt.querySelectorAll("button");
++  pass.click();
++  assert.deepEqual(accepted, []);
++  modal.pickTheming();
++  assert.deepEqual(modal.panels, [prompt, settings, themes]);
++  assert.deepEqual(overlay.children, modal.panels);
++  themes.querySelector(".table-theme-close").click();
++  assert.equal(document.activeElement, settings.querySelector(".settings-heading"));
++  assert.equal(prompt.style.display, "none");
++  settings.querySelector(".settings-cancel").click();
++  assert.deepEqual(modal.panels, [prompt]);
++  assert.equal(prompt.style.display, "");
++  assert.equal(document.activeElement, win);
++  assert.equal(overlay.classList.contains("gameplay-choices"), true);
++  const heldEnter = Object.assign(new Event("keydown", { cancelable: true }), { keyCode: 13, repeat: true });
++  win.dispatchEvent(heldEnter);
++  assert.equal(heldEnter.defaultPrevented, true);
++  assert.deepEqual(accepted, []);
++  pass.click();
++  assert.deepEqual(accepted, ["pass"]);
++  assert.equal(modal.isHidden(), true);
++  assert.equal(document.activeElement, board);
++});
++
++test("a watch-mode score panel waits under settings and continues after it returns to the front", { timeout: 1000 }, async t => {
++  const settings = { BOT_PLAY: config.BOT_PLAY, HAND_INTERVAL: config.HAND_INTERVAL };
++  t.after(() => config.set(settings));
++  config.set({ BOT_PLAY: true, HAND_INTERVAL: 1 });
++  modal.pickPlaySettings();
++  const tool = modal.panels.at(-1);
++  const score = modal.makePanel("scores");
++  const advanced = Promise.withResolvers();
++  let calls = 0;
++  modal.addFooter(score, "打下一局", () => { calls++; advanced.resolve(); }, true);
++  const next = score.querySelector("button");
++  next.click();
++  await new Promise(resolve => setTimeout(resolve, 10));
++  assert.equal(calls, 0);
++  assert.equal(modal.panels.at(-1), tool);
++
++  tool.querySelector(".settings-cancel").click();
++  assert.equal(modal.panels.at(-1), score);
++  assert.equal(document.activeElement, next);
++  await advanced.promise;
++  assert.equal(calls, 1);
++  assert.equal(modal.isHidden(), true);
++});
 +
 +test("actual settings opens at 正常, applies every preset, and saves/reset independent custom delays", async () => {
 +  assert.deepEqual(delays(config), [1200, 1200]);
@@ -7989,6 +8398,11 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  assert.equal(query.has("computer_speed"), false);
 +  assert.deepEqual(delays((await import("../src/config.js?speed-case=saved-url")).config), [725, 2500]);
 +  form.querySelector("#reset").click();
++  assert.equal(select.value, "normal");
++  assert.deepEqual(timing(), ["1200", "1200"]);
++  assert.equal(location.search, `?${query}`);
++  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 725, BOT_PLAY_DELAY: 2500 });
++  form.querySelector(".settings-apply").click();
 +  assert.equal(location.search, "");
 +  assert.equal(stored.has("mahjongConfig"), false);
 +  assert.deepEqual(delays((await import("../src/config.js?speed-case=reset")).config), [1200, 1200]);
@@ -8009,6 +8423,9 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  assert.equal(form.querySelector(".play_interval").value, "0");
 +  assert.equal(form.querySelector(".bot_play_delay").value, "3300");
 +  form.querySelector("#reset").click();
++  assert.equal(location.search, "?play_interval=0&claim_interval=900");
++  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 1700, bot_play_delay: "3300", unrelated: true });
++  form.querySelector(".settings-apply").click();
 +  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: true });
 +});
 +
@@ -8034,6 +8451,10 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  assert.equal(stored.get("mahjongUseSound"), "false");
 +  assert.equal(new URLSearchParams(location.search).get("use_sound"), "false");
 +  form.querySelector("#reset").click();
++  assert.equal(sound.value, "true");
++  assert.equal(config.USE_SOUND, false);
++  assert.equal(stored.get("mahjongUseSound"), "false");
++  form.querySelector(".settings-apply").click();
 +  assert.equal(stored.has("mahjongUseSound"), false);
 +  assert.equal((await import("../src/config.js?speed-case=sound-reset")).config.USE_SOUND, true);
 +});
@@ -8042,6 +8463,7 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  const previous = { DEBUG: config.DEBUG, FORCE_DRAW: config.FORCE_DRAW, WALL_HACK: config.WALL_HACK };
 +  t.after(() => { config.set(previous); modal.close(); });
 +  config.set({ DEBUG: false, FORCE_DRAW: true, WALL_HACK: "open_mahjong_win_on_discard" });
++  location.search = "?DEBUG=false&pause_on_hand=7";
 +  modal.close();
 +  modal.pickPlaySettings();
 +  let form = overlay.querySelector("form");
@@ -8054,7 +8476,9 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  const applied = new URLSearchParams(location.search);
 +  assert.equal(applied.get("wall_hack"), "open_mahjong_win_on_discard");
 +  assert.equal(applied.get("force_draw"), "true");
-+  assert.equal(applied.get("debug"), "true");
++  assert.equal(applied.has("debug"), false);
++  assert.equal(applied.has("DEBUG"), false);
++  assert.equal(applied.get("pause_on_hand"), "7");
 +  assert.equal(applied.get("claim_interval"), "900");
 +  assert.equal(stored.get("mahjongShowOpenHands"), "true");
 +
@@ -8071,6 +8495,141 @@ index 0000000000000000000000000000000000000000..e749670c97698744bde8defba4c62c31
 +  form.querySelector(".settings-cancel").click();
 +  assert.equal(location.search, `?${applied}`);
 +  assert.equal(overlay.querySelector("form"), null);
++
++  modal.pickPlaySettings();
++  form = overlay.querySelector("form");
++  form.querySelector("#reset").click();
++  for (const key of ["force_draw", "wall_hack", "seed", "bot_chicken_threshold", "write_game_log"]) {
++    assert.equal(form.querySelector(`.${key}`).value, String(config.DEFAULT_CONFIG[key.toUpperCase()]));
++  }
++  input(form.querySelector(".seed"), "314");
++  input(form.querySelector(".bot_chicken_threshold"), "0");
++  form.querySelector(".settings-apply").click();
++  assert.deepEqual(Object.fromEntries(new URLSearchParams(location.search)), { seed: "314", bot_chicken_threshold: "0" });
++});
++
++test("restoring settings is a cancellable draft and save clears hidden overrides while retaining new zero and false edits", async t => {
++  const current = {
++    DEBUG: false, TURN_DIRECTION: "clockwise", SHOW_OPEN_HANDS: true, USE_SOUND: false,
++    PLAY_INTERVAL: 450, BOT_PLAY_DELAY: 2600, CLAIM_INTERVAL: 0, HAND_INTERVAL: 0,
++    PLAY_IMMEDIATELY: true, PAUSE_ON_BLUR: false, SHOW_CLAIM_SUGGESTION: false, SHOW_BOT_SUGGESTION: false,
++    FORCE_DRAW: true, WALL_HACK: "open_mahjong_win_on_discard", WRITE_GAME_LOG: true, SEED: 72,
++  };
++  const prior = Object.fromEntries(Object.keys(current).map(key => [key, config[key]]));
++  t.after(() => { config.set(prior); modal.close(); stored.clear(); location.search = ""; });
++  config.set(current);
++  stored.clear();
++  stored.set("mahjongConfig", JSON.stringify({ DEBUG: false, PLAY_INTERVAL: 450, BOT_PLAY_DELAY: 2600, unrelated: "keep" }));
++  stored.set("mahjongTurnDirection", "clockwise");
++  stored.set("mahjongShowOpenHands", "true");
++  stored.set("mahjongUseSound", "false");
++  const saved = [...stored];
++  const original = "?debug=false&force_draw=true&wall_hack=open_mahjong_win_on_discard&write_game_log=true&seed=72&pause_on_hand=7";
++  location.search = original;
++  const navigationBefore = location.navigations;
++  const open = () => {
++    modal.pickPlaySettings();
++    return overlay.querySelector("form");
++  };
++  modal.close();
++  let form = open();
++  input(form.querySelector(".computer_speed"), "fast");
++  form.querySelector("#reset").click();
++  assert.equal(overlay.querySelector("form"), form);
++  assert.equal(form.querySelector(".computer_speed").value, "normal");
++  for (const key of Object.keys(current)) {
++    const field = form.querySelector(`.${key.toLowerCase()}`);
++    if (field) assert.equal(field.value, String(config.DEFAULT_CONFIG[key]));
++  }
++  assert.equal(form.querySelector(".wall_hack"), null);
++  assert.equal(location.search, original);
++  assert.equal(location.navigations, navigationBefore);
++  assert.deepEqual([...stored], saved);
++  assert.deepEqual(Object.fromEntries(Object.keys(current).map(key => [key, config[key]])), current);
++
++  form.querySelector(".settings-cancel").click();
++  assert.equal(overlay.querySelector("form"), null);
++  assert.equal(location.search, original);
++  assert.equal(location.navigations, navigationBefore);
++  assert.deepEqual([...stored], saved);
++
++  form = open();
++  assert.equal(form.querySelector(".debug").value, "false");
++  assert.equal(form.querySelector(".computer_speed").value, "custom");
++  assert.equal(form.querySelector(".play_interval").value, "450");
++  form.querySelector("#reset").click();
++  input(form.querySelector(".play_interval"), "0");
++  input(form.querySelector(".claim_interval"), "0");
++  input(form.querySelector(".pause_on_blur"), "false");
++  input(form.querySelector(".use_sound"), "false");
++  assert.equal(form.querySelector(".computer_speed").value, "custom");
++  assert.equal(form.querySelector(".settings-apply").textContent, "儲存並重新開局");
++  form.querySelector(".settings-apply").click();
++  assert.equal(location.navigations, navigationBefore + 1);
++  assert.deepEqual(Object.fromEntries(new URLSearchParams(location.search)), {
++    pause_on_blur: "false", use_sound: "false", play_interval: "0", claim_interval: "0",
++  });
++  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: "keep", PLAY_INTERVAL: 0 });
++  assert.equal(stored.get("mahjongUseSound"), "false");
++  assert.equal(stored.has("mahjongTurnDirection"), false);
++  assert.equal(stored.has("mahjongShowOpenHands"), false);
++  const reloaded = (await import("../src/config.js?speed-case=restored-and-edited")).config;
++  assert.deepEqual(delays(reloaded), [0, 1200]);
++  assert.equal(reloaded.USE_SOUND, false);
++  assert.equal(reloaded.CLAIM_INTERVAL, 0);
++});
++
++test("debug defaults on, saves an override and resets while keeping opponents' hands hidden on the board", async t => {
++  const previous = config.DEBUG;
++  t.after(() => { config.set({ DEBUG: previous }); modal.close(); stored.clear(); location.search = ""; });
++  stored.clear();
++  location.search = "";
++  assert.equal(config.DEFAULT_CONFIG.DEBUG, true);
++  const fresh = await import("../src/config.js?debug-case=default");
++  assert.equal(fresh.config.DEBUG, true);
++  assert.equal(fresh.shouldShowOpenHands(), false);
++  assert.equal(fresh.config.WRITE_GAME_LOG, false);
++  config.set({ DEBUG: true });
++  modal.close();
++  modal.pickPlaySettings();
++  let form = overlay.querySelector("form");
++  assert.equal(form.querySelector(".debug").value, "true");
++  assert.ok(form.querySelector(".wall_hack"));
++  input(form.querySelector(".debug"), "false");
++  form.querySelector(".settings-cancel").click();
++  assert.equal(stored.has("mahjongConfig"), false);
++
++  modal.pickPlaySettings();
++  form = overlay.querySelector("form");
++  input(form.querySelector(".debug"), "false");
++  form.querySelector(".settings-apply").click();
++  assert.equal(JSON.parse(stored.get("mahjongConfig")).DEBUG, false);
++  assert.equal(new URLSearchParams(location.search).get("debug"), "false");
++  assert.equal((await import("../src/config.js?debug-case=off-url")).config.DEBUG, false);
++
++  location.search = "";
++  assert.equal((await import("../src/config.js?debug-case=saved-off")).config.DEBUG, false);
++  location.search = "?debug=true";
++  assert.equal((await import("../src/config.js?debug-case=on-url")).config.DEBUG, true);
++  assert.equal(JSON.parse(stored.get("mahjongConfig")).DEBUG, false);
++
++  config.set({ DEBUG: false });
++  modal.close();
++  modal.pickPlaySettings();
++  form = overlay.querySelector("form");
++  assert.equal(form.querySelector(".debug").value, "false");
++  assert.equal(form.querySelector(".wall_hack"), null);
++  const searchBeforeRestore = location.search;
++  form.querySelector("#reset").click();
++  assert.equal(form.querySelector(".debug").value, "true");
++  assert.equal(location.search, searchBeforeRestore);
++  assert.equal(JSON.parse(stored.get("mahjongConfig")).DEBUG, false);
++  form.querySelector(".settings-apply").click();
++  assert.equal(new URLSearchParams(location.search).has("debug"), false);
++  assert.equal(JSON.parse(stored.get("mahjongConfig") ?? "{}").DEBUG, undefined);
++  assert.equal((await import("../src/config.js?debug-case=reset")).config.DEBUG, true);
++  location.search = "?debug=false";
++  assert.equal((await import("../src/config.js?debug-case=override-default")).config.DEBUG, false);
 +});
 diff --git a/test/hand-result.test.mjs b/test/hand-result.test.mjs
 new file mode 100644
@@ -9268,7 +9827,7 @@ index 0000000000000000000000000000000000000000..40061d5b7e4820cc9b7ed5f8d81ecd31
 +});
 diff --git a/test/theme-presets.test.mjs b/test/theme-presets.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..77964280313eb9dbee15f67e33b071c97684dd9f
+index 0000000000000000000000000000000000000000..a360a75d013d07fb67e121d0467c0d870870b6c2
 --- /dev/null
 +++ b/test/theme-presets.test.mjs
 @@ -0,0 +1,246 @@
@@ -9398,7 +9957,7 @@ index 0000000000000000000000000000000000000000..77964280313eb9dbee15f67e33b071c9
 +  assert.equal(stored.size, 0);
 +  assert.equal(modal.isHidden(), false);
 +  assert.equal(panel.getAttribute("role"), "dialog");
-+  assert.equal(panel.getAttribute("aria-modal"), "true");
++  assert.equal(panel.getAttribute("aria-modal"), null);
 +  assert.equal(panel.children[0].id, panel.getAttribute("aria-labelledby"));
 +  assert.deepEqual(cards.map(card => card.dataset.themeChoice), presetIds);
 +  assert.deepEqual(cards.map(card => card.children[1].textContent), presetLabels);
