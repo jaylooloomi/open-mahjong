@@ -1,0 +1,104 @@
+/* Visual calibration marks for the isolated local acceptance fixture. */
+/* The public upstream checkout has no direction preference. */
+html:not([data-turn-direction]) .board .player:nth-child(2) {
+  transform: translateY(calc(2 * var(--ph))) rotate(var(--p4)) translate(calc(-3 * var(--ph)), 0em);
+}
+
+html:not([data-turn-direction]) .board .player:nth-child(4) {
+  transform: translateY(calc(-2 * var(--ph))) rotate(var(--p2))
+    translate(calc(2 * var(--ph) - var(--w)), calc(var(--w) - var(--ph)));
+}
+
+.board, .board *, .board *::before, .board *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.board .open-fixture-mark {
+  position: absolute;
+  z-index: 120;
+  pointer-events: none;
+}
+
+.board .open-fixture-origin {
+  left: -28px;
+  top: -28px;
+  width: 8px;
+  height: 8px;
+  background: #af19d3;
+}
+
+.board .open-fixture-corner {
+  left: 744px;
+  top: 744px;
+  width: 5px;
+  height: 5px;
+  background: #16be9f;
+}
+
+.board .open-fixture-eligibility,
+.board .open-fixture-active,
+.board .open-fixture-result {
+  left: 25px;
+  width: 10px;
+  height: 8px;
+}
+
+.board .open-fixture-eligibility { top: 577px; }
+.board .open-fixture-active { top: 588px; }
+.board .open-fixture-result { top: 599px; }
+
+.board:has(.player:first-child.active > game-tile.selectable:not([locked], [bonus], [hidden])) .open-fixture-eligibility {
+  background: #3be6d2;
+}
+
+.board:has(.player:first-child.active > game-tile.selectable:not([locked], [bonus], [hidden])):has(
+  .player:first-child.active > game-tile:not(.selectable, [locked], [bonus]),
+  .player:first-child.active > game-tile[hidden]:not([locked], [bonus])
+) .open-fixture-eligibility,
+.board:has(.ready-button[aria-pressed="true"]:not([hidden])) .open-fixture-eligibility {
+  background: #f3be43;
+}
+
+.board:has(.ready-status[data-declared="true"]:not([hidden])) .open-fixture-eligibility::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 13px;
+  width: 10px;
+  height: 5px;
+  background: #d1585e;
+}
+
+.board:has(.player:nth-child(1).active) .open-fixture-active { background: #00dce8; }
+.board:has(.player:nth-child(2).active) .open-fixture-active { background: #fb4eab; }
+.board:has(.player:nth-child(3).active) .open-fixture-active { background: #b5ef23; }
+.board:has(.player:nth-child(4).active) .open-fixture-active { background: #fd9631; }
+.board:has(.modal:not(.hidden)) .open-fixture-result,
+.board:has(.claim-options:not([hidden])) .open-fixture-result,
+.board:has(.discards.paused) .open-fixture-result { background: #9343f7; }
+.board:has(.modal:not(.hidden) .scores) .open-fixture-result { background: #f61e75; }
+.board:has(.discards.exhausted):has(.modal:not(.hidden)) .open-fixture-result { background: #e3d429; }
+
+.board .discards game-tile[from]::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  bottom: 1px;
+  width: 6px;
+  height: 4px;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.board .discards game-tile[from="0"]::after { background: #00dce8; }
+.board .discards game-tile[from="1"]::after { background: #fb4eab; }
+.board .discards game-tile[from="2"]::after { background: #b5ef23; }
+.board .discards game-tile[from="3"]::after { background: #fd9631; }
+
+/* The marker palette represents physical seats in both game orientations. */
+html[data-turn-direction="clockwise"] .board:has(.player:nth-child(2).active) .open-fixture-active,
+html[data-turn-direction="clockwise"] .board .discards game-tile[from="1"]::after { background: #fd9631; }
+html[data-turn-direction="clockwise"] .board:has(.player:nth-child(4).active) .open-fixture-active,
+html[data-turn-direction="clockwise"] .board .discards game-tile[from="3"]::after { background: #fb4eab; }
+html[data-turn-direction="clockwise"] .board .open-fixture-origin { background: #d319af; }

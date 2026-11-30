@@ -11,6 +11,7 @@
 | 在 Windows 雙擊啟動視窗分析 | [`Open-Mahjong.cmd`](Open-Mahjong.cmd)，框選牌桌後會開啟分析面板 |
 | 查看即時牌局事件 | Windows 面板左下角按時間更新輪次、捨牌和可見證據 |
 | 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
+| 開啟十六張網頁練習桌 | `node scripts/serve-majiang-taiwan-fixture.mjs`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
 | 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](deliver-round-clip.mjs)、[`export-round-events.mjs`](export-round-events.mjs)、[`render-round-flow.mjs`](render-round-flow.mjs) |
 | 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](catalog-cli.mjs)、[`teach.mjs`](teach.mjs)、[`deliver-study.mjs`](deliver-study.mjs) |
@@ -221,3 +222,20 @@ node export-round-evidence.mjs --input "<交付目錄>/video-snapshots.json" --v
 - 以獨立審查減少重複人工工作；來源不足或不一致時明確揭露。
 
 整合驗收使用本機影片、合成局面及受控 Chrome Canvas。各項使用情境和正式網頁牌桌的後續範圍見[第二階段規格與驗收](PHASE2.md)。
+## 本機十六張練習桌
+
+在專案根目錄執行 `node scripts/serve-majiang-taiwan-fixture.mjs`，然後開啟 [本機練習桌](http://127.0.0.1:8766/)。
+
+啟動指令會用 Git 取得指定版本的 `chymmike/majiang-taiwan`，套用本專案的變更並快取在 `.tmp/`。初次啟動需要網路。已有修改中的遊戲 checkout 時，可用 `node scripts/serve-majiang-taiwan-fixture.mjs ../majiang-taiwan` 測試那一份。 [上游版本](https://github.com/chymmike/majiang-taiwan/tree/8119bb1f57fd8e97435c02b7f029c505283876cb)
+
+上家打五筒時，「吃」會在桌面動作列展開可用順子，例如 **345筒** 和 **456筒**，並標出五。點框外仍可選。「返回」回到動作列，最右邊的「過」放棄這一次叫牌。可叫牌時牌桌會等候明確選擇。預設你的右手邊是下家，左手邊是上家。上家的牌不能明槓，牌牆最後三張限制吃、碰及明槓。 [神來也行牌禁制](https://www.gamesofa.com/mj/?op=rule_guide&t=1&topic=j)
+
+輪到你且有牌可打出報聽時，只有那些候選牌上方會標出聽牌張數，金色標出最多的選擇。尚未能報聽時整排留白。張數依你目前看得見的牌扣除，同一種牌可以有多張尚未看見。
+
+按「聽牌」時，只有一種可報聽的捨牌會直接打出，有多種就由你選。宣告成立後，牌桌會自動打出每次新摸到且不能胡的牌。遇到自摸或能胡別人的捨牌，牌桌會等你選「胡」或「過」。這項功能獨立於頁尾的自動出牌開關。練習桌支援一般報聽、過水和攔胡。地聽等特殊台數與宣告後自動補槓仍有差異。 [官方聽牌說明](https://www.gamesofa.com/mj/?op=rule_guide&t=2f&topic=j) · [官方台數表](https://www.gamesofa.com/mj/?op=rule_guide&topic=k)
+
+每局結算會寫出誰胡哪一張、誰放槍或誰自摸。贏家的原手牌、副露、花牌及胡牌分開呈現，下面列出四家本局輸贏。點「明細」可查看計分，點「打下一局」繼續。
+
+勾選頁尾「Open Mahjong 自動出牌（不移動滑鼠）」後，本機練習桌把可見牌面送給出牌策略，收到建議後只啟動當下那個可打的手牌按鈕。叫牌、胡牌和換局由玩家決定。Windows 視窗擷取另走像素辨識及視窗訊息輸入。
+
+每個分頁的事件按序寫入 `output/local-table-logs/<session>.ndjson`。可依 `round`、`turn`、`seq` 對照操作、叫牌回覆、實際捨牌、結算、錯誤及心跳的等待原因。原版靜態伺服器上的新版頁面也可用頁尾的「下載本機牌局日誌」匯出最近三個分頁工作階段各最多 2,000 筆。自動驗收使用 `node scripts/verify-local-table-log.mjs <日誌路徑>`；加上 `--cursor <取樣檔>` 可核對出牌時段的實體游標。取樣指令為 `scripts/sample-windows-cursor.ps1 -OutputPath <檔案> -Seconds 60`。 [驗收與測試說明](PHASE2.md#本機網頁練習桌驗收)
