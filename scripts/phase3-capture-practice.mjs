@@ -13,6 +13,7 @@ const defaultOracle = fileURLToPath(new URL('../output/phase3-practice-baseline/
 const origin = 'http://127.0.0.1:49199';
 const playback = { PLAY_INTERVAL: 500, BOT_DELAY_BEFORE_DISCARD_ENDS: 300 };
 const riverMotionSampleMs = 100;
+const settlementTailMs = 250;
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -210,6 +211,7 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
       url.searchParams.set(key.toLowerCase(), String(value));
     }
     await page.goto(url.href, { waitUntil: 'load' });
+    let settlementAtMs = null;
     for (let elapsed = 0; elapsed <= 120_000; elapsed += 50) {
       await page.clock.runFor(50);
       const state = await page.evaluate(inspectPracticePage);
@@ -220,10 +222,13 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
       const step = reference.steps[nextStep];
       const target = step && stepTarget(state, step, followup);
       const ending = !step && uniqueButton(state, '打下一局');
+      const firstSettlement = ending && settlementAtMs === null;
+      if (firstSettlement) settlementAtMs = state.atMs;
+      const settlementTail = ending && state.atMs - settlementAtMs >= settlementTailMs;
       const current = frameSignature(state);
       const motionSample = state.riverAnimating && state.atMs - lastSavedAtMs >= riverMotionSampleMs;
-      if (opening || target || ending || current !== signature || motionSample) {
-        const stepId = opening ? 'open-table' : target ? step.id : ending ? 'settlement' : null;
+      if (opening || target || firstSettlement || settlementTail || current !== signature || motionSample) {
+        const stepId = opening ? 'open-table' : target ? step.id : firstSettlement ? 'settlement' : null;
         const frameId = await saveFrame(state, stepId);
         signature = current;
         lastSavedAtMs = state.atMs;
@@ -239,7 +244,7 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
             if (!followup) nextStep++;
           }
         }
-        if (ending) break;
+        if (settlementTail) break;
       }
     }
     assert.equal(nextStep, reference.steps.length, `Browser did not expose all scripted steps. Next: ${reference.steps[nextStep]?.id}.`);
@@ -290,7 +295,7 @@ await mkdir(dirname(output), { recursive: true });
 await mkdir(output);
 const manifest = { version: 1, source: 'headless-practice-screenshots', viewport, dpr, playback,
   browserTime: 'playwright-virtual-monotonic', captureTime: 'node-process-monotonic',
-  riverMotionSampleMs, oracleSha256: createHash('sha256').update(oracleBytes).digest('hex'), cases: [] };
+  riverMotionSampleMs, settlementTailMs, oracleSha256: createHash('sha256').update(oracleBytes).digest('hex'), cases: [] };
 const browser = await loadBrowser();
 try {
   for (const seed of picked) {
