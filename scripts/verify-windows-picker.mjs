@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ const run = promisify(execFile);
 const flags = ['-NoProfile', '-NonInteractive', '-STA', '-File'];
 const pickerFile = fileURLToPath(new URL('./windows-target-picker.ps1', import.meta.url));
 const dashboardFile = fileURLToPath(new URL('./phase2-windows-dashboard.mjs', import.meta.url));
+const launcherFile = fileURLToPath(new URL('../Open-Mahjong.cmd', import.meta.url));
 const fixtureFile = fileURLToPath(new URL('../test/fixtures/windows-capture-fixture.ps1', import.meta.url));
 const driveFile = fileURLToPath(new URL('../test/fixtures/windows-picker-input.ps1', import.meta.url));
 const board = spawn(powershell, [...flags, fixtureFile], { windowsHide: true });
@@ -100,11 +101,17 @@ try {
   assert.equal(await runPicker('cancel'), null);
   const { stdout } = await run(process.execPath, [dashboardFile, '--list-windows'], { windowsHide: true, timeout: 12000 });
   assert.ok(JSON.parse(stdout).some(target => target.handle === handle && target.processId === board.pid));
+  const command = join(process.env.SystemRoot, 'System32/cmd.exe');
+  const launcherHelp = await run(command, ['/d', '/s', '/c', `""${launcherFile}" --help"`], {
+    cwd: dirname(fixtureFile), windowsHide: true, windowsVerbatimArguments: true, timeout: 5000,
+    env: { ...process.env, PATH: dirname(process.execPath) + ';' + process.env.PATH },
+  });
+  assert.match(launcherHelp.stdout, /--open/u);
   await verifyLaunch(['--title', verified.title, '--whole-client']);
   await verifyLaunch([`--handle=${handle}`, '--process-id', String(board.pid), '--region', '10,20,250,155']);
   assert.ok(!messages.some(line => line.startsWith('clicked ')), 'Selection must not click through to the board.');
   console.log(JSON.stringify({ passed: true, isolatedWindow: true, region: selected.region, cancelledWithNoSelection: true,
-    metadataListing: true, titleLaunch: true, legacyLaunch: true, signedHandleObserved: handle < 0 }, null, 2));
+    metadataListing: true, launcherHelp: true, titleLaunch: true, legacyLaunch: true, signedHandleObserved: handle < 0 }, null, 2));
 } finally {
   lines.close();
   if (board.exitCode === null) board.kill();

@@ -92,6 +92,12 @@ npm run phase2:window -- --handle=<HWND> --process-id <PID> --region <x,y,寬,�
 
 ### Windows 即時面板
 
+`Open-Mahjong.cmd` 是 Windows 雙擊入口，需要 Node.js 24 或更新版本。先開啟影片或牌桌，雙擊入口後切回來源視窗，按 **Ctrl + Shift + F8**，拖曳選取牌桌並按 **Enter**。框選完成後，工具會優先用本機 Chrome 或 Edge 開一個獨立分析視窗。分析進行時，保留啟動視窗，並讓牌桌選區維持可見。
+
+雙擊入口會沿用本機已建立的辨識模板。首次啟用時，如果 `doc/` 裡只有一支參考 MP4，就會用它建立模板。有多支影片時可用 `npm run phase2:dashboard -- --open --profile-source "<參考原片.mp4>"` 指定。
+
+以播放中的第 1 局影片驗證了雙擊入口、原生框選、獨立分析視窗與即時等牌更新。自動開啟的面板連線後，先後產生兩筆分組結果。三家同時顯示 48 組候選，實際點擊為零。
+
 `npm run phase2:dashboard -- --profile-source "<原片.mp4>"` 會開啟 Windows 框選工具。將要讀取的牌桌移到單一螢幕並切到前景，按 **Ctrl + Shift + F8**，拖曳框住整個牌桌，再按 **Enter**。按 **Esc** 回到選擇畫面。工具以實體像素記錄選區，框選時牌桌視窗移動或改變大小會要求重新框選。
 
 可用 `npm run phase2:dashboard -- --list-windows` 列出可選的視窗中繼資料。知道完整視窗標題時，用 `--title "<完整視窗標題>" --region <x,y,寬,高>`。牌桌鋪滿視窗用戶端區域時可改用 `--whole-client`。相同標題有多個視窗時，用 `--handle=<HWND> --process-id <PID> --region <x,y,寬,高>` 指定，照清單上的代號輸入並保留負號。
