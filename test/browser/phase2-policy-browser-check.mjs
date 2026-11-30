@@ -199,8 +199,38 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         const preservesOpen = publicDetail.open && publicDetail.querySelectorAll('[data-tile]').length === 34;
         view.setOpponentWaits(fixture);
         const oldFormatHidesPriorReport = self.hidden && !panel.hidden && publicDetail.querySelectorAll('[data-tile]').length === 0;
-        view.setOpponentWaits({ ...fixture, selfRead });
-        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, overlay, fixture,
+        const candidate = (tiles, share = 1 / 3) => ({ id: tiles.join('-'), tiles, share });
+        const equalGroups = { basis: 'equal-candidates', groups: [
+          candidate(['2m', '5m', '8m']), candidate(['1s', '4s', '7s']), candidate(['3s', '6s', '9s']),
+        ] };
+        const groupFixture = { ...fixture, seats: [
+          { ...fixture.seats[0], waitGroups: equalGroups },
+          { ...fixture.seats[1], waitGroups: { basis: 'observed-waits', groups: [candidate(['F'], null)] } },
+          { ...fixture.seats[2], waitGroups: { basis: 'unknown', groups: [] } },
+        ] };
+        const groupRows = root => [...root.querySelectorAll('[data-wait-group]')].map(row => row.textContent);
+        const cardKind = index => seatCards[index].querySelector('.phase2-seat-wait-kind').textContent;
+        view.setOpponentWaits({ ...groupFixture, selfRead: { ...selfRead, waitGroups: equalGroups } });
+        const groupDisplay = {
+          kind: cardKind(0), cards: seatCards.map(groupRows),
+          expanded: groupRows(left), cue: cue(left), note: left.querySelector('.phase2-wait-groups p').textContent,
+          observed: cardKind(1), unknown: cardKind(2),
+          legacyRows: left.querySelectorAll('[data-tile]').length, self: groupRows(publicDetail),
+        };
+        const fourGroups = { basis: 'equal-candidates', groups: [candidate(['1m', '4m', '7m'], .25),
+          ...equalGroups.groups.map(group => ({ ...group, share: .25 }))] };
+        const privateGroups = { basis: 'observed-waits', groups: [{ id: 'PRIVATE-WAIT-GROUP-SENTINEL', tiles: ['S'], share: null }] };
+        view.setOpponentWaits({ ...groupFixture, event: { type: 'discard', position: 'right', tile: '7s', timeMs: 17100 }, seats: [
+          { ...groupFixture.seats[0], waitGroups: fourGroups },
+          { ...groupFixture.seats[1], waitGroups: { basis: 'observed-waits', groups: [] } }, groupFixture.seats[2],
+        ], selfRead: { ...selfRead, waitGroups: privateGroups } });
+        const groupChanged = {
+          event: element('opponent-waits-event').textContent, kind: cardKind(0), card: groupRows(seatCards[0]),
+          expanded: groupRows(left), open: left.open, notReady: cardKind(1), self: groupRows(publicDetail),
+          privateGroupHidden: !self.querySelector('[data-wait-group="PRIVATE-WAIT-GROUP-SENTINEL"]'),
+        };
+        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, overlay, fixture: groupFixture,
+          groupDisplay, groupChanged,
           onBoard: { firstCards, onBoardBeforeOwnTurn, goneSeat, clearOnGap }, selfRead: {
           selfInitiallyHidden, oldFormatCompatible, selfVisible, selfOutline, publicOnly, rejectsPrivateReport,
           preservesOpen, oldFormatHidesPriorReport,
@@ -232,6 +262,9 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
             y: (top - image.top) / image.height, inside: left >= image.left && top >= image.top &&
               right <= image.right && bottom <= image.bottom && card.scrollWidth <= card.clientWidth };
         });
+        const [leftBadge, topBadge, rightBadge] = [...overlay.querySelectorAll('[data-position]')]
+          .map(card => card.getBoundingClientRect());
+        waits.onBoard.groupsSeparate = leftBadge.right < topBadge.left && topBadge.right < rightBadge.left;
         stage.style.removeProperty('width');
         stage.style.removeProperty('height');
         view.video.muted = true;
@@ -297,7 +330,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(waits.changed.rankedFirst, '3m');
     const onBoard = waits.onBoard;
     assert.ok(onBoard.onBoardBeforeOwnTurn && onBoard.goneSeat && onBoard.clearOnGap && onBoard.clearOnRun &&
-      onBoard.clearOnSettlement && onBoard.fitted && onBoard.pointerTransparent);
+      onBoard.clearOnSettlement && onBoard.fitted && onBoard.pointerTransparent && onBoard.groupsSeparate);
     assert.deepEqual(onBoard.firstCards, [
       { position: 'left', kind: '若已聽牌', entries: [['8m', '8萬35.6%']] },
       { position: 'top', kind: '牌型可證', entries: [['F', '發']] },
@@ -319,6 +352,23 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(selfRead.publicOnly.rejectedExact, '南未知');
     assert.ok(selfRead.publicOnly.privateFieldsHidden && selfRead.rejectsPrivateReport &&
       selfRead.preservesOpen && selfRead.oldFormatHidesPriorReport);
+    const { groupDisplay, groupChanged } = waits;
+    assert.equal(groupDisplay.kind, '分組均分');
+    assert.deepEqual(groupDisplay.cards, [['258萬33.3%', '147條33.3%', '369條33.3%'], ['發'], []]);
+    assert.deepEqual(groupDisplay.expanded, ['2萬、5萬、8萬33.3%', '1條、4條、7條33.3%', '3條、6條、9條33.3%']);
+    assert.match(groupDisplay.cue, /2萬、5萬、8萬 33.3% 等 3 組 · 分組均分/u);
+    assert.match(groupDisplay.note, /假設已聽牌.*組合占比/u);
+    assert.equal(groupDisplay.observed, '牌型可證');
+    assert.equal(groupDisplay.unknown, '證據不足');
+    assert.equal(groupDisplay.legacyRows, 34);
+    assert.deepEqual(groupDisplay.self, groupDisplay.expanded);
+    assert.match(groupChanged.event, /00:17.*右家.*捨7索/u);
+    assert.equal(groupChanged.kind, '分組均分 · 4組');
+    assert.deepEqual(groupChanged.card, ['147萬25.0%', '258萬25.0%', '147條25.0%']);
+    assert.deepEqual(groupChanged.expanded, ['1萬、4萬、7萬25.0%', '2萬、5萬、8萬25.0%', '1條、4條、7條25.0%', '3條、6條、9條25.0%']);
+    assert.equal(groupChanged.notReady, '牌型未聽牌');
+    assert.ok(groupChanged.open && groupChanged.privateGroupHidden);
+    assert.deepEqual(groupChanged.self, []);
     assert.equal(outcomes.afterLoss.mode, 'offense');
     assert.match(outcomes.afterLoss.outcome, /-100/u);
     assert.match(outcomes.afterLoss.next, /下一局.* (?:偏防守).*連勝 0/u);

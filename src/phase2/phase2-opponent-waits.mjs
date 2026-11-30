@@ -101,6 +101,32 @@ function unknownWaits(position, evidenceCount = 0) {
   return { position, evidenceCount, tiles: FACE_ORDER.map(tile => tileRow(tile, null, null)) };
 }
 
+export function groupWaitCandidates(tiles) {
+  if (!tiles.length || tiles.some(entry => !Number.isFinite(entry.estimatedProbability))) {
+    return { basis: 'unknown', groups: [] };
+  }
+  const observed = tiles.every(entry => entry.probabilityKind === 'observed-shape');
+  const support = new Map(tiles.map(entry => [entry.tile, entry.estimatedProbability]));
+  const candidates = new Map();
+  for (const tile of FACE_ORDER) {
+    const probability = support.get(tile);
+    if (!(probability > 0)) continue;
+    const suit = tile[1];
+    const family = ['147', '258', '369'][(Number(tile[0]) - 1) % 3];
+    const id = suit ? suit + '-' + family : tile;
+    const candidate = candidates.get(id) ?? { tiles: [], strongest: 0 };
+    candidate.tiles.push(tile);
+    candidate.strongest = Math.max(candidate.strongest, probability);
+    candidates.set(id, candidate);
+  }
+  if (candidates.size === 0) return { basis: observed ? 'observed-waits' : 'unknown', groups: [] };
+  // A per-face estimate can inform the order. Share is counted once per group.
+  const share = observed ? null : 1 / candidates.size;
+  const groups = [...candidates].sort(([, first], [, second]) => second.strongest - first.strongest)
+    .map(([id, candidate]) => ({ id, tiles: candidate.tiles, share }));
+  return { basis: observed ? 'observed-waits' : 'equal-candidates', groups };
+}
+
 function discardClues(discards) {
   const clues = new Map();
   for (const discard of new Set(discards)) {
@@ -231,12 +257,16 @@ export function createOpponentWaitTracker({ calibrationModel = null } = {}) {
     if (selfFingerprint !== nextSelf || events.length > 0) {
       const forecast = blocked ? unknownWaits(self) : inferShapeWaits(ownPublic, discardsBySeat[self], publicCounts);
       selfRead = { target: self, visibility: 'public-only', observers: opponents.map(seat => seat.position),
-        evidenceCount: forecast.evidenceCount, tiles: forecast.tiles, source, availableAtMs, event,
+        evidenceCount: forecast.evidenceCount, tiles: forecast.tiles, waitGroups: groupWaitCandidates(forecast.tiles),
+        source, availableAtMs, event,
         historyComplete: publicHistoryComplete };
       selfFingerprint = nextSelf;
     }
-    const evaluated = opponents.map((seat, index) => blocked ? unknownWaits(seat.position) :
-      inferSeat(seat, confirmed[index], counts, publicState, calibration, analyzer));
+    const evaluated = opponents.map((seat, index) => {
+      const forecast = blocked ? unknownWaits(seat.position) :
+        inferSeat(seat, confirmed[index], counts, publicState, calibration, analyzer);
+      return { ...forecast, waitGroups: groupWaitCandidates(forecast.tiles) };
+    });
     return { schemaVersion: 1, type: 'opponent-waits', model: WAIT_SHAPE_MODEL, runId, matchId, roundId, source, availableAtMs,
       historyComplete: publicHistoryComplete, event, events, seats: evaluated, selfRead };
   }

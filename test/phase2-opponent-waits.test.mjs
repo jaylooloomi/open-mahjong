@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOpponentWaitTracker } from '../src/phase2/phase2-opponent-waits.mjs';
+import { FACE_ORDER } from '../src/phase2/phase2-hand-efficiency.mjs';
+import { createOpponentWaitTracker, groupWaitCandidates } from '../src/phase2/phase2-opponent-waits.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const seat = position => ({ position, hand: null, discards: [], melds: [], visibleMeldGroups: 0, flowers: [] });
@@ -20,11 +21,38 @@ const discard = (frame, id, position, tile) => ({
 const row = (report, position, tile) => report.seats.find(opponent => opponent.position === position).tiles.find(entry => entry.tile === tile);
 const selfTile = (report, tile) => report.selfRead.tiles.find(entry => entry.tile === tile);
 
+test('three feasible wait groups receive equal shares regardless of member count or tile scores', () => {
+  const support = { '2m': .19, '5m': .34, '8m': .09, '1s': .3, '4s': .16, '3p': .25, '6p': .08 };
+  const rows = FACE_ORDER.map(tile => ({ tile, estimatedProbability: support[tile] ?? 0, probabilityKind: 'shape-model' }));
+  const report = groupWaitCandidates(rows);
+  assert.deepEqual(report, { basis: 'equal-candidates', groups: [
+    { id: 'm-258', tiles: ['2m', '5m', '8m'], share: 1 / 3 },
+    { id: 's-147', tiles: ['1s', '4s'], share: 1 / 3 },
+    { id: 'p-369', tiles: ['3p', '6p'], share: 1 / 3 },
+  ] });
+  assert.equal(report.groups.reduce((sum, group) => sum + group.share, 0), 1);
+});
+
+test('honors stand alone, exact groups stay confirmed and missing evidence does not imply equal shares', () => {
+  const rows = FACE_ORDER.map(tile => ({ tile, estimatedProbability: Number(['1s', '4s', 'E', 'W'].includes(tile)),
+    probabilityKind: 'observed-shape' }));
+  assert.deepEqual(groupWaitCandidates(rows), { basis: 'observed-waits', groups: [
+    { id: 's-147', tiles: ['1s', '4s'], share: null },
+    { id: 'E', tiles: ['E'], share: null },
+    { id: 'W', tiles: ['W'], share: null },
+  ] });
+  assert.deepEqual(groupWaitCandidates(rows.map(entry => ({ ...entry, estimatedProbability: 0 }))),
+    { basis: 'observed-waits', groups: [] });
+  rows[3].estimatedProbability = null;
+  assert.deepEqual(groupWaitCandidates(rows), { basis: 'unknown', groups: [] });
+});
+
 test('initial estimates stay unknown and known discard changes only the relevant history with provenance', () => {
   const tracker = createOpponentWaitTracker();
   const first = tracker.observe(table(0));
   assert.deepEqual(first.seats.map(entry => entry.position), ['left', 'top', 'right']);
   assert.ok(first.seats.every(entry => entry.tiles.length === 34 && entry.tiles.every(tile => tile.estimatedProbability === null)));
+  assert.ok(first.seats.every(entry => entry.waitGroups.basis === 'unknown' && entry.waitGroups.groups.length === 0));
   const observed = seats();
   observed[1].discards = ['E'];
   observed[2].discards = ['N'];
@@ -36,6 +64,8 @@ test('initial estimates stay unknown and known discard changes only the relevant
   assert.equal(update.availableAtMs, 80);
   assert.ok(row(update, 'left', '8m').estimatedProbability < row(baseline, 'left', '8m').estimatedProbability);
   assert.ok(row(update, 'left', '8m').estimatedProbability > 0);
+  const leftGroups = update.seats.find(entry => entry.position === 'left').waitGroups;
+  assert.ok(leftGroups.groups.length > 3 && leftGroups.groups.every(group => group.share === 1 / leftGroups.groups.length));
   assert.match(row(update, 'left', '8m').evidence[0], /5萬/u);
   assert.deepEqual(row(update, 'top', '8m'), row(baseline, 'top', '8m'));
   tracker.observe(knownFive);
@@ -58,6 +88,7 @@ test('complete hands override hypotheses and impossible fifth copies are exclude
   assert.equal(row(report, 'left', 'N').estimatedProbability, 1);
   assert.equal(row(report, 'left', '1m').estimatedProbability, 0);
   assert.equal(row(report, 'left', 'N').probabilityKind, 'observed-shape');
+  assert.deepEqual(report.seats[0].waitGroups, { basis: 'observed-waits', groups: [{ id: 'N', tiles: ['N'], share: null }] });
   assert.equal(row(report, 'top', '9m').estimatedProbability, 0);
   assert.equal(row(report, 'top', '9m').probabilityKind, 'shape-model');
   assert.ok(row(report, 'top', '8m').estimatedProbability > 0);
@@ -104,6 +135,7 @@ test('the reverse perspective uses one common public view and our own discard up
   assert.ok(selfTile(after, '8m').estimatedProbability > 0);
   assert.match(selfTile(after, '8m').evidence[0], /5萬/u);
   assert.equal(after.selfRead.tiles.every(entry => entry.probabilityKind === 'shape-model'), true);
+  assert.equal(after.selfRead.waitGroups.basis, 'equal-candidates');
 });
 
 test('private hands, actual waits, and unrevealed kong faces cannot change the reverse perspective', () => {

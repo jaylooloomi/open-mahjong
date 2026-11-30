@@ -52,6 +52,49 @@ const topWaits = tiles => tiles.filter(entry => (waitValue(entry) ?? entry.prior
 const observedNotReady = tiles => tiles.length > 0 &&
   tiles.every(entry => entry.probabilityKind === 'observed-shape' && waitValue(entry) === 0);
 
+function waitGroups(seat, publicOnly = false) {
+  const report = seat?.waitGroups;
+  if (!report || (publicOnly && report.basis !== 'equal-candidates')) return null;
+  const observed = report.basis === 'observed-waits';
+  const equal = report.basis === 'equal-candidates';
+  const groups = observed || equal ? report.groups ?? [] : [];
+  const entries = groups.map(({ id, tiles, share }) => ({
+    id, tiles, rate: equal && Number.isFinite(share) && share >= 0 && share <= 1 ? waitRate(share) : '',
+  }));
+  const kind = observed ? entries.length ? '牌型可證' : '牌型未聽牌'
+    : equal && entries.length ? '分組均分' : '證據不足';
+  return { entries, kind, equal: equal && entries.length > 0 };
+}
+
+function groupTileLabel(tiles, formatTile, compact = false) {
+  const labels = tiles.map(tile => {
+    const label = formatTile(tile);
+    return label === tile[0] + '索' ? tile[0] + '條' : label;
+  });
+  if (compact && tiles.length > 1 && suits[tiles[0][1]]) {
+    const suffix = labels[0].slice(1);
+    if (suffix && labels.every((label, index) => label === tiles[index][0] + suffix)) {
+      return tiles.map(tile => tile[0]).join('') + suffix;
+    }
+  }
+  return labels.join('、');
+}
+
+function legacySeatSummary(tiles) {
+  const top = topWaits(tiles);
+  const kinds = new Set(top.map(entry => entry.probabilityKind));
+  const kind = kinds.has('shape-model') ? '若已聽牌' : kinds.has('calibrated') ? '校準估計'
+    : kinds.has('observed-shape') ? '牌型可證' : top.length ? '相對排名'
+      : observedNotReady(tiles) ? '牌型未聽牌' : '證據不足';
+  const entries = top.map(entry => {
+    const value = waitValue(entry);
+    const rate = ['shape-model', 'calibrated'].includes(entry.probabilityKind) && value !== null
+      ? value > 0 && value < .001 ? '<0.1%' : waitRate(value) : '';
+    return { tile: entry.tile, rate };
+  });
+  return { kind, entries };
+}
+
 export function mountOpponentSeatOverlay(root, { formatTile = defaultTileLabel } = {}) {
   const document = root.ownerDocument;
   function element(tag, className, text) {
@@ -79,27 +122,27 @@ export function mountOpponentSeatOverlay(root, { formatTile = defaultTileLabel }
     if (root.hidden) return;
     for (const panel of cards) {
       const seat = report.seats?.find(entry => entry.position === panel.position);
-      const tiles = sortWaitTiles(seat?.tiles);
-      const top = topWaits(tiles);
-      const kinds = new Set(top.map(entry => entry.probabilityKind));
-      const kind = kinds.has('shape-model') ? '若已聽牌' : kinds.has('calibrated') ? '校準估計'
-        : kinds.has('observed-shape') ? '牌型可證' : top.length ? '相對排名'
-          : observedNotReady(tiles) ? '牌型未聽牌' : '證據不足';
-      const entries = top.map(entry => {
-        const value = waitValue(entry);
-        const rate = ['shape-model', 'calibrated'].includes(entry.probabilityKind) && value !== null
-          ? value > 0 && value < .001 ? '<0.1%' : waitRate(value) : '';
-        return { tile: entry.tile, rate };
-      });
-      const key = JSON.stringify([kind, entries]);
+      const grouped = waitGroups(seat);
+      const legacy = grouped ? null : legacySeatSummary(sortWaitTiles(seat?.tiles));
+      const total = grouped?.entries.length ?? 0;
+      const entries = grouped ? grouped.entries.slice(0, 3) : legacy.entries;
+      const kind = grouped ? grouped.kind + (total > 3 ? ` · ${total}組` : '') : legacy.kind;
+      const key = JSON.stringify([Boolean(grouped), kind, entries]);
       if (key === panel.key) continue;
       panel.key = key;
+      panel.card.classList.toggle('phase2-seat-wait-grouped', Boolean(grouped));
       panel.kind.textContent = kind;
       panel.list.hidden = entries.length === 0;
-      panel.list.replaceChildren(...entries.map(({ tile, rate }) => {
+      panel.list.replaceChildren(...entries.map(({ id, tile, tiles, rate }) => {
         const row = element('li', 'phase2-seat-wait-entry', '');
-        row.dataset.tile = tile;
-        row.append(element('span', 'phase2-seat-wait-tile', formatTile(tile)));
+        if (tiles) {
+          row.dataset.waitGroup = id;
+          row.title = groupTileLabel(tiles, formatTile);
+        } else {
+          row.dataset.tile = tile;
+        }
+        const label = tiles ? groupTileLabel(tiles, formatTile, true) : formatTile(tile);
+        row.append(element('span', 'phase2-seat-wait-tile', label));
         if (rate) row.append(element('strong', 'phase2-seat-wait-rate', rate));
         return row;
       }));
@@ -154,13 +197,23 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     summary.append(node('strong', title), cue);
     const count = node('p');
     count.className = 'phase2-wait-count';
+    const groups = node('div');
+    groups.className = 'phase2-wait-groups';
+    groups.hidden = true;
+    const groupNote = node('p');
+    groupNote.className = 'phase2-wait-count';
+    const groupList = node('ul');
+    groupList.className = 'phase2-wait-group-list';
+    groupList.setAttribute('aria-label', title + '的等牌組合');
+    groups.append(groupNote, groupList);
     const list = node('ul');
     list.className = 'phase2-wait-list';
     list.setAttribute('aria-label', listLabel);
-    detail.append(summary, count, list);
+    detail.append(summary, count, groups, list);
     listRoot.append(detail);
-    const panel = { position, detail, cue, count, list, seat: null, tiles: null, renderedKey: null };
-    listen(detail, 'toggle', () => renderWaitTiles(panel));
+    const panel = { position, detail, cue, count, groups, groupNote, groupList, list,
+      seat: null, tiles: null, grouped: null, renderedKey: null, renderedGroupKey: null };
+    listen(detail, 'toggle', () => renderWaitDetail(panel));
     return panel;
   }
 
@@ -169,8 +222,25 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
   const selfReadPanel = createWaitPanel(selfReadSection.querySelector('#phase2-self-read-waits'), 'bottom',
     '公開推估', '從公開牌桌資訊推估我的 34 種可能等牌');
 
-  function renderWaitTiles(panel) {
+  function renderWaitGroups(panel) {
+    const grouped = panel.grouped;
+    const key = JSON.stringify(grouped);
+    if (panel.renderedGroupKey === key) return;
+    panel.renderedGroupKey = key;
+    panel.groups.hidden = !grouped;
+    panel.groupNote.textContent = grouped?.equal ? '假設已聽牌，各候選組合等權，百分比為組合占比。' : grouped?.kind ?? '';
+    panel.groupList.replaceChildren(...(grouped?.entries ?? []).map(({ id, tiles, rate }) => {
+      const row = node('li');
+      row.dataset.waitGroup = id;
+      row.append(node('strong', groupTileLabel(tiles, tileLabel)));
+      if (rate) row.append(node('span', rate));
+      return row;
+    }));
+  }
+
+  function renderWaitDetail(panel) {
     if (!panel.detail.open || !panel.tiles) return;
+    renderWaitGroups(panel);
     const entries = panel.tiles.map((entry, index) => ({
       tile: entry.tile, label: waitLabel(entry, index + 1),
       reasons: Array.isArray(entry.evidence) ? entry.evidence : [],
@@ -201,6 +271,7 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     panel.tiles = sortWaitTiles(publicOnly
       ? tiles.map(entry => entry.probabilityKind === 'observed-shape' ? { tile: entry.tile } : entry)
       : tiles);
+    panel.grouped = waitGroups(seat, publicOnly);
     const top = topWaits(panel.tiles);
     const shortlist = top.map(entry => {
       const value = waitValue(entry);
@@ -211,12 +282,18 @@ export function mountOpponentWaitsPanel(root, { formatTile: tileLabel = defaultT
     const condition = kinds.has('shape-model') ? ' · 若已聽牌的推估'
       : kinds.has('calibrated') ? ' · 校準估計' : kinds.has('observed-shape') ? ' · 牌型可證' : '';
     const observedNone = observedNotReady(panel.tiles);
-    const summary = shortlist ? shortlist + condition : observedNone ? '牌型未聽牌' : '證據不足';
+    let summary = shortlist ? shortlist + condition : observedNone ? '牌型未聽牌' : '證據不足';
+    if (panel.grouped) {
+      const { entries, kind } = panel.grouped;
+      const [first] = entries;
+      const count = entries.length > 1 ? ` 等 ${entries.length} 組` : '';
+      summary = first ? [groupTileLabel(first.tiles, tileLabel), first.rate].filter(Boolean).join(' ') + count + ' · ' + kind : kind;
+    }
     if (panel.cue.textContent !== summary) panel.cue.textContent = summary;
     const count = Number.isInteger(seat?.evidenceCount) ? `已確認 ${seat.evidenceCount} 筆出牌或副露證據` : '';
     panel.count.hidden = count === '';
     if (panel.count.textContent !== count) panel.count.textContent = count;
-    renderWaitTiles(panel);
+    renderWaitDetail(panel);
   }
 
   function setReport(report) {

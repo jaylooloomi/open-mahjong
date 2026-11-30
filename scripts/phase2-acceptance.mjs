@@ -230,11 +230,24 @@ export async function acceptPhaseTwo(options) {
     const waits = await page.evaluate(() => {
       const reports = window.phaseTwo.waitEvidence();
       const discardReports = reports.filter(report => report.events.some(event => event.type === 'discard'));
+      function validGroups({ tiles, waitGroups }) {
+        if (!waitGroups || !Array.isArray(waitGroups.groups)) return false;
+        const { basis, groups } = waitGroups;
+        if (basis === 'unknown') return groups.length === 0 && !tiles.some(tile => tile.estimatedProbability > 0);
+        const supported = tiles.filter(tile => tile.estimatedProbability > 0).map(tile => tile.tile).sort();
+        const grouped = groups.flatMap(group => group.tiles).sort();
+        if (supported.join(',') !== grouped.join(',')) return false;
+        if (basis === 'observed-waits') return groups.every(group => group.share === null);
+        return basis === 'equal-candidates' && groups.length > 0 &&
+          new Set(groups.map(group => group.id)).size === groups.length &&
+          groups.every(group => group.share === 1 / groups.length);
+      }
       return {
         reports: reports.length,
         discardReports: discardReports.length,
         withThreeSeats: reports.every(report => report.seats.length === 3 &&
           report.seats.every(seat => new Set(seat.tiles.map(entry => entry.tile)).size === 34)),
+        groupShares: reports.every(report => [...report.seats, report.selfRead].every(validGroups)),
         positionEstimates: ['left', 'top', 'right'].every(position => reports.some(report =>
           report.seats.some(seat => seat.position === position &&
             seat.tiles.some(entry => entry.probabilityKind === 'shape-model' && Number.isFinite(entry.estimatedProbability))))),
@@ -248,7 +261,7 @@ export async function acceptPhaseTwo(options) {
         causal: discardReports.every(report => report.events.every(event => event.timeMs <= report.source.timeMs)),
       };
     });
-    assert.ok(waits.reports > 0 && waits.discardReports > 0 && waits.withThreeSeats && waits.positionEstimates &&
+    assert.ok(waits.reports > 0 && waits.discardReports > 0 && waits.withThreeSeats && waits.groupShares && waits.positionEstimates &&
       waits.publicSelf && waits.ownDiscardUpdate && waits.causal,
     'Confirmed discards must update both wait perspectives at their available frame.');
     cases.push({ id: 'opponent-waits-event-stream', covers: ['U2'], ...waits });
