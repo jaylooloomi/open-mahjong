@@ -58,7 +58,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .phase2-comparison p { margin: 4px 0 0; }
 .phase2-opponent-waits { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .phase2-opponent-waits h3 { margin: 0; font-size: .95rem; }
-.phase2-wait-event, .phase2-wait-count { margin: 4px 0; color: var(--muted); font-size: .77rem; }
+.phase2-wait-event, .phase2-wait-count, .phase2-wait-scope { margin: 4px 0; color: var(--muted); font-size: .77rem; }
+.phase2-wait-scope { overflow-wrap: anywhere; }
 .phase2-wait-seats { display: grid; gap: 4px; }
 .phase2-wait-seats summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; font-size: .82rem; }
 .phase2-wait-cue { margin-left: 8px; color: var(--accent); }

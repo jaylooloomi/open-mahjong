@@ -119,6 +119,8 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
 
       async function opponentWaitPanel() {
         const panel = element('opponent-waits');
+        const self = element('self-read');
+        const publicDetail = self.querySelector('details');
         const left = panel.querySelector('[data-position="left"]');
         const top = panel.querySelector('[data-position="top"]');
         const right = panel.querySelector('[data-position="right"]');
@@ -133,6 +135,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
         const observed = (tile, probability) => ({ tile, estimatedProbability: probability, probabilityKind: 'observed-shape' });
         const allFaces = entries => FACE_ORDER.map(tile => entries.find(entry => entry.tile === tile) ?? { tile });
         const initiallyHidden = panel.hidden;
+        const selfInitiallyHidden = self.hidden;
         const evidenceCount = 2;
         const fixture = { event: { type: 'discard', position: 'left', tile: '5m', timeMs: 14100 }, seats: [
           { position: 'left', evidenceCount, tiles: allFaces([model('8m', .356, 4, ['公開牌局形狀及捨牌']), model('5m', 0, 0)]) },
@@ -140,6 +143,7 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
           { position: 'right', evidenceCount, tiles: allFaces([{ tile: '2p', priority: 1, estimatedProbability: .25, probabilityKind: 'calibrated' }]) },
         ] };
         view.setOpponentWaits(fixture);
+        const oldFormatCompatible = self.hidden && !panel.hidden;
         const visibleBeforeOwnTurn = !panel.hidden && !view.readSession().observation;
         await Promise.all([open(left), open(top), open(right)]);
         const tileText = (detail, tile) => detail.querySelector(`[data-tile="${tile}"]`).textContent;
@@ -159,13 +163,40 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
             ...fixture.seats.slice(1)] });
         const changed = { event: element('opponent-waits-event').textContent, cue: cue(left), expanded: left.open,
           rankedFirst: left.querySelector('[data-tile]').dataset.tile };
-        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel };
+        const selfRead = { target: 'bottom', visibility: 'public-only', evidenceCount: 3, hand: ['PRIVATE-HAND-SENTINEL'],
+          tiles: allFaces([model('4s', .5, 5, ['底家曾捨兩張索子']), model('7s', .34, 4), model('6p', .28, 3),
+            model('4m', .11, 2), { ...observed('S', 1), priority: 10, evidence: ['PRIVATE-WAIT-SENTINEL'] }]) };
+        view.setOpponentWaits({ ...fixture, selfRead });
+        const selfVisible = !self.hidden && !panel.hidden;
+        const selfOutline = cue(publicDetail);
+        await open(publicDetail);
+        const publicOnly = {
+          scope: self.querySelector('.phase2-wait-scope').textContent,
+          faces: publicDetail.querySelectorAll('[data-tile]').length,
+          shape: tileText(publicDetail, '4s'),
+          fourth: tileText(publicDetail, '4m'),
+          rejectedExact: tileText(publicDetail, 'S'),
+          privateFieldsHidden: !self.textContent.includes('PRIVATE-HAND-SENTINEL') &&
+            !self.textContent.includes('PRIVATE-WAIT-SENTINEL'),
+        };
+        view.setOpponentWaits({ ...fixture, selfRead: { ...selfRead, visibility: 'private' } });
+        const rejectsPrivateReport = self.hidden && !panel.hidden;
+        view.setOpponentWaits({ ...fixture, selfRead });
+        const preservesOpen = publicDetail.open && publicDetail.querySelectorAll('[data-tile]').length === 34;
+        view.setOpponentWaits(fixture);
+        const oldFormatHidesPriorReport = self.hidden && !panel.hidden && publicDetail.querySelectorAll('[data-tile]').length === 0;
+        view.setOpponentWaits({ ...fixture, selfRead });
+        return { initiallyHidden, visibleBeforeOwnTurn, first, changed, panel, self, selfRead: {
+          selfInitiallyHidden, oldFormatCompatible, selfVisible, selfOutline, publicOnly, rejectsPrivateReport,
+          preservesOpen, oldFormatHidesPriorReport,
+        } };
       }
 
       try {
-        const { panel, ...waits } = await opponentWaitPanel();
+        const { panel, self, ...waits } = await opponentWaitPanel();
         await view.open({ src: videoUrl, mediaId });
         waits.clearOnRun = panel.hidden;
+        waits.selfRead.clearOnRun = self.hidden;
         view.video.muted = true;
         await view.video.play();
         const startedAt = view.video.currentTime;
@@ -226,6 +257,17 @@ export async function verifyPolicyInBrowser(page, videoUrl, mediaId) {
     assert.equal(waits.changed.expanded, true);
     assert.match(waits.changed.cue, /3萬 40.0%、8萬 35.6%/u);
     assert.equal(waits.changed.rankedFirst, '3m');
+    const selfRead = waits.selfRead;
+    assert.ok(selfRead.selfInitiallyHidden && selfRead.oldFormatCompatible && selfRead.selfVisible && selfRead.clearOnRun);
+    assert.match(selfRead.selfOutline, /4索 50.0%、7索 34.0%、6筒 28.0%.*若已聽牌/u);
+    assert.doesNotMatch(selfRead.selfOutline, /4萬|南/u);
+    assert.equal(selfRead.publicOnly.scope, '左家、對家、右家可見的共同牌桌資訊');
+    assert.equal(selfRead.publicOnly.faces, 34);
+    assert.match(selfRead.publicOnly.shape, /50.0%.*若已聽牌.*底家曾捨兩張索子/u);
+    assert.match(selfRead.publicOnly.fourth, /11.0%.*若已聽牌/u);
+    assert.equal(selfRead.publicOnly.rejectedExact, '南未知');
+    assert.ok(selfRead.publicOnly.privateFieldsHidden && selfRead.rejectsPrivateReport &&
+      selfRead.preservesOpen && selfRead.oldFormatHidesPriorReport);
     assert.equal(outcomes.afterLoss.mode, 'offense');
     assert.match(outcomes.afterLoss.outcome, /-100/u);
     assert.match(outcomes.afterLoss.next, /下一局.* (?:偏防守).*連勝 0/u);
