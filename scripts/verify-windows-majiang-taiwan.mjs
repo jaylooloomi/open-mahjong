@@ -151,6 +151,10 @@ async function setupPage(page) {
   await page.goto(url.href, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: '我要打麻將！', exact: true }).waitFor();
   await page.addStyleTag({ content: css });
+  if (values.calibrate) {
+    // The calibration images measure settled tile positions.
+    await page.addStyleTag({ content: '.board, .board *, .board *::before, .board *::after { animation: none !important; transition: none !important; }' });
+  }
   await page.addStyleTag({ content: 'html, body { overflow: hidden !important; }' });
   await page.getByRole('button', { name: '我要打麻將！', exact: true }).click();
   await page.getByRole('button', { name: '開始！', exact: true }).waitFor();

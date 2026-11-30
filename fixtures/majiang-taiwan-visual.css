@@ -9,11 +9,6 @@ html:not([data-turn-direction]) .board .player:nth-child(4) {
     translate(calc(2 * var(--ph) - var(--w)), calc(var(--w) - var(--ph)));
 }
 
-.board, .board *, .board *::before, .board *::after {
-  animation: none !important;
-  transition: none !important;
-}
-
 .board .open-fixture-mark {
   position: absolute;
   z-index: 120;
