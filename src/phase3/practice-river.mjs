@@ -11,17 +11,34 @@ function movingDiscard(tiles, board, previous, position) {
     const target = slots.pop();
     const aligned = slots.filter(bounds => tiles.some(tile => close(tile.bounds, bounds))).length;
     if (slots.length && aligned < Math.ceil(slots.length * 0.62)) return [];
+    const lastSlot = slots.at(-1);
+    const tailAnchored = Boolean(lastSlot && tiles.some(tile => tile.tile === previous[slots.length - 1]?.tile && close(tile.bounds, lastSlot)));
     return tiles.flatMap(({ bounds, tile }) => {
       if (!tile || slots.some(slot => close(bounds, slot))) return [];
       const dx = (bounds.x - target.x) / scale;
       const dy = (bounds.y - target.y) / scale;
       const vertical = Math.abs(dx) < 5 && (position === 'bottom' && dy > 7 || position === 'top' && dy < -7);
       const horizontal = Math.abs(dy) < 5 && (position === 'right' && dx > 7 || position === 'left' && dx < -7);
-      return vertical || horizontal ? [{ tile, position, count, aligned }] : [];
+      return vertical || horizontal ? [{ tile, bounds, position, count, aligned, tailAnchored }] : [];
     });
   }).sort((a, b) => b.aligned - a.aligned);
   if (!candidates.length || candidates[1]?.aligned === candidates[0].aligned) return null;
   return candidates[0];
+}
+
+function hasIndependentFlight(flight, board, previousCount) {
+  if (!flight.bounds) return false;
+  const { x, y, width, height } = flight.bounds;
+  const scale = board.width / 784;
+  const possibleSlots = [...practiceRiverSlots(board, previousCount), ...practiceRiverSlots(board, flight.count)];
+  // A top or bottom tile can visibly cross a whole earlier row. Its contour
+  // is separate as long as its own upper edge is displaced from every row.
+  if (flight.position === 'top' || flight.position === 'bottom') {
+    return possibleSlots.every(slot => Math.abs(y - slot.y) > 5 * scale);
+  }
+  const clearance = 2 * scale;
+  return !possibleSlots.some(slot => x < slot.x + slot.width + clearance && x + width + clearance > slot.x &&
+    y < slot.y + slot.height + clearance && y + height + clearance > slot.y);
 }
 
 export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
@@ -35,6 +52,10 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
   function record(entry) {
     if (entry.position) history.push({ ...entry });
     else historyComplete = false;
+  }
+
+  function confirmPendingFlight() {
+    if (provisional && !pending.recorded) record({ tile: pending.tile, position: pending.position });
   }
 
   return {
@@ -62,8 +83,8 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
       // A passing tile can hide more than one stationary slot at once. With
       // a recent independently witnessed flight, don't turn the centered
       // subset into a river change. A single claimed tail may disappear.
-      const overlappingFlight = Boolean(painted && pending && activeSeat === pending.position && recent &&
-        painted.length < pending.count - 1);
+      const overlappingFlight = Boolean(painted && recent && (painted.length < (river?.length ?? 0) - 1 ||
+        pending && activeSeat === pending.position && painted.length < pending.count - 1));
       const settled = overlappingFlight ? null : painted;
       if (river === null) {
         if (settled?.length === 0) river = [];
@@ -80,13 +101,18 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
           (activeSeat && findFlight?.(activeSeat, [count + 1, count].filter(Boolean), river)) || raw;
         if (flight) {
           if (flight.count === count + 1 && (flight.aligned === count ||
-              count >= 3 && flight.aligned === count - 1 && flight.tailAnchored)) {
+              count >= 3 && flight.aligned === count - 1 && flight.tailAnchored) &&
+              (!provisional || pending.recorded || flight.tailAnchored)) {
             // A witnessed flight can survive a short interval without a
             // settled frame, including when the next discard shifts the grid.
+            confirmPendingFlight();
             const entry = { tile: flight.tile, position: flight.position };
             river.push(entry);
-            record(entry);
-            pending = { ...flight, geometry, time };
+            // A crossing can expose an older card at the new ray. Only a
+            // physically separate tile can enter history before landing.
+            const recorded = hasIndependentFlight(flight, board, count);
+            if (recorded) record(entry);
+            pending = { ...flight, geometry, time, recorded };
             provisional = true;
           } else if (!provisional && !(flight.count === count && river.at(-1)?.tile === flight.tile)) {
             pending = { ...flight, geometry, time };
@@ -102,6 +128,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
         const replacement = settled.length > 0 && settled.length === river.length && !unchangedPrefix &&
           samePrefix(prefix.slice(0, -1), settled);
         if (provisional && unchangedPrefix && settled.length >= river.length) {
+          confirmPendingFlight();
           provisional = false;
           pending = null;
         }
@@ -141,7 +168,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
       if (drawOverlay && settled === null && historyBefore === history.length && !provisional) historyComplete = false;
       return { faces: settled, ordered, partialOrdered, animation,
-        history: history.map(entry => ({ ...entry })), historyComplete };
+        history: history.map(entry => ({ ...entry })), historyComplete: historyComplete && (!provisional || pending.recorded) };
     },
   };
 }

@@ -141,6 +141,59 @@ test('a temporary centered subset during a witnessed flight does not erase an un
   assert.equal(finished.historyComplete, true);
 });
 
+test('the first short overlapping frame cannot shrink the previously confirmed river by two cards', () => {
+  const river = createPracticeRiverTracker(frame => ({ tiles: frame.visible.map(tile => ({ tile })), settled: frame.visible }));
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  river.reset();
+  see([], 0, 'top');
+  see(['S'], 60, 'top');
+  see(['S', '4s'], 100, 'top');
+  see(['S', '4s', '6p'], 150, 'top');
+  const crossing = see(['4s'], 400, 'left');
+  assert.equal(crossing.faces, null);
+  assert.equal(crossing.history.length, 3);
+  const trueRow = see(['S', '4s', '7p'], 500, 'left');
+  assert.equal(trueRow.historyComplete, true);
+  assert.deepEqual(trueRow.history.at(-1), { tile: '7p', position: 'left' });
+  assert.equal(trueRow.history.length, 4);
+});
+
+test('an older card under a crossing ray stays tentative until the new card becomes visible', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  const settled = tiles => ({ tiles: [], settled: tiles });
+  river.reset();
+  see(settled([]), 0, 'top');
+  see(settled(['S']), 60, 'top');
+  see(settled(['S', '4s']), 100, 'top');
+  const [first] = practiceRiverSlots(board, 3);
+  const crossing = { tiles: [{ tile: 'S', bounds: first }], settled: null, findFlight: () => ({ tile: '4s', position: 'left',
+    count: 3, aligned: 2, bounds: { ...first, x: first.x + 8 } }) };
+  const tentative = see(crossing, 200, 'left');
+  assert.equal(tentative.historyComplete, false);
+  assert.deepEqual(tentative.history.map(slot => slot.tile), ['S', '4s']);
+  const trueRow = see(settled(['S', '4s', '6s']), 260, 'left');
+  assert.equal(trueRow.historyComplete, true);
+  assert.deepEqual(trueRow.history.map(slot => slot.tile), ['S', '4s', '6s']);
+  assert.equal(trueRow.history.at(-1).position, 'left');
+});
+
+test('a vertical crossing still publishes when its tile contour is separated from the stationary row', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  river.reset();
+  see({ tiles: [], settled: [] }, 0, 'top');
+  see({ tiles: [], settled: ['S'] }, 100, 'top');
+  const bounds = practiceRiverSlots(board, 2).at(-1);
+  const crossing = { tiles: [], settled: null, findFlight: () => ({ tile: '8p', position: 'top',
+    count: 2, aligned: 1, bounds: { ...bounds, y: bounds.y - 11 } }) };
+  const flying = see(crossing, 180, 'top');
+  assert.equal(flying.historyComplete, true);
+  assert.deepEqual(flying.history.map(slot => slot.tile), ['S', '8p']);
+  const claimed = see({ tiles: [], settled: ['S'] }, 350, 'right');
+  assert.deepEqual(claimed.history, flying.history);
+});
+
 test('draw overlay compensation recovers a visible final flight without mutating the capture', () => {
   const one = practiceRiverSlots(board, 1)[0];
   const flying = { ...one, x: one.x + 57 };
