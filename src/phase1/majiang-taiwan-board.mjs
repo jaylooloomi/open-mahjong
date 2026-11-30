@@ -94,10 +94,12 @@ const wallDigits = [
   '011110011001101100011110001111000110111111000011000001101111000',
 ];
 
-function readWallCount(frame, board) {
+const goldWallInk = color => (color >>> 16) > 200 && ((color >>> 8) & 255) > 165 && (color & 255) < 80;
+
+export function readTaiwanWallCount(frame, board, { isInk = goldWallInk } = {}) {
   const gold = Array.from({ length: 13 }, (_, y) => Array.from({ length: 22 }, (_, x) => {
     const color = readMark(frame, board, 635 + x, 96 + y);
-    return (color >>> 16) > 200 && ((color >>> 8) & 255) > 165 && (color & 255) < 80;
+    return isInk(color);
   }));
   const groups = [];
   let left = null;
@@ -166,6 +168,6 @@ export function readTaiwanWebBoard(frame, board, matchTile) {
     : selection === partialSelectionColor || ownDeclaredTenpai && selection === readyColor ? 'partial'
       : selection === readyColor ? 'ready' : 'waiting';
   return { activeSeat, ownEligibility, ownEligible: ownEligibility === 'ready', ownDeclaredTenpai,
-    rows, orderedDiscards, remainingTiles: settlement || prompt ? null : readWallCount(frame, board),
+    rows, orderedDiscards, remainingTiles: settlement || prompt ? null : readTaiwanWallCount(frame, board),
     observation: settlement ? 'settlement' : 'table', settlement, actionPrompts: prompt ? { visible: true } : null };
 }
