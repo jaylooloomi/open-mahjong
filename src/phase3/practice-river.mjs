@@ -1,3 +1,4 @@
+import { nextSeatOf } from '../phase2/phase2-strategy-rules.mjs';
 import { practiceRiverSlots, readPracticeRiver, restorePracticeDrawRiver } from './practice-board.mjs';
 
 const samePrefix = (known, seen) => known.every((entry, index) => entry.tile === seen[index]);
@@ -52,7 +53,19 @@ function matchesDrawRiverPrefix(tiles, river) {
     visiblePrefix.every(({ tile }, index) => tile === null || tile === river[index].tile);
 }
 
-export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
+function restoreCoveredPrefix(tiles, river, heldSeat) {
+  const beforeTail = tiles.slice(0, -1);
+  const tail = tiles.at(-1)?.tile;
+  const unchangedTail = tiles.length === river.length && tail === river.at(-1)?.tile;
+  if ((!heldSeat && !unchangedTail) || tiles.length < river.length || tiles.length > river.length + 1 || !tail ||
+      !beforeTail.at(-1)?.tile || beforeTail.at(-1).tile !== river[beforeTail.length - 1]?.tile ||
+      beforeTail.filter(({ tile }) => tile).length < Math.ceil(beforeTail.length * 0.8)) return null;
+  if (!beforeTail.every(({ tile, covered }, index) => tile === river[index].tile ||
+      tile === null && covered === true && river[index].tile)) return null;
+  return tiles.map(({ tile }, index) => tile ?? river[index].tile);
+}
+
+export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDirection) {
   let river = null;
   let pending = null;
   let provisional = false;
@@ -78,25 +91,34 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
       history = [];
       historyComplete = true;
     },
-    observe(frame, board, activeSeat, { drawOverlay = false } = {}) {
-      const { tiles, settled: painted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
+    observe(frame, board, activeSeat, { drawOverlay = false, observedWall = null } = {}) {
+      const { tiles, settled: rawPainted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
       const historyBefore = history.length;
       const time = frame.observedAtMs;
       const geometry = [board.x, board.y, board.width, board.height].join(',');
       const recent = Number.isFinite(time) && Number.isFinite(priorFrame?.time) && time >= priorFrame.time &&
         time - priorFrame.time <= 550 && priorFrame.geometry === geometry;
+      const heldSeat = activeSeat && recent && activeSeat === priorFrame.activeSeat && priorFrame.riverWasVisible ? activeSeat : null;
       if (pending && (pending.geometry !== geometry || Number.isFinite(time) && Number.isFinite(pending.time) &&
           (time < pending.time || time - pending.time > 800))) {
         if (provisional) river.pop();
         pending = null;
         provisional = false;
       }
-      // A passing tile can hide more than one stationary slot at once. With
-      // a recent independently witnessed flight, don't turn the centered
-      // subset into a river change. A single claimed tail may disappear.
-      const overlappingFlight = Boolean(painted && recent && (painted.length < (river?.length ?? 0) - 1 ||
+      // A call plaque can hide old faces while leaving the new tail readable.
+      // A crossing can also look like a shorter centered row. Only accept a
+      // single disappearing tile when the previous prefix remains intact.
+      const painted = rawPainted ?? (!drawOverlay && aligned && river && recent && priorFrame.riverWasVisible ?
+        restoreCoveredPrefix(tiles, river, heldSeat) : null);
+      const overlappingFlight = Boolean(painted && recent && river && (painted.length < river.length - 1 ||
+        painted.length === river.length - 1 && !samePrefix(river.slice(0, -1), painted) ||
         pending && activeSeat === pending.position && painted.length < pending.count - 1));
-      const settled = overlappingFlight ? null : painted;
+      // The last few pixels of a flight can look like a settled tile with a
+      // different face. Keep the previously confirmed contour for this turn
+      // until it is actually aligned or another seat acts.
+      const inconsistentLanding = Boolean(painted && provisional && pending.recorded && heldSeat === pending.position &&
+        painted.length === river.length && painted.at(-1) !== pending.tile && samePrefix(river.slice(0, -1), painted));
+      const settled = overlappingFlight || inconsistentLanding ? null : painted;
       if (river === null) {
         if (settled?.length === 0) river = [];
         else if (settled) {
@@ -115,7 +137,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
         record(entry);
         pending = null;
         provisional = false;
-      } else if (river !== null && settled === null && !overlappingFlight && !coveredDrawGrid) {
+      } else if (river !== null && settled === null && !overlappingFlight && !inconsistentLanding && !coveredDrawGrid) {
         const count = river.length;
         const raw = movingDiscard(tiles, board, river, activeSeat);
         const flight = raw?.count === count + 1 && raw.aligned === count ? raw :
@@ -158,9 +180,14 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
           const flightSeat = pending?.tile === tile && pending.count === settled.length ? pending.position : null;
           // One new tail tile under the same active nameplate supports the
           // actor even if the flight starts outside the visible felt.
-          const heldSeat = activeSeat && priorFrame?.activeSeat === activeSeat && priorFrame.riverWasVisible && recent
-            ? activeSeat : null;
-          const entry = { tile, position: flightSeat ?? heldSeat };
+          // A fast new turn can skip the flight entirely. Require the old
+          // actor's independently observed discard during this activation,
+          // a fully visible append, and the next seat's visible wall draw.
+          const nextDrawSeat = append && rawPainted && recent && time - priorFrame.time <= 125 &&
+            priorFrame.fullySettled && priorFrame.turnDiscard && priorFrame.turnDiscard === river.at(-1) &&
+            activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection) &&
+            Number.isInteger(observedWall) && observedWall + 1 === priorFrame.observedWall ? activeSeat : null;
+          const entry = { tile, position: flightSeat ?? heldSeat ?? nextDrawSeat };
           if (replacement) river[river.length - 1] = entry;
           else river.push(entry);
           record(entry);
@@ -184,7 +211,13 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver) {
           provisional = false;
         }
       }
-      priorFrame = { time, geometry, activeSeat, riverWasVisible: settled !== null || tiles.length > 0 };
+      const tail = river?.at(-1);
+      const sameActivation = recent && priorFrame.activeSeat === activeSeat && priorFrame.observedWall === observedWall;
+      const turnDiscard = activeSeat && tail?.position === activeSeat &&
+        (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
+      priorFrame = { time, geometry, activeSeat, observedWall, turnDiscard,
+        fullySettled: rawPainted !== null && settled !== null && !provisional,
+        riverWasVisible: settled !== null || tiles.length > 0 };
       const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
       if (drawOverlay && settled === null && historyBefore === history.length && !provisional &&
