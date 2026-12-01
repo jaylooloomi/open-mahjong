@@ -15,7 +15,7 @@ const positions = ['bottom', 'left', 'top', 'right'];
 const unknown = { groups: [], basis: 'unknown', status: 'unknown', evidenceCount: 0 };
 const tileBounds = [149, 711, 28, 38];
 
-function fixture() {
+function fixture({ rackFallback = false } = {}) {
   const tableRows = [];
   const nativeRows = [{ type: 'native.start', source: 'windows-physical-practice', at: stamp(0) }];
   const displayRows = [];
@@ -74,8 +74,9 @@ function fixture() {
     display(source, reported + 1, { action: { id, label: name, status: 'sent' } });
     return id;
   }
-  function acknowledge(id, label, source, at, options) {
-    note('action-confirmed', '畫面確認 · ' + label, source.frame.observedAtMs, source, { actionId: id });
+  function acknowledge(id, label, source, at, options, evidence) {
+    note('action-confirmed', '畫面確認 · ' + label, source.frame.observedAtMs, source,
+      { actionId: id, ...(evidence && { evidence }) });
     display(source, at, options);
   }
 
@@ -94,10 +95,11 @@ function fixture() {
     discardSlots: [{ slot: 0, face: 10 }, { slot: 1, face: 16 }] });
   const turnId = 'round-1/turn-1';
   const deal = capture(2, 160, 176, 'table', 'round-1', turnId);
-  acknowledge(started, '開始', deal, 161);
   const current = deal.events.at(-1);
   current.turn = { selfSeat: 'bottom', activeSeat: 'bottom', canDiscard: true, eligibleSinceMs: 160, deadlineAtMs: 5160,
     candidateSlots: [{ id: 'web-tile-1', tile: '2m', bounds: tileBounds }, { id: 'web-tile-2', tile: '8m', bounds: [178, 711, 28, 38] }] };
+  if (rackFallback) Object.assign(current.state.seats[0], { hand: ['2m', '8m'], melds: [] });
+  acknowledge(started, '開始', deal, 161);
   deal.decision = { ...identities, sourceFrameIndex: 2, roundId: 'round-1', turnId, geometryVersion: 'window',
     sourceTimeMs: 160, basedOnAvailableAtMs: 161, computedAtMs: 162,
     candidates: current.turn.candidateSlots.map(slot => ({ slotId: slot.id, tile: slot.tile, legal: 'valid',
@@ -117,20 +119,33 @@ function fixture() {
     round: 1, turn: 1, bounds: tileBounds, tile: '2m' });
   table('discard', 180, 1, 1, { seat: 0, face: 10 });
   const shownDiscard = capture(3, 185, 186, 'table', 'round-1', turnId);
-  shownDiscard.events.unshift({ ...identities, type: 'discard', roundId: 'round-1', turnId,
-    source: { frameIndex: 3, timeMs: 185 }, discard: { id: 'fixture-discard-1', position: 'bottom', tile: '2m' } });
   nativeRows.push(shownDiscard);
-  const waitTracker = createOpponentWaitTracker();
-  const updates = nativeRows.flatMap(row => row.events ?? []).map(waitTracker.observe).filter(Boolean);
-  const { evidenceCount, waitGroups } = updates.at(-1).selfRead;
-  const publicView = { evidenceCount, basis: waitGroups.basis, status: waitGroups.basis,
-    groups: waitGroups.groups.map(({ id, tiles, share }) => ({ id, tiles, probability: share })) };
-  acknowledge(discarded, '打出2萬', shownDiscard, 186, { publicView });
-  table('round.draw', 188, 1, 1, { remaining: 0 });
-  const settled = capture(4, 211, 212, 'settlement', 'round-1', turnId);
+  let settledIndex = 4;
+  if (rackFallback) {
+    const again = capture(4, 189, 190, 'table', 'round-1', turnId);
+    for (const row of [shownDiscard, again]) {
+      Object.assign(row.events.at(-1).state.seats[0], { hand: ['8m'], melds: [] });
+      row.events.at(-1).turn.canDiscard = false;
+    }
+    nativeRows.push(again);
+    display(shownDiscard, 186);
+    acknowledge(discarded, '打出2萬', again, 190, {}, { kind: 'own-rack-delta', tile: '2m', firstFrameIndex: 3 });
+    settledIndex = 5;
+  } else {
+    shownDiscard.events.unshift({ ...identities, type: 'discard', roundId: 'round-1', turnId,
+      source: { frameIndex: 3, timeMs: 185 }, discard: { id: 'fixture-discard-1', position: 'bottom', tile: '2m' } });
+    const waitTracker = createOpponentWaitTracker();
+    const updates = nativeRows.flatMap(row => row.events ?? []).map(waitTracker.observe).filter(Boolean);
+    const { evidenceCount, waitGroups } = updates.at(-1).selfRead;
+    const publicView = { evidenceCount, basis: waitGroups.basis, status: waitGroups.basis,
+      groups: waitGroups.groups.map(({ id, tiles, share }) => ({ id, tiles, probability: share })) };
+    acknowledge(discarded, '打出2萬', shownDiscard, 186, { publicView });
+  }
+  table('round.draw', 197, 1, 1, { remaining: 0 });
+  const settled = capture(settledIndex, 211, 212, 'settlement', 'round-1', turnId);
   settled.events.at(-1).state.settlement = { outcome: 'draw', winner: null };
   settled.events.unshift({ ...identities, type: 'settlement', roundId: 'round-1', turnId,
-    source: { frameIndex: 4, timeMs: 211 }, settlement: { id: 'fixture-draw', outcome: 'draw' } });
+    source: { frameIndex: settledIndex, timeMs: 211 }, settlement: { id: 'fixture-draw', outcome: 'draw' } });
   nativeRows.push(settled, { type: 'native.end', at: stamp(220) });
   note('settlement', '流局結算', 211, settled);
   display(settled, 212);
@@ -191,4 +206,31 @@ test('a trusted click cannot prove the displayed confirmation without later visu
   assert.equal(result.native.passed, true);
   assert.equal(result.checks.actionTimeline, 'failed');
   assert.equal(result.passed, false);
+});
+
+test('native input dispatch may be displayed before the browser handles the queued click', () => {
+  const evidence = fixture();
+  evidence.tableRows.find(row => row.type === 'ui.click' && row.details.selectable).at = stamp(180);
+  evidence.tableRows.find(row => row.type === 'discard').at = stamp(181);
+  assert.equal(verifyPracticeBoardDisplay(evidence).passed, true);
+});
+
+test('two later complete rack images can confirm only the same exact tile loss and closed own window', () => {
+  const accepted = verifyPracticeBoardDisplay(fixture({ rackFallback: true }));
+  assert.equal(accepted.passed, true, JSON.stringify(accepted.errors));
+  assert.deepEqual(accepted.confirmedActions.at(-1).visualEvidence,
+    { kind: 'own-rack-delta', tile: '2m', firstFrameIndex: 3 });
+  for (const change of [
+    ({first}) => { first.turn.canDiscard = true; },
+    ({first}) => { first.state.seats[0].hand = ['1s']; },
+    ({first}) => { first.state.seats[0].melds = [['1s', '1s', '1s']]; },
+    ({first}) => { first.roundId = 'round-2'; },
+    ({event}) => { event.evidence.firstFrameIndex = 4; },
+  ]) {
+    const evidence = fixture({ rackFallback: true });
+    const first = evidence.nativeRows.find(row => row.type === 'frame' && row.frame.index === 3).events.at(-1);
+    const event = evidence.displayRows.find(row => row.model.frameIndex === 4).model.events[0];
+    change({first,event});
+    assert.equal(verifyPracticeBoardDisplay(evidence).checks.actionTimeline, 'failed');
+  }
 });
