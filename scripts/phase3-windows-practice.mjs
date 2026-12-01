@@ -6,6 +6,7 @@ import { setTimeout } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { isWindowsCaptureRegion, isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
+import { passesPracticeAutomationGate } from '../src/phase3/practice-automation-gate.mjs';
 import { createPracticeControlExercise } from '../src/phase3/practice-control-exercise.mjs';
 import { createPracticeDisplayModel } from '../src/phase3/practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
@@ -67,8 +68,7 @@ if (autoAllowed) {
   assert.ok(Number.isSafeInteger(roundLimit) && roundLimit >= 1 && roundLimit <= 4, 'Specify a bounded number of practice rounds.');
   assert.ok(values['gate-report'], 'Automatic input needs the verified screenshot and advice checks.');
   const gate = JSON.parse(await readFile(resolve(values['gate-report']), 'utf8'));
-  assert.ok(gate.version === 1 && Array.from({ length: 6 }, (_, index) => `P3-0${index + 1}`)
-    .every(key => gate.checks?.[key]?.status === 'passed'), 'Automatic input stays off until the first six checks pass.');
+  assert.ok(passesPracticeAutomationGate(gate), 'Automatic input stays off until the first six checks pass.');
 }
 
 const output = resolve(values.output ?? join('output', 'phase3-windows-practice', new Date().toISOString().replace(/[:.]/gu, '-')));

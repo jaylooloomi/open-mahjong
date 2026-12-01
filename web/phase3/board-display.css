@@ -259,12 +259,30 @@ body { margin: 0; }
   }
   .live-board-display .display-our-waits { max-height: max(96px, 30cqh); overflow: auto; }
   .live-board-display .display-decision { max-height: max(78px, 45cqh); overflow: auto; }
+  .display-layout[data-live-layout]
+  :is([data-layout-panel="advice"], [data-layout-panel="candidates"]) { overflow: auto; }
+  .display-layout[data-live-layout]:has(> [data-layout-lane] > [data-layout-panel="advice"]:first-child):has(> [data-layout-lane] > [data-layout-panel="candidates"]:first-child) {
+    --live-top-card-height: clamp(160px, calc(60dvh - 105px), var(--live-top-card-max, 320px));
+  }
+  .display-layout[data-live-layout] > [data-layout-lane] > :is([data-layout-panel="advice"], [data-layout-panel="candidates"]):first-child {
+    height: var(--live-top-card-height, auto);
+  }
   .display-layout[data-live-layout]:has(> [data-layout-lane] > [data-layout-panel="candidates"]:first-child)
   > [data-layout-lane] > [data-layout-panel="advice"]:first-child {
-    height: var(--candidates-card-height, auto);
     max-height: none;
   }
   .live-board-display .display-table-wrap { max-height: clamp(65px, 38cqh - 39px, 245px); }
+  .display-layout[data-live-layout]:has(> [data-layout-lane] > [data-layout-panel="advice"]:first-child)
+  > [data-layout-lane] > [data-layout-panel="candidates"]:first-child {
+    display: flex;
+    flex-direction: column;
+  }
+  .display-layout[data-live-layout]:has(> [data-layout-lane] > [data-layout-panel="advice"]:first-child)
+  > [data-layout-lane] > [data-layout-panel="candidates"]:first-child > .display-table-wrap {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
   .live-board-display .display-analysis { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .live-board-display .display-analysis .display-heading { flex: none; }
   .live-board-display .display-seats { min-height: 0; overflow: auto; align-content: start; }
@@ -273,6 +291,7 @@ body { margin: 0; }
 }
 
 @media (min-width: 860px) and (max-width: 1100px) and (min-height: 460px) {
+  .live-board-display { --live-top-card-max: 390px; }
   .display-layout[data-live-layout] {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, .88fr) minmax(0, 1fr);
   }

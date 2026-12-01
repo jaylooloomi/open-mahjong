@@ -33,5 +33,5 @@ export async function chooseWindowsTarget(options) {
   if (Object.entries(picked.layout).some(([key, value]) => target[key] !== value)) {
     throw new Error('視窗大小或顯示比例已變，請重新框選。');
   }
-  return { handle: target.handle, processId: target.processId, region: target.region, layout: picked.layout };
+  return { handle: target.handle, processId: target.processId, title: target.title, region: target.region, layout: picked.layout };
 }

@@ -49,7 +49,8 @@ export async function readBoardDisplayAssets() {
     [path, { body: await readFile(new URL(file, assetRoot)), mime }])));
 }
 
-export async function servePracticeDisplay({ port = 0, command, initial, layoutStore = panelLayoutPreferences('board-display') }) {
+export async function servePracticeDisplay({ port = 0, command, initial, onNoViewers,
+  layoutStore = panelLayoutPreferences('board-display') }) {
   const prefix = '/' + randomBytes(24).toString('base64url') + '/';
   const subscribers = new Set();
   const pictures = new Map();
@@ -62,7 +63,9 @@ export async function servePracticeDisplay({ port = 0, command, initial, layoutS
     res.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8' });
     const peer = { res, pending: false, last: null };
     subscribers.add(peer);
-    res.once('close', () => subscribers.delete(peer));
+    res.once('close', () => {
+      if (subscribers.delete(peer) && subscribers.size === 0) onNoViewers?.();
+    });
     res.on('drain', () => {
       peer.pending = false;
       flush(peer);

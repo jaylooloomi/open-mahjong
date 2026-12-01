@@ -16,9 +16,17 @@ const statuses = {
 };
 const callNames = { chi: '吃', pon: '碰', peng: '碰', kong: '槓', hu: '胡' };
 const captureStatuses = {
-  required: '請先框選牌桌區域。', selecting: '請在目標視窗框選牌桌區域。', selected: '已設定牌桌區域。',
+  required: '請先框選牌桌區域。', selecting: '從視窗清單選擇目標，拖曳框選後按 Enter。', selected: '已設定牌桌區域。',
+  recovering: '正在重新定位牌桌。',
   cancelled: '已取消框選。', failed: '框選未完成，請重試。',
 };
+const liveCaptureReasons = new Map([
+  ['capture-region-reselection-required', '視窗大小或縮放已改變。'],
+  ['capture-region-not-on-one-monitor', '請將牌桌完整移到同一個螢幕。'],
+  ['capture-region-occluded', '牌桌被其他視窗遮住。'],
+  ['capture-geometry-changed', '視窗正在移動，等待位置穩定。'],
+  ['window-not-foreground', '請把牌桌切到前景。'],
+]);
 const strategyModes = { offense: '偏進攻', defense: '偏防守' };
 const inputRefusals = {
   'already-clicked': '這一巡已點牌。', 'click-deadline-passed': '候選畫面已過期，等待新影格。',
@@ -552,7 +560,7 @@ export function mountBoardDisplay(root, {
       if (event.id != null) row.dataset.eventId = String(event.id);
       const detail = node('div');
       detail.append(node('strong', nonempty(event.label) ?? statusLabel(event.type)));
-      if (nonempty(event.detail)) detail.append(node('small', event.detail));
+      if (nonempty(event.detail)) detail.append(node('small', !readOnly && liveCaptureReasons.get(event.detail) || event.detail));
       row.append(node('time', timestamp(event.timeMs)), detail);
       return row;
     });
@@ -598,7 +606,7 @@ export function mountBoardDisplay(root, {
     auto.checked = autoEnabled;
     query('[data-board-status]').textContent = statusLabel(model.status);
     const holdReason = nonempty(model.blockedReason);
-    blocked.textContent = holdReason ? '暫緩操作 · ' + statusLabel(holdReason) : '';
+    blocked.textContent = holdReason ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
     blocked.hidden = !holdReason;
     query('[data-board-scope]').textContent = scopeLabel(model.roundId, '局', /(?:round-?|\/r)(\d+)$/iu) +
       ' · ' + scopeLabel(model.turnId, '巡', /(?:turn-?|[-/]t)(\d+)$/iu);

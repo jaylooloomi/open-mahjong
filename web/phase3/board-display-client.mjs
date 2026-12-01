@@ -88,13 +88,9 @@ function setupLayout() {
   side.append(panel('candidates', '全部候選牌位', comparison),
     panel('events', '即時事件流', grid.querySelector('.display-stream')));
 
-  const measureCards = new ResizeObserver(entries => {
-    for (const { target, borderBoxSize } of entries) {
-      const height = borderBoxSize[0].blockSize;
-      grid.style.setProperty(`--${target.dataset.layoutPanel}-card-height`, `${height}px`);
-    }
-  });
-  for (const card of [comparison, waits]) measureCards.observe(card, { box: 'border-box' });
+  new ResizeObserver(([{ borderBoxSize }]) => {
+    grid.style.setProperty('--waits-card-height', `${borderBoxSize[0].blockSize}px`);
+  }).observe(waits, { box: 'border-box' });
 
   async function loadLayout() {
     try {

@@ -3,36 +3,90 @@ import { createPracticeDisplayModel } from './practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from './practice-display-overlay.mjs';
 import { servePracticeDisplay } from './practice-display-server.mjs';
 
-const needsNewTarget = new Set(['capture-region-reselection-required', 'window-identity-changed', 'capture-region-outside-client']);
+const resizeRequired = 'capture-region-reselection-required';
+const needsNewTarget = new Set([resizeRequired, 'window-identity-changed', 'capture-region-outside-client']);
+const temporaryBackground = new Set(['window-not-foreground', 'capture-region-occluded', 'window-hidden-or-minimized']);
+const temporaryRecoveryFailure = new Set([...temporaryBackground, resizeRequired, 'capture-geometry-changed',
+  'capture-region-outside-client', 'capture-region-not-on-one-monitor']);
+const incompleteBoardHint = '已取得畫面，未辨識到完整桌框。請重新框選整個牌桌。';
+const recoveryLimit = 6;
+const recoveryDelayMs = 250;
+const recoveryWindowMs = 4500;
 
 export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget, onReady, displayPort, displayMode,
+  initialTarget = null, allowAuto = false, validateTarget = async () => true, recoverTarget,
   serveDisplay = servePracticeDisplay, overlay = createPracticeDisplayOverlay(), captureIntervalMs = 100 }) {
   let display = createPracticeDisplayModel();
   let live = null;
+  let activeTarget = null;
   let displaySource = null;
   let activeTick = null;
   let change = null;
+  let recovery = null;
+  let recoveredWithoutFrame = false;
   let paused = false;
   let waitingForFrame = true;
   let targetSelectionStatus = 'required';
   let targetBlockedReason = null;
+  let autoEnabled = false;
+  let nativeArmed = false;
+  let settlementVisible = false;
+  let inputNeedsReselect = false;
+  let unrecognizedBoardFrames = 0;
   let nextFrameIndex = 0;
+  let viewerEpoch = 0;
   let panel;
   display.setMode(displayMode);
 
+  function autoAllowed() {
+    return allowAuto && live !== null && !recovery && !paused && !settlementVisible && !inputNeedsReselect && !signal.aborted;
+  }
+
+  function setNativeAuto(enabled) {
+    if (nativeArmed === enabled) return;
+    live?.setAutoEnabled(enabled);
+    nativeArmed = enabled;
+  }
+
+  function setAutoEnabled(enabled) {
+    if (autoEnabled === enabled) return;
+    if (!enabled) setNativeAuto(false);
+    autoEnabled = enabled;
+    display.setAutoEnabled(enabled);
+  }
+
+  async function disarm(reason) {
+    if (!autoEnabled) return;
+    setAutoEnabled(false);
+    await log.record('auto-disabled', { reason });
+  }
+
+  let stoppingAuto;
+  const stopAuto = () => { stoppingAuto = disarm('capture-stopped').catch(() => {}); };
+  signal.addEventListener('abort', stopAuto, { once: true });
+
   function projection(model, visual = null) {
     const selecting = change?.kind === 'selectTarget';
-    const blockedReason = selecting ? '正在框選牌桌。請切到目標視窗，按 Ctrl + Shift + F8 後框選。'
+    const blockedReason = selecting ? '請從視窗清單選擇牌桌，再拖曳框選並按 Enter。'
       : paused ? '擷取已暫停。'
+      : recovery ? '偵測到視窗大小變更，正在重新定位牌桌。'
       : !live ? targetBlockedReason ?? '等待框選牌桌。'
       : waitingForFrame ? '等待所選區域的新畫面。' : null;
     if (blockedReason) {
       model = { ...model, status: selecting || paused || targetBlockedReason ? 'paused' : 'waiting', blockedReason,
         frameIndex: null, frameTimeMs: null, board: null, decision: null, remainingMs: null };
       visual = null;
+    } else if (unrecognizedBoardFrames >= 4) {
+      model = { ...model, blockedReason: incompleteBoardHint };
     }
-    return { ...model, events: model.events.slice(0, 250), overlay: visual, autoAllowed: false,
-      captureControls: { paused, selecting, hasTarget: live !== null, targetSelectionStatus } };
+    const autoHint = allowAuto && (inputNeedsReselect ? '上次自動點牌未確認，請重新框選牌桌。'
+      : settlementVisible ? '本局已結算。請在練習桌開啟下一局後再啟用。'
+      : autoEnabled && !nativeArmed ? '自動點牌已待命，切回已框選的練習桌後會開始。'
+      : null);
+    return { ...model, events: model.events.slice(0, 250), overlay: visual, autoAllowed: !selecting && autoAllowed(),
+      autoHint: autoHint || null,
+      captureControls: { paused, selecting, hasTarget: live !== null && !recovery,
+        targetSelectionStatus: selecting ? 'selecting' : recovery ? 'recovering' : targetSelectionStatus } };
   }
 
   async function publish(model = display.snapshot(), frame = null, visual = null) {
@@ -43,9 +97,24 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
 
   async function observe(observation, source) {
     nextFrameIndex = Math.max(nextFrameIndex, observation.frame.frameIndex + 1);
-    if (change || paused || signal.aborted) return;
+    const foreground = observation.frame.geometry.foreground === true;
+    const { family, board } = observation.view;
+    settlementVisible = family === 'settlement' || observation.table.state.observation === 'settlement' ||
+      observation.events.some(event => event.type === 'settlement');
+    // Check safety even while a display command is draining the current tick.
+    if (settlementVisible) await disarm('settlement-observed');
+    else if (nativeArmed && (!foreground || family === 'obscured')) await disarm('window-not-foreground');
+    if ((change && change.kind !== 'autoEnabled') || paused || signal.aborted) return;
+
     displaySource = source;
     waitingForFrame = false;
+    const foregroundBoard = foreground && Boolean(board) && !['unknown', 'obscured', 'settlement'].includes(family);
+    if (foreground && board) recoveredWithoutFrame = false;
+    unrecognizedBoardFrames = foreground && !board && family === 'unknown' ? unrecognizedBoardFrames + 1 : 0;
+    if (autoEnabled && !nativeArmed && foregroundBoard && !change) {
+      await log.record('auto-started', { frameIndex: observation.frame.frameIndex });
+      if (autoEnabled && !change && !paused && !signal.aborted) setNativeAuto(true);
+    }
     const model = display.observe(observation);
     const visual = await overlay.update(source, observation, model);
     if (!change && !paused && !signal.aborted) await publish(display.snapshot(), observation.frame, visual);
@@ -56,7 +125,92 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     if (displaySource) await overlay.hide(displaySource, reason);
   }
 
+  async function installTarget(target, { installSignal = signal, canInstall = () => true, recovered = false } = {}) {
+    const valid = await validateTarget(target, { signal: installSignal });
+    if (installSignal.aborted || !canInstall()) return false;
+    if (!valid) throw new Error('選取的畫面不是可用的練習桌。');
+    const replacement = openTarget(target, { initialFrameIndex: nextFrameIndex, onObservation: observe,
+      ...(allowAuto && { recordActionIntent: intent => log.record('action-intent', { intent }) }) });
+    replacement.setAutoEnabled(false);
+    live?.close();
+    live = replacement;
+    activeTarget = target;
+    recoveredWithoutFrame = recovered;
+    const mode = display.snapshot().mode;
+    display = createPracticeDisplayModel();
+    display.setMode(mode);
+    displaySource = null;
+    paused = false;
+    waitingForFrame = true;
+    settlementVisible = inputNeedsReselect = false;
+    unrecognizedBoardFrames = 0;
+    targetSelectionStatus = 'selected';
+    targetBlockedReason = null;
+    await log.record('target-selected', { target });
+    return true;
+  }
+
+  function cancelRecovery() {
+    const request = recovery;
+    if (!request) return;
+    recovery = null;
+    request.cancel.abort();
+  }
+
+  function startRecovery(previous) {
+    const request = { cancel: new AbortController() };
+    recovery = request;
+    const probeSignal = AbortSignal.any([signal, request.cancel.signal, AbortSignal.timeout(recoveryWindowMs)]);
+    const aborted = Promise.withResolvers();
+    const stopProbe = () => aborted.resolve(null);
+    probeSignal.addEventListener('abort', stopProbe, { once: true });
+    const current = () => recovery === request && !probeSignal.aborted && change?.kind !== 'selectTarget';
+    const previousRegion = { ...previous.region };
+    const { handle, processId } = previous;
+    const sameWindow = candidate => candidate.handle === handle && (processId == null || candidate.processId === processId);
+    const run = async () => {
+      let reason = 'practice-board-not-found';
+      try {
+        await log.record('target-recovery-start', { previousRegion });
+        for (let attempt = 1; attempt <= recoveryLimit && current(); attempt++) {
+          let target;
+          try {
+            target = await Promise.race([recoverTarget(previous, { signal: probeSignal }), aborted.promise]);
+          } catch (error) {
+            reason = error.message;
+            if (!temporaryRecoveryFailure.has(reason)) break;
+          }
+          if (!current()) return;
+          if (target) {
+            if (!sameWindow(target)) { reason = 'window-identity-changed'; break; }
+            if (await installTarget(target, { installSignal: probeSignal, canInstall: current, recovered: true })) {
+              await log.record('target-auto-recovered', { previousRegion, region: target.region, attempt });
+              return;
+            }
+          }
+          if (attempt < recoveryLimit) await setTimeout(recoveryDelayMs, null, { signal: probeSignal }).catch(() => {});
+        }
+      } catch (error) {
+        reason = error.message;
+      } finally {
+        probeSignal.removeEventListener('abort', stopProbe);
+        if (recovery === request && !signal.aborted) {
+          recovery = null;
+          if (!live) {
+            targetBlockedReason = '未能依新大小定位牌桌，請重新框選完整牌桌。';
+            await log.record('target-recovery-unavailable', { reason: probeSignal.aborted ? 'recovery-timeout' : reason });
+          }
+          if (!change && !signal.aborted) await publish();
+        }
+      }
+    };
+    void run().catch(error => log.record('target-recovery-error', { reason: error.message }).catch(() => {}));
+  }
+
   async function selectTarget() {
+    cancelRecovery();
+    await disarm('capture-target-selecting');
+    unrecognizedBoardFrames = 0;
     targetSelectionStatus = 'selecting';
     await publish();
     await log.record('target-selection-start');
@@ -71,23 +225,33 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
         await log.record('target-selection-cancelled');
         return;
       }
-      const replacement = openTarget(target, { initialFrameIndex: nextFrameIndex, onObservation: observe });
-      replacement.setAutoEnabled(false);
-      live?.close();
-      live = replacement;
-      const mode = display.snapshot().mode;
-      display = createPracticeDisplayModel();
-      display.setMode(mode);
-      displaySource = null;
-      paused = false;
-      targetSelectionStatus = 'selected';
-      targetBlockedReason = null;
-      await log.record('target-selected', { target });
+      await installTarget(target);
     } catch (error) {
       if (signal.aborted) return;
       waitingForFrame = true;
       targetSelectionStatus = 'failed';
       await log.record('target-selection-error', { reason: error.message });
+    }
+  }
+
+  async function tick(target) {
+    try {
+      const result = await target.tick();
+      const action = result?.action;
+      const needsRecovery = action?.inputStatus === 'unconfirmed' || action?.reason === 'action-journal-unavailable';
+      if (!action?.intentId && !needsRecovery) return;
+      if (needsRecovery) {
+        inputNeedsReselect = true;
+        await disarm(action.reason ?? 'input-unconfirmed');
+      }
+      await log.record(action.performed ? 'action' : 'action-outcome', { action });
+      const model = display.recordAction(action);
+      const visual = action.performed && displaySource ? await overlay.hide(displaySource, 'operation-sent') : null;
+      if (!paused && !change && !signal.aborted) await publish(model, result.frame, visual);
+    } catch (error) {
+      unrecognizedBoardFrames = 0;
+      if (nativeArmed || !temporaryBackground.has(error.message)) await disarm('capture-error');
+      throw error;
     }
   }
 
@@ -98,6 +262,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     const [kind] = Object.keys(update);
     if (!((kind === 'selectTarget' && update.selectTarget === true) ||
         (kind === 'capturePaused' && typeof update.capturePaused === 'boolean' && live) ||
+        (kind === 'autoEnabled' && allowAuto && typeof update.autoEnabled === 'boolean' && live) ||
         (kind === 'mode' && ['attached', 'side'].includes(update.mode)))) throw new Error('這個控制在本次擷取中無法使用。');
     const request = { kind };
     change = request;
@@ -107,8 +272,22 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       } else if (kind === 'capturePaused') {
         paused = update.capturePaused;
         waitingForFrame = true;
+        unrecognizedBoardFrames = 0;
+        await disarm('capture-paused');
         await drain(paused ? 'capture-paused' : 'capture-resumed');
         await log.record(paused ? 'capture-paused' : 'capture-resumed');
+      } else if (kind === 'autoEnabled') {
+        if (!update.autoEnabled) {
+          await disarm('manual');
+        } else {
+          const epoch = viewerEpoch;
+          await activeTick?.catch(() => {});
+          if (!autoAllowed()) throw new Error('目前無法啟用自動點牌，請確認已框選練習桌並開始新局。');
+          if (!autoEnabled) {
+            await log.record('auto-enabled');
+            if (!signal.aborted && epoch === viewerEpoch) setAutoEnabled(true);
+          }
+        }
       } else {
         await activeTick?.catch(() => {});
         display.setMode(update.mode);
@@ -126,16 +305,20 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
 
   let failure = null;
   try {
-    await log.record('session-start', { mode: displayMode, source: 'windows-manual-monitor' });
+    await log.record('session-start', { mode: displayMode, source: allowAuto ? 'windows-practice-monitor' : 'windows-manual-monitor' });
+    if (initialTarget) await installTarget(initialTarget);
     const initial = projection(display.snapshot());
-    panel = await serveDisplay({ port: displayPort, initial, command });
+    panel = await serveDisplay({ port: displayPort, initial, command, onNoViewers() {
+      viewerEpoch++;
+      void disarm('panel-disconnected').catch(() => {});
+    } });
     await log.observe(initial);
     onReady({ boardDisplay: panel.url, monitorLog: log.path });
     while (!signal.aborted) {
       const startedAt = performance.now();
-      if (live && !paused && !change) {
+      if (live && !paused && !change && !recovery) {
         const target = live;
-        activeTick = target.tick();
+        activeTick = tick(target);
         try {
           await activeTick;
         } catch (error) {
@@ -144,11 +327,17 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
             if (!signal.aborted && !change && !paused && live === target) {
               waitingForFrame = false;
               if (needsNewTarget.has(error.message)) {
+                const previous = activeTarget;
                 target.close();
                 live = null;
+                activeTarget = null;
                 displaySource = null;
                 targetSelectionStatus = 'required';
                 targetBlockedReason = error.message;
+                if (error.message === resizeRequired && typeof recoverTarget === 'function' && previous) {
+                  targetBlockedReason = '視窗大小已變更，請重新框選完整牌桌。';
+                  if (!recoveredWithoutFrame) startRecovery(previous);
+                }
               }
               await publish(display.block(error.message));
             }
@@ -165,6 +354,10 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     failure = error;
     await log.record('session-error', { reason: error.message }).catch(() => {});
   } finally {
+    signal.removeEventListener('abort', stopAuto);
+    cancelRecovery();
+    await disarm('capture-stopped').catch(() => {});
+    await stoppingAuto;
     await change?.task.catch(() => {});
     await drain('capture-stopped').catch(() => {});
     try {

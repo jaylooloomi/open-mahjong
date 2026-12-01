@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
+import { isWindowsCaptureRegion } from '../src/phase2/windows-source.mjs';
+import { passesPracticeAutomationGate } from '../src/phase3/practice-automation-gate.mjs';
 import { localProfileInput, visionProfileFiles } from '../src/shared/local-vision-profiles.mjs';
 import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
@@ -12,6 +14,7 @@ const usage = `npm run phase2:dashboard -- [--open] [--profile-source <MP4>] [--
   不指定視窗即開啟框選工具。
   框選後使用三欄即時面板，預設將日誌寫入 output/windows-sessions/。
   --open 框選後自動開啟分析面板。
+  自研練習桌自動選用專用辨識。--gate-report <file> 可指定自研桌的自動出牌驗收報告。
   --open 使用預設連接埠時，如遭占用會自動改用可用的本機連接埠。
   --list-windows 可列出可選視窗。
   --title <完整視窗標題> 或 --handle=<HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
@@ -20,8 +23,25 @@ const cliOptions = {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
   title: { type: 'string' }, 'whole-client': { type: 'boolean' }, 'list-windows': { type: 'boolean' },
   'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, events: { type: 'string' },
-  port: { type: 'string' }, open: { type: 'boolean' }, help: { type: 'boolean' },
+  port: { type: 'string' }, 'gate-report': { type: 'string' }, open: { type: 'boolean' }, help: { type: 'boolean' },
 };
+
+const practiceGate = new URL('../output/phase3-native-proof/acceptance-summary.json', import.meta.url);
+
+export function isSelfDevelopedTable(title) {
+  return typeof title === 'string' && /^台灣麻將\s*[｜|]\s*Open Mahjong Phase Three(?:$| [–—-] )/u.test(title);
+}
+
+export function widenPracticeCrop(target) {
+  const { region, layout } = target;
+  const margin = 12;
+  const x = Math.max(0, region.x - margin);
+  const y = Math.max(0, region.y - margin);
+  const width = Math.min(layout.clientWidth, region.x + region.width + margin) - x;
+  const height = Math.min(layout.clientHeight, region.y + region.height + margin) - y;
+  const expanded = { x, y, width, height };
+  return isWindowsCaptureRegion(expanded) ? { ...target, region: expanded } : target;
+}
 
 async function exists(path) {
   try {
@@ -81,6 +101,66 @@ async function recordSessionError(log, stage, error) {
   }
 }
 
+async function runSelectedPractice(target, values, port, log, resolveTarget) {
+  const [{ runPracticeMonitor }, { openPracticeMonitorLog }, { createPracticeWindowLive, findPracticeBoardInWindow },
+    { createPracticeObservationReader }, { readPracticeMelds }] = await Promise.all([
+    import('../src/phase3/practice-monitor.mjs'), import('../src/phase3/practice-monitor-log.mjs'),
+    import('../src/phase3/practice-live.mjs'), import('../src/phase3/practice-observation.mjs'),
+    import('../src/phase3/practice-melds.mjs'),
+  ]);
+  const requestedGate = values['gate-report'];
+  let allowAuto = false;
+  try {
+    allowAuto = passesPracticeAutomationGate(JSON.parse(await readFile(requestedGate ? resolve(requestedGate) : practiceGate, 'utf8')));
+    if (!allowAuto) throw new Error('自研練習桌的自動出牌驗收報告未通過。');
+  } catch (error) {
+    if (requestedGate) throw error;
+    await recordSession(log, 'practice-auto-unavailable', { reason: error.code ?? error.message });
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
+  const output = fileURLToPath(new URL(`../output/phase3-windows-practice/${stamp}-${randomUUID()}/`, import.meta.url));
+  const monitorLog = await openPracticeMonitorLog(output);
+  await recordSession(log, 'session-practice', { monitorLog: monitorLog.path, allowAuto });
+  const stop = new AbortController();
+  const interrupt = () => stop.abort();
+  process.once('SIGINT', interrupt);
+  let opening;
+  try {
+    await runPracticeMonitor({
+      log: monitorLog, signal: stop.signal, allowAuto, displayMode: 'attached', displayPort: port ?? 0,
+      initialTarget: widenPracticeCrop(target), validateTarget: next => isSelfDevelopedTable(next.title),
+      async chooseTarget(options) {
+        const next = await chooseWindowsTarget(options);
+        return next && isSelfDevelopedTable(next.title) ? widenPracticeCrop(next) : next;
+      },
+      async recoverTarget(previous, { signal }) {
+        const current = await resolveTarget({ handle: previous.handle, processId: previous.processId,
+          region: { x: 0, y: 0, width: 32, height: 32 } });
+        if (signal.aborted || !isSelfDevelopedTable(current.title)) return null;
+        const { x, y, width, height } = previous.region;
+        const priorArea = { x, y, width: Math.min(width, current.clientWidth - x), height: Math.min(height, current.clientHeight - y) };
+        const located = await findPracticeBoardInWindow(current, priorArea) ??
+          (signal.aborted ? null : await findPracticeBoardInWindow(current));
+        return located && widenPracticeCrop({ ...located, title: current.title });
+      },
+      openTarget: (next, options) => createPracticeWindowLive({ ...next, ...options,
+        observe: createPracticeObservationReader({ readMelds: readPracticeMelds }) }),
+      onReady({ boardDisplay }) {
+        console.log(boardDisplay);
+        console.log(`自研牌桌日誌 ${monitorLog.path}`);
+        if (values.open) opening = openWindowsPanel(boardDisplay).catch(async error => {
+          await recordSessionError(log, 'open-browser', error);
+          console.warn(`請在瀏覽器開啟 ${boardDisplay}。${error.message}`);
+        });
+      },
+    });
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+    await opening;
+    await monitorLog.close();
+  }
+}
+
 export async function startWindowsDashboard(serve, options, { open, log } = {}) {
   try {
     return await serve(options);
@@ -95,7 +175,7 @@ export async function startWindowsDashboard(serve, options, { open, log } = {}) 
 
 async function chooseInitialTarget(resolveWindowsTarget, explicitTarget, values) {
   if (!explicitTarget) {
-    if (values.open) console.log('切到影片或牌桌視窗，按 Ctrl + Shift + F8，拖曳框住畫面後按 Enter。');
+    if (values.open) console.log('請從視窗清單選擇影片或牌桌，再拖曳框住畫面後按 Enter。');
     return chooseWindowsTarget();
   }
   const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];
@@ -104,8 +184,8 @@ async function chooseInitialTarget(resolveWindowsTarget, explicitTarget, values)
     processId: values['process-id'] === undefined ? undefined : Number(values['process-id']),
     region: values.region === undefined ? undefined : { x, y, width, height }, wholeClient: values['whole-client'],
   });
-  const { handle, processId, region, clientWidth, clientHeight, dpi } = selected;
-  return { handle, processId, region, layout: { clientWidth, clientHeight, dpi } };
+  const { handle, processId, title, region, clientWidth, clientHeight, dpi } = selected;
+  return { handle, processId, title, region, layout: { clientWidth, clientHeight, dpi } };
 }
 
 async function main() {
@@ -133,8 +213,6 @@ async function main() {
   try {
     await recordSession(log, 'session-start', { schemaVersion: 1 });
     if (values.open) console.log(`日誌 ${logPath}`);
-    stage = 'profile-source';
-    const profileSource = values['profile-source'] ?? (values.open ? await launcherProfileSource() : null);
     stage = 'select-target';
     const target = await chooseInitialTarget(resolveWindowsTarget, explicitTarget, values);
     if (!target) {
@@ -143,6 +221,15 @@ async function main() {
       return;
     }
     await recordSession(log, 'session-target', { target });
+    if (isSelfDevelopedTable(target.title)) {
+      stage = 'practice-monitor';
+      await runSelectedPractice(target, values, port, log, resolveWindowsTarget);
+      await recordSession(log, 'session-end', { reason: 'stopped' });
+      await log.close();
+      return;
+    }
+    stage = 'profile-source';
+    const profileSource = values['profile-source'] ?? (values.open ? await launcherProfileSource() : null);
     stage = 'vision-profile';
     if (profileSource) {
       const { prepareLocalProfiles } = await import('../src/phase1/prepare-profiles.mjs');

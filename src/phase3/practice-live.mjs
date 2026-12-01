@@ -41,24 +41,29 @@ function screenIdentity(view, table, river) {
   return JSON.stringify([view.family, table.roundId, table.turnId, table.state.activeSeat, rack, river, controls]);
 }
 
+export async function findPracticeBoardInWindow(target, region = { x: 0, y: 0, width: target.clientWidth, height: target.clientHeight }) {
+  if (region.width < 480 || region.height < 480 || !isWindowsCaptureRegion(region)) return null;
+  const options = { handle: target.handle, processId: target.processId, layout: target };
+  const source = createWindowsWindowSource({ ...options, region });
+  try {
+    const frame = await source.capture();
+    if (!frame.geometry.foreground) return null;
+    const board = locateSimulatorBoard(frame);
+    return isWindowsCaptureRegion(board) ? { ...options, region: { ...board, x: region.x + board.x, y: region.y + board.y } } : null;
+  } catch (error) {
+    if (!['capture-region-occluded', 'window-hidden-or-minimized', 'capture-region-not-on-one-monitor',
+      'capture-geometry-changed', 'capture-region-reselection-required'].includes(error.message)) throw error;
+    return null;
+  } finally {
+    source.close();
+  }
+}
+
 export async function locateWindowsPracticeTarget() {
   const targets = (await listWindowsTargets()).filter(target => /Codex|ChatGPT|Open Mahjong Phase Three/iu.test(target.title));
   for (const target of targets) {
-    const region = { x: 0, y: 0, width: target.clientWidth, height: target.clientHeight };
-    if (region.width < 480 || region.height < 480 || !isWindowsCaptureRegion(region)) continue;
-    const options = { handle: target.handle, processId: target.processId, layout: target };
-    const source = createWindowsWindowSource({ ...options, region });
-    try {
-      const frame = await source.capture();
-      if (!frame.geometry.foreground) continue;
-      const board = locateSimulatorBoard(frame);
-      if (board && isWindowsCaptureRegion(board)) return { ...options, region: board };
-    } catch (error) {
-      if (!['capture-region-occluded', 'window-hidden-or-minimized', 'capture-region-not-on-one-monitor',
-        'capture-region-reselection-required'].includes(error.message)) throw error;
-    } finally {
-      source.close();
-    }
+    const located = await findPracticeBoardInWindow(target);
+    if (located) return located;
   }
   throw new Error('No fully visible foreground practice table was found in the Codex window.');
 }
