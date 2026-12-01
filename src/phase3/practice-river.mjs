@@ -133,7 +133,16 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       // single disappearing tile when the previous prefix remains intact.
       const painted = rawPainted ?? (!drawOverlay && aligned && river && recent && priorFrame.riverWasVisible ?
         restoreCoveredPrefix(tiles, river, heldSeat) : null);
-      const overlappingFlight = Boolean(painted && recent && river && (painted.length < river.length - 1 ||
+      const forwardFromDiscard = recent && priorFrame.fullySettled && priorFrame.turnDiscard &&
+        priorFrame.turnDiscard === river?.at(-1) && activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection);
+      const countedWall = Number.isInteger(observedWall) && Number.isInteger(priorFrame?.observedWall);
+      const visibleDraw = countedWall && observedWall + 1 === priorFrame.observedWall;
+      // A first tile moves half a pitch as the second flies in. Its old
+      // geometry can appear empty; a normal draw without a visible group
+      // change excludes a claimed tail here.
+      const recenteredFirstTile = rawPainted?.length === 0 && river?.length === 1 && interval <= 150 &&
+        forwardFromDiscard && visibleDraw && sameVisiblePublicGroups;
+      const overlappingFlight = recenteredFirstTile || Boolean(painted && recent && river && (painted.length < river.length - 1 ||
         painted.length === river.length - 1 && !samePrefix(river.slice(0, -1), painted) ||
         pending && activeSeat === pending.position && painted.length < pending.count - 1));
       // The last few pixels of a flight can look like a settled tile with a
@@ -207,12 +216,9 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
           // actor's independently observed discard during this activation,
           // a fully visible append and a wall draw or unchanged public groups
           // that independently rule out an intervening claim.
-          const wallDraw = Number.isInteger(observedWall) && Number.isInteger(priorFrame?.observedWall);
-          const expectedNextTurn = wallDraw ? interval <= 125 && observedWall + 1 === priorFrame.observedWall :
+          const expectedNextTurn = countedWall ? interval <= 125 && visibleDraw :
             interval <= 475 && sameVisiblePublicGroups;
-          const nextDrawSeat = append && rawPainted && recent && expectedNextTurn &&
-            priorFrame.fullySettled && priorFrame.turnDiscard && priorFrame.turnDiscard === river.at(-1) &&
-            activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection) ? activeSeat : null;
+          const nextDrawSeat = append && rawPainted && forwardFromDiscard && expectedNextTurn ? activeSeat : null;
           // A verified local rack change can identify either the local
           // discard or the previous seat's tail immediately before a draw.
           const previousBeforeDraw = append && rawPainted && sameCapture && interval <= 1250 && priorFrame.riverWasVisible &&
@@ -250,7 +256,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
         (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
       priorFrame = { time, geometry, activeSeat, observedWall, turnDiscard,
         fullySettled: rawPainted !== null && settled !== null && !provisional,
-        riverWasVisible: settled !== null || tiles.length > 0 };
+        riverWasVisible: recenteredFirstTile || settled !== null || tiles.length > 0 };
       const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
       if (drawOverlay && settled === null && historyBefore === history.length && !provisional &&
