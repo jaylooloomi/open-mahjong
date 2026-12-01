@@ -113,8 +113,9 @@ try {
       observedTurns.add(table.turnId);
       advice++;
     }
+    const inputBlock = automatic && action?.performed === false && !action.intentId ? action.reason ?? null : null;
     const key = JSON.stringify([view.family, view.controls, table.state.activeSeat, table.state.remainingTiles,
-      table.state.seats.map(seat => [seat.hand, seat.melds]), river, table.turn.canDiscard]);
+      table.state.seats.map(seat => [seat.hand, seat.melds]), river, table.turn.canDiscard, inputBlock]);
     if (key !== previous || firstAdvice || events.some(event => event.type !== 'table') || action?.intentId) {
       const image = `frames/${String(frame.frameIndex).padStart(6, '0')}.ppm`;
       const data = Buffer.concat([Buffer.from(`P6\n${frame.width} ${frame.height}\n255\n`), frame.data]);
@@ -123,7 +124,8 @@ try {
       const savedFrame = { index: frame.frameIndex, observedAtMs: frame.observedAtMs, source: frame.geometry, image,
         observedAt,
         sha256: createHash('sha256').update(data).digest('hex'), board: board ? [board.x, board.y, board.width, board.height] : null };
-      await journal.record([{ type: 'frame', at: availableAt, frame: savedFrame, view, river, events, decision, intent },
+      await journal.record([{ type: 'frame', at: availableAt, frame: savedFrame, view, river, events, decision, intent,
+        ...(inputBlock && { inputBlock }) },
         ...(action?.intentId ? [{ type: 'action-outcome', at: new Date().toISOString(), action, frame: savedFrame }] : [])],
         { durable: Boolean(action?.intentId) });
       lastEvidenceAt = observedAt;

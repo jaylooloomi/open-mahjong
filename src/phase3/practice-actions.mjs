@@ -10,6 +10,8 @@ function actionableBounds(bounds, frame) {
   return x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= frame.width && y + height <= frame.height;
 }
 
+const blocked = reason => ({ performed: false, reason });
+
 // Consumes only current visual intent. The separate acceptance witness can
 // verify the result after dispatch and has no way to supply an input here.
 export function createPracticeActionRunner(source, { now = () => performance.now(), onIntent } = {}) {
@@ -28,21 +30,27 @@ export function createPracticeActionRunner(source, { now = () => performance.now
       source.setAutoEnabled(enabled);
     },
     async tick(frame, screen, intent) {
-      if (inProgress) return { performed: false, reason: 'practice-action-in-progress' };
+      if (inProgress) return blocked('practice-action-in-progress');
       if (pending) {
-        if (pending.uncertain) return { performed: false, reason: 'practice-input-unconfirmed' };
+        if (pending.uncertain) return blocked('practice-input-unconfirmed');
         if (!screen || screen === pending.screen || pending.geometry !== frame?.geometry?.version ||
             !frame?.geometry.foreground || frame.frameIndex <= pending.frameIndex) {
-          return { performed: false, reason: 'practice-waiting-for-visible-change' };
+          return blocked('practice-waiting-for-visible-change');
         }
         pending = null;
       }
       const control = controlNames.get(intent?.action);
       const discard = intent?.action === 'discard' && typeof intent.tile === 'string';
-      if (!enabled || !screen || !frame?.geometry.foreground || (!control && !discard) ||
-          !actionableBounds(intent.bounds, frame) || !Number.isFinite(intent.deadlineAtMs) || now() >= intent.deadlineAtMs) {
+      const reason = !enabled ? 'practice-auto-disabled'
+        : !frame?.geometry.foreground ? 'practice-target-not-foreground'
+        : !screen ? 'practice-screen-unconfirmed'
+        : !control && !discard ? 'practice-no-eligible-action'
+        : !actionableBounds(intent.bounds, frame) ? 'practice-invalid-target-bounds'
+        : !Number.isFinite(intent.deadlineAtMs) || now() >= intent.deadlineAtMs ? 'practice-deadline-passed'
+        : null;
+      if (reason) {
         candidate = null;
-        return null;
+        return blocked(reason);
       }
       const signature = JSON.stringify([frame.geometry.version, screen, intent.action, intent.tile ?? null,
         intent.turnId, intent.bounds, intent.guardRegions ?? null]);
@@ -52,7 +60,7 @@ export function createPracticeActionRunner(source, { now = () => performance.now
       }
       if (frame.frameIndex <= candidate.frameIndex) return null;
       const deadlineAtMs = Math.min(candidate.deadlineAtMs, intent.deadlineAtMs);
-      if (now() >= deadlineAtMs) return null;
+      if (now() >= deadlineAtMs) return blocked('practice-deadline-passed');
       const stepId = `${intent.roundId}/step-${++step}`;
       const payload = { runId: intent.runId, matchId: intent.matchId, roundId: intent.roundId, turnId: intent.turnId,
         stepId, bounds: intent.bounds, deadlineAtMs, ...(intent.guardRegions && { guardRegions: intent.guardRegions }) };
@@ -61,7 +69,7 @@ export function createPracticeActionRunner(source, { now = () => performance.now
       candidate = null;
       try {
         await onIntent?.({ frame, screen, action: intent.action, stepId, bounds: intent.bounds });
-        if (!enabled || version !== epoch) return { performed: false, reason: 'practice-cancelled' };
+        if (!enabled || version !== epoch) return blocked('practice-cancelled');
         const action = control ? await source.clickControl(frame, { ...payload, control })
           : await source.click(frame, { ...payload, tile: intent.tile, clickMode: 'window' });
         if (action.performed || action.inputStatus === 'unconfirmed') {

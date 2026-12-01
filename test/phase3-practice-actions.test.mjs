@@ -21,7 +21,7 @@ function fixture(respond = async () => ({ performed: true, inputStatus: 'sent' }
 
 test('practice input requires two distinct matching frames and a visible transition', async () => {
   const { runtime, clicks } = fixture();
-  await runtime.tick(frame(0), 'start-menu', intent);
+  assert.equal((await runtime.tick(frame(0), 'start-menu', intent)).reason, 'practice-auto-disabled');
   await runtime.tick(frame(1), 'start-menu', intent);
   assert.equal(clicks.length, 0);
   runtime.setEnabled(true);
@@ -31,7 +31,7 @@ test('practice input requires two distinct matching frames and a visible transit
   await runtime.tick(frame(3), 'start-menu', intent);
   assert.equal(clicks[0].request.control, 'start');
   assert.equal(clicks[0].observation.frameIndex, 3);
-  await runtime.tick(frame(4), null, intent);
+  assert.equal((await runtime.tick(frame(4), null, intent)).reason, 'practice-waiting-for-visible-change');
   await runtime.tick(frame(5), 'start-menu', intent);
   assert.equal(clicks.length, 1);
   const tile = { ...intent, action: 'discard', tile: '4m' };
@@ -45,12 +45,13 @@ test('practice input discards invalid geometry, lack of focus, and expired evide
   const { runtime, clicks, time } = fixture();
   runtime.setEnabled(true);
   await runtime.tick(frame(1), 'start-menu', intent);
-  await runtime.tick(frame(2, false), 'start-menu', intent);
+  assert.equal((await runtime.tick(frame(2, false), 'start-menu', intent)).reason, 'practice-target-not-foreground');
   await runtime.tick(frame(3), 'start-menu', intent);
-  await runtime.tick(frame(4), 'start-menu', { ...intent, bounds: [790, 5, 20, 20] });
+  assert.equal((await runtime.tick(frame(4), 'start-menu', { ...intent, bounds: [790, 5, 20, 20] })).reason,
+    'practice-invalid-target-bounds');
   await runtime.tick(frame(5), 'start-menu', intent);
   time(70);
-  await runtime.tick(frame(6), 'start-menu', { ...intent, deadlineAtMs: 120 });
+  assert.equal((await runtime.tick(frame(6), 'start-menu', { ...intent, deadlineAtMs: 120 })).reason, 'practice-deadline-passed');
   assert.equal(clicks.length, 0);
 });
 
