@@ -1,4 +1,5 @@
 import { mountBoardDisplay } from './board-display.mjs';
+import { mountPanelLayout } from './panel-layout.mjs';
 
 const root = document.getElementById('board-display');
 const messages = new EventSource('./events');
@@ -18,6 +19,46 @@ const panel = mountBoardDisplay(root, {
   onMode: mode => command({ mode }),
   onAuto: autoEnabled => command({ autoEnabled }),
 });
+
+function setupLayout() {
+  const toolbar = document.createElement('div');
+  root.querySelector('.display-controls').append(toolbar);
+  const grid = root.querySelector('.display-layout');
+  grid.id = 'live-board-layout';
+  grid.querySelector('.display-decision h2').textContent = '本巡出牌建議';
+  const main = grid.querySelector('.display-board-column');
+  const side = grid.querySelector('.display-side');
+  main.dataset.layoutLane = 'main';
+  side.dataset.layoutLane = 'side';
+  grid.dataset.liveLayout = '';
+
+  function group(id, title, ...selectors) {
+    const component = document.createElement('div');
+    component.dataset.layoutPanel = id;
+    component.dataset.layoutTitle = title;
+    component.append(...selectors.map(selector => grid.querySelector(selector)));
+    return component;
+  }
+  main.append(group('board', '牌桌', '.display-preview', '.display-our-waits'));
+  side.append(group('advice', '本巡出牌建議', '.display-decision', '.display-comparison', '.display-analysis'),
+    group('events', '即時事件', '.display-stream'));
+
+  async function loadLayout() {
+    try {
+      const response = await fetch('./layout', { signal: AbortSignal.timeout(2500) });
+      return response.ok ? await response.json() : null;
+    } catch { return null; }
+  }
+  void loadLayout().then(initialLayout => mountPanelLayout({ grid, toolbar, initialLayout,
+    async onSave(layout) {
+      const response = await fetch('./layout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(layout), signal: AbortSignal.timeout(3000) });
+      if (!response.ok) throw new Error('無法儲存布局，請再試一次。');
+    },
+  }));
+}
+
+setupLayout();
 
 function paint(model) {
   current = model;

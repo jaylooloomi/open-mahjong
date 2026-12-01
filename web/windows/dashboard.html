@@ -6,80 +6,89 @@
     <title>Open Mahjong｜即時牌桌</title>
     <link rel="stylesheet" href="/phase2-interface.css">
     <link rel="stylesheet" href="/dashboard.css">
+    <link rel="stylesheet" href="/shared/panel-layout.css">
   </head>
   <body>
     <main class="phase2-shell">
       <header class="phase2-topbar">
         <div><h1>即時牌桌</h1><p>Windows 視窗擷取</p></div>
-        <p id="state" class="state" role="status">連線中</p>
+        <div class="dashboard-header-actions">
+          <p id="state" class="state" role="status">連線中</p>
+          <div id="layout-toolbar"></div>
+        </div>
       </header>
-      <div class="phase2-workbench">
-        <section aria-label="擷取牌桌">
-          <div id="stage" class="phase2-stage">
-            <canvas id="board" width="1150" height="720" aria-label="目前擷取的牌桌"></canvas>
-            <div id="opponent-seat-overlay" class="phase2-opponent-seat-overlay" hidden></div>
-            <div id="markers" class="phase2-markers" aria-hidden="true"></div>
-            <p id="empty-view">等待擷取畫面</p>
-          </div>
-          <dl class="native-evidence">
-            <div><dt>來源</dt><dd id="source">等待影格</dd></div>
-            <div><dt>最近一次實際點擊</dt><dd id="action">尚未點擊</dd></div>
-            <div><dt>最近結算</dt><dd id="result">未知</dd></div>
-          </dl>
-          <section id="live-events" class="native-event-stream" aria-labelledby="live-events-title">
+      <div id="dashboard-layout" class="phase2-workbench dashboard-workbench">
+        <div data-layout-lane="main">
+          <section data-layout-panel="board" data-layout-title="牌桌" aria-label="擷取牌桌">
+            <div id="stage" class="phase2-stage">
+              <canvas id="board" width="1150" height="720" aria-label="目前擷取的牌桌"></canvas>
+              <div id="opponent-seat-overlay" class="phase2-opponent-seat-overlay" hidden></div>
+              <div id="markers" class="phase2-markers" aria-hidden="true"></div>
+              <p id="empty-view">等待擷取畫面</p>
+            </div>
+            <dl class="native-evidence">
+              <div><dt>來源</dt><dd id="source">等待影格</dd></div>
+              <div><dt>最近一次實際點擊</dt><dd id="action">尚未點擊</dd></div>
+              <div><dt>最近結算</dt><dd id="result">未知</dd></div>
+            </dl>
+          </section>
+        </div>
+        <div data-layout-lane="side">
+          <section class="phase2-hud native-hud" data-layout-panel="advice" data-layout-title="本巡出牌建議" aria-labelledby="advice-title">
+            <h2 id="advice-title" class="dashboard-advice-heading">本巡出牌建議</h2>
+            <div class="controls">
+              <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
+              <label for="keep-cursor"><input id="keep-cursor" type="checkbox" disabled checked> 無障礙點擊（不移動游標）</label>
+              <label for="target-overlay"><input id="target-overlay" type="checkbox" disabled> 標註原視窗</label>
+              <button id="pause" type="button" disabled>暫停擷取</button>
+              <button id="select-target" type="button" disabled hidden>重新框選</button>
+            </div>
+            <p id="control-status" class="phase2-reason" role="status">預設由你出牌。</p>
+            <p id="target-status" class="phase2-reason" aria-live="polite"></p>
+            <p id="overlay-status" class="phase2-reason" aria-live="polite"></p>
+            <dl class="phase2-readouts">
+              <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>
+              <div><dt>輪到</dt><dd id="turn">未知</dd></div>
+              <div><dt>目前打法</dt><dd id="strategy">未知</dd></div>
+            </dl>
+            <dl class="native-evidence native-board-evidence" aria-label="目前牌桌辨識">
+              <div><dt>剩餘張數</dt><dd id="remaining-tiles">未知</dd></div>
+              <div><dt>手牌辨識</dt><dd id="hand-evidence">未知</dd></div>
+              <div class="native-river-evidence"><dt>四家牌河辨識</dt><dd id="river-evidence">未知</dd></div>
+            </dl>
+            <div class="phase2-switches">
+              <label id="style-picker" hidden>打法 <select id="style" disabled></select></label>
+              <label>攻守 <select id="mode" disabled>
+                <option value="offense">偏進攻</option><option value="defense">偏防守</option>
+              </select></label>
+            </div>
+            <p id="strategy-reason" class="phase2-reason"></p>
+            <p id="strategy-next" class="phase2-reason"></p>
+            <p id="recommendation" class="phase2-recommendation" aria-live="polite">總推薦　未知</p>
+            <p id="categories" class="phase2-reason"></p>
+            <section id="candidate-detail" class="candidate-detail" aria-labelledby="candidate-detail-title" hidden>
+              <header>
+                <h3 id="candidate-detail-title" tabindex="-1"></h3>
+                <button id="candidate-detail-close" type="button">關閉詳情</button>
+              </header>
+              <dl id="candidate-detail-seats"></dl>
+              <ul id="candidate-detail-reasons"></ul>
+            </section>
+            <div class="phase2-comparison native-comparison" tabindex="0" aria-label="各候選牌比較">
+              <table>
+                <thead><tr><th scope="col">牌位</th><th scope="col">進攻</th><th scope="col">放槍</th><th scope="col">下家</th></tr></thead>
+                <tbody id="candidates"><tr><td colspan="4">等待可出牌的畫面。</td></tr></tbody>
+              </table>
+            </div>
+            <p id="reasons" class="phase2-reason"></p>
+            <div id="opponent-waits"></div>
+          </section>
+          <section id="live-events" class="native-event-stream" data-layout-panel="events" data-layout-title="即時事件" aria-labelledby="live-events-title">
             <h2 id="live-events-title">即時事件流</h2>
             <p class="native-event-status" role="status">等待可辨識的牌局事件。</p>
             <ol class="native-event-log" aria-label="已擷取的牌局事件" role="list" tabindex="0" hidden></ol>
           </section>
-        </section>
-        <section class="phase2-hud native-hud" aria-label="即時建議">
-          <div class="controls">
-            <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
-            <label for="keep-cursor"><input id="keep-cursor" type="checkbox" disabled checked> 無障礙點擊（不移動游標）</label>
-            <label for="target-overlay"><input id="target-overlay" type="checkbox" disabled> 標註原視窗</label>
-            <button id="pause" type="button" disabled>暫停擷取</button>
-            <button id="select-target" type="button" disabled hidden>重新框選</button>
-          </div>
-          <p id="control-status" class="phase2-reason" role="status">預設由你出牌。</p>
-          <p id="target-status" class="phase2-reason" aria-live="polite"></p>
-          <p id="overlay-status" class="phase2-reason" aria-live="polite"></p>
-          <dl class="phase2-readouts">
-            <div><dt>畫面倒數</dt><dd id="countdown">未知</dd></div>
-            <div><dt>輪到</dt><dd id="turn">未知</dd></div>
-            <div><dt>目前打法</dt><dd id="strategy">未知</dd></div>
-          </dl>
-          <dl class="native-evidence native-board-evidence" aria-label="目前牌桌辨識">
-            <div><dt>剩餘張數</dt><dd id="remaining-tiles">未知</dd></div>
-            <div><dt>手牌辨識</dt><dd id="hand-evidence">未知</dd></div>
-            <div class="native-river-evidence"><dt>四家牌河辨識</dt><dd id="river-evidence">未知</dd></div>
-          </dl>
-          <div class="phase2-switches">
-            <label id="style-picker" hidden>打法 <select id="style" disabled></select></label>
-            <label>攻守 <select id="mode" disabled>
-              <option value="offense">偏進攻</option><option value="defense">偏防守</option>
-            </select></label>
-          </div>
-          <p id="strategy-reason" class="phase2-reason"></p>
-          <p id="strategy-next" class="phase2-reason"></p>
-          <p id="recommendation" class="phase2-recommendation" aria-live="polite">總推薦　未知</p>
-          <p id="categories" class="phase2-reason"></p>
-          <section id="candidate-detail" class="candidate-detail" aria-labelledby="candidate-detail-title" hidden>
-            <header>
-              <h3 id="candidate-detail-title" tabindex="-1"></h3>
-              <button id="candidate-detail-close" type="button">關閉詳情</button>
-            </header>
-            <dl id="candidate-detail-seats"></dl>
-            <ul id="candidate-detail-reasons"></ul>
-          </section>
-          <div class="phase2-comparison native-comparison" tabindex="0" aria-label="各候選牌比較">
-            <table>
-              <thead><tr><th scope="col">牌位</th><th scope="col">進攻</th><th scope="col">放槍</th><th scope="col">下家</th></tr></thead>
-              <tbody id="candidates"><tr><td colspan="4">等待可出牌的畫面。</td></tr></tbody>
-            </table>
-          </div>
-          <p id="reasons" class="phase2-reason"></p>
-          <div id="opponent-waits"></div>
-        </section>
+        </div>
       </div>
     </main>
     <script src="/dashboard.mjs" type="module"></script>

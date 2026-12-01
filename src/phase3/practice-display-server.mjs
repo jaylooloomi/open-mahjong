@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { panelLayoutPreferences, servePanelLayout } from '../shared/panel-layout-preferences.mjs';
 
 const assetRoot = new URL('../../web/phase3/', import.meta.url);
 const assets = {
@@ -8,6 +9,8 @@ const assets = {
   'board-display.css': ['board-display.css', 'text/css; charset=utf-8'],
   'board-display.mjs': ['board-display.mjs', 'text/javascript; charset=utf-8'],
   'board-display-client.mjs': ['board-display-client.mjs', 'text/javascript; charset=utf-8'],
+  'panel-layout.mjs': ['../shared/panel-layout.mjs', 'text/javascript; charset=utf-8'],
+  'panel-layout.css': ['../shared/panel-layout.css', 'text/css; charset=utf-8'],
 };
 const maxBodyBytes = 256;
 const headers = {
@@ -40,7 +43,7 @@ function imageBytes(frame) {
   return output;
 }
 
-export async function servePracticeDisplay({ port = 0, command, initial }) {
+export async function servePracticeDisplay({ port = 0, command, initial, layoutStore = panelLayoutPreferences('board-display') }) {
   const prefix = '/' + randomBytes(24).toString('base64url') + '/';
   const subscribers = new Set();
   const pictures = new Map();
@@ -85,6 +88,11 @@ export async function servePracticeDisplay({ port = 0, command, initial }) {
     const path = req.url ?? '';
     if (!path.startsWith(prefix)) return dispatchResponse(res, 404);
     const key = path.slice(prefix.length);
+    if (key === 'layout' && (req.method === 'GET' || req.method === 'POST' && req.headers.origin === origin &&
+        req.headers['content-type'] === 'application/json')) {
+      for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+      return servePanelLayout(req, res, layoutStore);
+    }
     if (req.method === 'GET') {
       const asset = Object.hasOwn(bundled, key) ? bundled[key] : null;
       if (asset) return dispatchResponse(res, 200, asset.body, asset.mime);

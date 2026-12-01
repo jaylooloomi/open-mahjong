@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
+import { panelLayoutPreferences, servePanelLayout } from '../shared/panel-layout-preferences.mjs';
 import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
 import { DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
 import { createWindowsPhaseTwoLive } from './windows-live.mjs';
@@ -12,6 +13,8 @@ const staticFiles = {
   '/dashboard.mjs': ['dashboard.mjs', 'text/javascript; charset=utf-8'],
   '/live-events.mjs': ['live-events.mjs', 'text/javascript; charset=utf-8'],
   '/dashboard.css': ['dashboard.css', 'text/css; charset=utf-8'],
+  '/shared/panel-layout.css': ['../shared/panel-layout.css', 'text/css; charset=utf-8'],
+  '/shared/panel-layout.mjs': ['../shared/panel-layout.mjs', 'text/javascript; charset=utf-8'],
   '/phase2-interface.css': ['../phase2/phase2-interface.css', 'text/css; charset=utf-8'],
   '/phase2/phase2-opponent-waits-panel.mjs': ['../phase2/phase2-opponent-waits-panel.mjs', 'text/javascript; charset=utf-8'],
 };
@@ -45,7 +48,8 @@ function summarizeBoardEvidence(state) {
 }
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
-  port = 43183, record, calibrationModel, selectTarget, initialClickMode = 'pointer', createLive = createWindowsPhaseTwoLive } = {}) {
+  port = 43183, record, calibrationModel, selectTarget, initialClickMode = 'pointer', createLive = createWindowsPhaseTwoLive,
+  layoutStore = panelLayoutPreferences('windows-dashboard') } = {}) {
   const recordActionIntent = record ? intent => record([{ type: 'action-intent', intent }], { durable: true }) : undefined;
   let clickMode = initialClickMode;
   const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel, recordActionIntent, clickMode });
@@ -323,6 +327,13 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       if (request.method === 'GET' && Object.hasOwn(staticFiles, url.pathname)) {
         const [file, type] = staticFiles[url.pathname];
         return send(response, 200, await readFile(new URL(file, assets)), type);
+      }
+      if (url.pathname === '/layout' && ['GET', 'POST'].includes(request.method)) {
+        if (request.method === 'POST') {
+          if (request.headers.origin !== origin) return json(response, 403, { error: 'local-origin-required' });
+          if (request.headers['content-type'] !== 'application/json') return json(response, 415, { error: 'json-required' });
+        }
+        return await servePanelLayout(request, response, layoutStore);
       }
       if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, {
         key, leaseMs, canReselect: typeof selectTarget === 'function',

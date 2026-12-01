@@ -1,0 +1,77 @@
+.layout-toolbar, .layout-edit-actions, .layout-panel-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.layout-toolbar [hidden], .layout-panel-tools[hidden], .layout-drop[hidden], .layout-message:empty {
+  display: none !important;
+}
+
+.layout-button {
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid var(--line, #425a4a);
+  border-radius: 7px;
+  background: var(--panel, var(--surface, #1a2c23));
+  color: var(--text, #f5f4e6);
+  font: inherit;
+  font-size: .85rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.layout-button:hover:not(:disabled) { border-color: var(--accent, #f0d38a); }
+.layout-button:focus-visible { outline: 2px solid var(--accent, #f0d38a); outline-offset: 2px; }
+.layout-button:disabled { opacity: .55; cursor: default; }
+.layout-button[data-layout-action="apply"] { background: var(--accent, #f0d38a); color: #18221b; }
+
+.layout-toolbar .layout-message {
+  margin: 0 0 0 3px;
+  max-width: 26rem;
+  color: var(--muted, #bfccbd);
+  font-size: .8rem;
+}
+
+.layout-panel-tools {
+  min-width: 0;
+  margin-bottom: 6px;
+  padding: 4px;
+  border: 1px dashed var(--line, #425a4a);
+  border-radius: 7px;
+}
+
+.layout-panel-tools [data-layout-grip] {
+  display: inline-flex;
+  min-height: 34px;
+  padding: 4px 6px;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted, #bfccbd);
+  font-size: .85rem;
+  cursor: grab;
+  user-select: none;
+}
+
+.layout-panel-tools [data-layout-grip]:active { cursor: grabbing; }
+.layout-grip-icon { color: var(--accent, #f0d38a); font-size: 1rem; line-height: 1; }
+
+.layout-drop {
+  display: grid;
+  min-height: 33px;
+  place-items: center;
+  padding: 5px;
+  border: 1px dashed var(--line, #425a4a);
+  border-radius: 7px;
+  color: var(--muted, #bfccbd);
+  font-size: .8rem;
+}
+
+.layout-drop[data-layout-target] { border-color: var(--accent, #f0d38a); color: var(--accent, #f0d38a); }
+[data-layout-panel][data-layout-target="before"] { box-shadow: 0 -3px 0 var(--accent, #f0d38a); }
+[data-layout-panel][data-layout-target="after"] { box-shadow: 0 3px 0 var(--accent, #f0d38a); }
+
+@media (pointer: coarse) {
+  .layout-button { min-height: 44px; }
+}

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { table as base, decision as recommendation, confirmedDiscard } from '../fixtures/phase-two-contract.mjs';
 import { createPracticeDisplayModel } from '../src/phase3/practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
 import { servePracticeDisplay } from '../src/phase3/practice-display-server.mjs';
+import { panelLayoutPreferences } from '../src/shared/panel-layout-preferences.mjs';
 
 const box = { x: 0, y: 0, width: 784, height: 784 };
 
@@ -167,4 +171,39 @@ test('a large panel update is sent once per subscriber despite socket backpressu
     controller.abort();
     await panel.close();
   }
+});
+
+test('saved layout stays local and survives a new board display URL and port', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'open-mahjong-layout-'));
+  const layoutFile = join(directory, 'board-display.json');
+  t.after(async () => {
+    await unlink(layoutFile).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await rmdir(directory);
+  });
+  const createPanel = () => servePracticeDisplay({ layoutStore: panelLayoutPreferences('board-display', directory) });
+  const panel = await createPanel();
+  t.after(() => panel.close());
+  const origin = new URL(panel.url).origin;
+  const save = (value, from = origin) => fetch(panel.url + 'layout', { method: 'POST',
+    headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+  const layout = { main: ['events', 'advice'], side: ['board'] };
+
+  for (const asset of ['panel-layout.mjs', 'panel-layout.css']) {
+    const response = await fetch(panel.url + asset);
+    assert.equal(response.status, 200);
+    await response.text();
+  }
+  assert.equal(await (await fetch(panel.url + 'layout')).json(), null);
+  assert.equal((await save(layout, 'http://127.0.0.1:1')).status, 404);
+  assert.equal((await save({ main: ['events', 'advice'], side: ['events'] })).status, 400);
+  assert.equal((await save('a'.repeat(300))).status, 413);
+  assert.equal(await (await fetch(panel.url + 'layout')).json(), null);
+  assert.deepEqual(await (await save(layout)).json(), layout);
+
+  const relaunched = await createPanel();
+  t.after(() => relaunched.close());
+  assert.notEqual(new URL(relaunched.url).origin, origin);
+  assert.deepEqual(await (await fetch(relaunched.url + 'layout')).json(), layout);
+  await writeFile(layoutFile, '{');
+  assert.equal(await (await fetch(relaunched.url + 'layout')).json(), null);
 });

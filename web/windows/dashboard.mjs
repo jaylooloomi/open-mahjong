@@ -1,4 +1,5 @@
 import { mountOpponentSeatOverlay, mountOpponentWaitsPanel } from '../phase2/phase2-opponent-waits-panel.mjs';
+import { mountPanelLayout } from '../shared/panel-layout.mjs';
 import { captureBlockLabel, mountLiveEventStream } from './live-events.mjs';
 
 const $ = id => document.getElementById(id);
@@ -487,6 +488,28 @@ function maintainConnection() {
   });
 }
 
+async function launchLayout() {
+  let initialLayout;
+  try {
+    const response = await fetch('/layout', { signal: AbortSignal.timeout(requestTimeoutMs) });
+    if (response.ok) initialLayout = await response.json();
+  } catch { /* The editor can start with the default layout. */ }
+  mountPanelLayout({
+    grid: $('dashboard-layout'),
+    toolbar: $('layout-toolbar'),
+    initialLayout,
+    async onSave(layout) {
+      const response = await fetch('/layout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(layout),
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      });
+      if (!response.ok) throw new Error('儲存布局失敗。');
+    },
+  });
+}
+
 function launch() {
   $('auto').addEventListener('change', event => void control('auto', event.target.checked));
   $('keep-cursor').addEventListener('change', event => void control('click-mode', event.target.checked ? 'window' : 'pointer'));
@@ -513,6 +536,7 @@ function launch() {
   setInterval(maintainConnection, 1000);
   window.addEventListener('pagehide', () => leave());
   document.addEventListener('visibilitychange', () => document.hidden ? leave() : void connect());
+  void launchLayout();
   void connect();
 }
 

@@ -9,7 +9,7 @@
 | 要做的事 | 入口 |
 | --- | --- |
 | 在 Windows 雙擊啟動視窗分析 | [`Open-Mahjong.cmd`](Open-Mahjong.cmd)，框選牌桌後會開啟分析面板 |
-| 查看即時牌局事件 | Windows 面板左下角按時間更新輪次、捨牌和可見證據 |
+| 查看即時牌局事件 | 預設在出牌建議下方，最新事件在上。按「自訂布局」可調整位置 |
 | 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
 | 開啟十六張網頁練習桌 | `npm run simulator`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
