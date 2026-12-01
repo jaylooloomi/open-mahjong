@@ -148,14 +148,7 @@ body { margin: 0; }
 }
 .display-layout[data-live-layout] { grid-template-columns: minmax(0, 1fr); }
 .display-layout[data-live-layout] > [data-layout-lane] { display: grid; }
-.display-layout[data-live-layout] [data-layout-panel="board"] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 11px;
-  min-width: 0;
-}
-.display-layout[data-live-layout] > [data-layout-lane] > [data-layout-panel],
-.display-layout[data-live-layout] [data-layout-panel="board"] > * { order: initial; }
+.display-layout[data-live-layout] > [data-layout-lane] > [data-layout-panel] { order: initial; }
 .display-layout[data-live-layout]:not([data-layout-editing]) > [data-layout-empty] { display: none; }
 .display-layout[data-live-layout] [data-layout-panel="candidates"] { container: live-candidates / inline-size; }
 
@@ -184,8 +177,7 @@ body { margin: 0; }
     align-items: stretch;
     min-height: 0;
   }
-  .display-layout[data-live-layout], .display-layout[data-live-layout] > [data-layout-lane],
-  .display-layout[data-live-layout] [data-layout-panel="board"] { gap: var(--live-gap); }
+  .display-layout[data-live-layout], .display-layout[data-live-layout] > [data-layout-lane] { gap: var(--live-gap); }
   .display-layout[data-live-layout][data-layout-board-lane="middle"] {
     grid-template-columns: minmax(0, .95fr) minmax(0, 1.5fr) minmax(0, .95fr);
   }
@@ -204,31 +196,37 @@ body { margin: 0; }
     min-height: 0;
     container-type: size;
   }
-  .display-layout[data-live-layout] > [data-layout-lane]:has(> [data-layout-panel] ~ [data-layout-panel] ~ [data-layout-panel]) {
+  .display-layout[data-live-layout] > [data-layout-lane]:is(
+    :has(> [data-layout-panel] ~ [data-layout-panel] ~ [data-layout-panel]),
+    :has(> [data-layout-panel="board"]):has(> [data-layout-panel]:not([data-layout-panel="board"], [data-layout-panel="waits"]))
+  ) {
     overflow: auto;
   }
-  .display-layout[data-layout-editing] > [data-layout-lane]:has(> [data-layout-panel] ~ [data-layout-panel] ~ [data-layout-panel])
-  > [data-layout-panel] { outline-offset: -1px; }
+  .display-layout[data-layout-editing] > [data-layout-lane]:is(
+    :has(> [data-layout-panel] ~ [data-layout-panel] ~ [data-layout-panel]),
+    :has(> [data-layout-panel="board"]):has(> [data-layout-panel]:not([data-layout-panel="board"], [data-layout-panel="waits"]))
+  ) > [data-layout-panel] { outline-offset: -1px; }
   .display-layout[data-live-layout] [data-layout-panel] { min-height: 0; }
-  .display-layout[data-live-layout] :is([data-layout-panel="advice"], [data-layout-panel="candidates"]) { flex: none; }
-  .display-layout[data-live-layout] :is([data-layout-panel="board"], [data-layout-panel="analysis"], [data-layout-panel="events"]) {
+  .display-layout[data-live-layout] :is([data-layout-panel="analysis"], [data-layout-panel="events"]) {
     flex: 1 1 0;
     min-height: 100px;
   }
   .display-layout[data-live-layout] [data-layout-panel="board"] {
-    --waits-space: clamp(64px, 24cqh, 84px);
-    container-type: size;
-    grid-template-rows: auto minmax(0, 1fr);
+    flex: none;
+    align-self: center;
+    width: min(100%, calc((100cqh - var(--board-reserved-space, 0px)) * var(--preview-aspect, 1)));
   }
-  .live-board-display .display-preview {
-    width: min(100%, calc(max(0px, 100cqh - var(--waits-space)) * var(--preview-aspect, 1)));
-    justify-self: center;
+  .display-layout[data-live-layout] > [data-layout-lane]:has(> [data-layout-panel="waits"]) {
+    --board-reserved-space: calc(var(--waits-card-height, 64px) + var(--live-gap));
   }
-  .live-board-display .display-our-waits { min-height: 0; overflow: auto; }
+  .display-layout[data-live-layout] :is([data-layout-panel="waits"], [data-layout-panel="advice"], [data-layout-panel="candidates"]) {
+    flex: none;
+  }
+  .live-board-display .display-our-waits { max-height: max(96px, 30cqh); overflow: auto; }
   .live-board-display .display-decision { max-height: max(78px, 45cqh); overflow: auto; }
   .display-layout[data-live-layout]:has(> [data-layout-lane] > [data-layout-panel="candidates"]:first-child)
   > [data-layout-lane] > [data-layout-panel="advice"]:first-child {
-    height: var(--candidate-card-height, auto);
+    height: var(--candidates-card-height, auto);
     max-height: none;
   }
   .live-board-display .display-table-wrap { max-height: clamp(65px, 38cqh - 39px, 245px); }

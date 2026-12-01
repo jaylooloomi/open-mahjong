@@ -2,9 +2,10 @@ const laneNames = ['main', 'middle', 'side'];
 const laneLabels = { main: '左欄', middle: '中欄', side: '右欄' };
 const windowsDashboard = 'windows-dashboard';
 const boardDisplay = 'board-display';
+const boardPanelsBeforeWaits = ['board', 'advice', 'analysis', 'candidates', 'events'];
 const panelsBySurface = {
   [windowsDashboard]: ['board', 'advice', 'events'],
-  [boardDisplay]: ['board', 'advice', 'analysis', 'candidates', 'events'],
+  [boardDisplay]: [...boardPanelsBeforeWaits, 'waits'],
 };
 const panelArrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const panelEditAttributes = ['tabindex', 'draggable', 'role', 'aria-label', 'aria-keyshortcuts'];
@@ -36,10 +37,13 @@ export function normalizePanelLayout(value, surface = windowsDashboard) {
   if (surface === windowsDashboard) return normalizeDashboardLayout(value);
   if (surface !== boardDisplay) return null;
   if (validPanelLayout(value, surface)) return copy(value);
-  const previous = normalizeDashboardLayout(value);
+  const hadFivePanels = hasPanelsInLanes(value, laneNames, boardPanelsBeforeWaits);
+  const previous = hadFivePanels ? value : normalizeDashboardLayout(value);
   if (previous === null) return null;
-  const splitPanels = { board: ['board'], advice: ['advice', 'analysis'], events: ['candidates', 'events'] };
-  return Object.fromEntries(laneNames.map(lane => [lane, previous[lane].flatMap(id => splitPanels[id])]));
+  const splitPanels = hadFivePanels
+    ? { board: ['board', 'waits'] }
+    : { board: ['board', 'waits'], advice: ['advice', 'analysis'], events: ['candidates', 'events'] };
+  return Object.fromEntries(laneNames.map(lane => [lane, previous[lane].flatMap(id => splitPanels[id] ?? id)]));
 }
 
 export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLayout, onSave }) {

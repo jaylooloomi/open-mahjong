@@ -26,6 +26,7 @@ function setupLayout() {
   root.querySelector('.display-controls').append(toolbar);
   const grid = root.querySelector('.display-layout');
   const comparison = grid.querySelector('.display-comparison');
+  const waits = grid.querySelector('.display-our-waits');
   grid.id = 'live-board-layout';
   grid.querySelector('.display-decision h2').textContent = '本巡出牌建議';
   const main = grid.querySelector('.display-board-column');
@@ -43,17 +44,20 @@ function setupLayout() {
     component.dataset.layoutTitle = title;
     return component;
   }
-  const board = document.createElement('div');
-  board.append(grid.querySelector('.display-preview'), grid.querySelector('.display-our-waits'));
-  main.append(panel('board', '牌桌', board));
+  main.append(panel('board', '牌桌', grid.querySelector('.display-preview')),
+    panel('waits', '出牌後的聽張', waits));
   middle.append(panel('advice', '本巡出牌建議', grid.querySelector('.display-decision')),
     panel('analysis', '四家分析', grid.querySelector('.display-analysis')));
   side.append(panel('candidates', '全部候選牌位', comparison),
     panel('events', '即時事件流', grid.querySelector('.display-stream')));
 
-  new ResizeObserver(() => {
-    grid.style.setProperty('--candidate-card-height', `${comparison.getBoundingClientRect().height}px`);
-  }).observe(comparison, { box: 'border-box' });
+  const measureCards = new ResizeObserver(entries => {
+    for (const { target, borderBoxSize } of entries) {
+      const height = borderBoxSize[0].blockSize;
+      grid.style.setProperty(`--${target.dataset.layoutPanel}-card-height`, `${height}px`);
+    }
+  });
+  for (const card of [comparison, waits]) measureCards.observe(card, { box: 'border-box' });
 
   async function loadLayout() {
     try {
