@@ -12,7 +12,7 @@ const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank)
 const seatNames = ['bottom', 'right', 'top', 'left'];
 const controlLabels = {
   'open-table': ['我要打麻將！'], start: ['開始'], pass: ['過', '不，我還能更大...'],
-  chi: ['吃'], peng: ['碰'], kong: ['槓'], hu: ['胡', '胡了！'], ting: ['聽牌'],
+  chi: ['吃'], peng: ['碰'], kong: ['槓'], hu: ['胡', '自摸', '胡了！'], ting: ['聽牌'],
   'cancel-ting': ['取消聽牌'], back: ['返回', '取消'], 'next-round': ['打下一局'],
 };
 const knownButtonLabels = new Set(Object.values(controlLabels).flat());

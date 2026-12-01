@@ -5,9 +5,10 @@ import { gunzipSync } from 'node:zlib';
 import { locateSimulatorBoard, locateSimulatorControls } from '../../src/phase3/simulator-controls.mjs';
 
 const evidence = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-crops.json', import.meta.url)));
+const selfDraw = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-selfdraw.json', import.meta.url)));
 const windowsClaim = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-windows-claim.json', import.meta.url)));
 const windowsVariants = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-windows-variants.json', import.meta.url)));
-const cases = new Map([...evidence.cases, windowsClaim, windowsVariants].map(row => [row.name, row]));
+const cases = new Map([...evidence.cases, ...selfDraw.cases, windowsClaim, windowsVariants].map(row => [row.name, row]));
 
 function recoverFrame({ width, height, regions }) {
   const rgb = Buffer.alloc(width * height * 3, 0xaa);

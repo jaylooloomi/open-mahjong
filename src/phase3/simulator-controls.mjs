@@ -243,14 +243,14 @@ function classify(pixels, bounds, allowed, { maxError = 0.22, minGap = 0.024 } =
 const textActions = new Map([
   ['我要打麻將！', 'play'], ['看電腦自動打', 'watch'], ['遊戲設定', 'settings'], ['外觀主題', 'theme'],
   ['開始', 'start'], ['吃', 'chi'], ['碰', 'peng'], ['槓', 'kong'], ['胡', 'hu'],
-  ['胡了！', 'hu'], ['我胡了', 'hu'], ['過', 'pass'], ['不，我還能更大...', 'pass'], ['取消', 'back'],
+  ['自摸', 'hu'], ['胡了！', 'hu'], ['我胡了', 'hu'], ['過', 'pass'], ['不，我還能更大...', 'pass'], ['取消', 'back'],
   ['聽牌', 'ting'], ['取消聽牌', 'cancel-ting'], ['返回', 'back'], ['打下一局', 'next-round'],
 ]);
 const mainMenu = ['我要打麻將！', '看電腦自動打', '遊戲設定', '外觀主題'];
 const calls = ['吃', '碰', '槓', '胡', '過'];
 const readyLabels = ['聽牌', '取消聽牌', '槓'];
 const kongVariant = /^(?:暗槓|補槓) /u;
-const lowerLabels = ['開始', '打下一局', '胡', '胡了！', '我胡了', '過', '不，我還能更大...', '取消', '返回', '對子', ...calls,
+const lowerLabels = ['開始', '打下一局', '胡', '自摸', '胡了！', '我胡了', '過', '不，我還能更大...', '取消', '返回', '對子', ...calls,
   ...new Set(controlGlyphs.map(([label]) => label).filter(label => /^\d{3}[萬條筒]$/u.test(label) || kongVariant.test(label)))];
 
 function clearButtonPoint(pixels, { x, y, width, height, color }) {
@@ -363,7 +363,9 @@ export function locateSimulatorControls(frame, { board: selected } = {}) {
       return { family: 'variants', board, controls: controls.map(control => control.action === 'peng'
         ? { ...control, action: 'claim-variant' } : control) };
     }
-    if (names.includes('hu') && names.includes('pass')) return { family: 'win-choice', board, controls };
+    const selfDrawDeclaration = controls.length === 2 && controls.some(control => control.label === '自摸') &&
+      controls.some(control => control.label === '取消');
+    if (selfDrawDeclaration || names.includes('hu') && names.includes('pass')) return { family: 'win-choice', board, controls };
     return { family: 'unknown', board, controls: [] };
   }
   const ready = buttons.filter(b => (b.color === readyFill || b.color === cancelFill) &&

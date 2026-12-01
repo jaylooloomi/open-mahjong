@@ -173,7 +173,7 @@ async function runEngineCase(seed) {
       choose(byId.get(selected.tileId));
     },
     askForWinConfirmation(choose) {
-      const win = { kind: 'self-draw', label: own.declaredReady ? '胡' : '胡了！' };
+      const win = { kind: 'self-draw', label: own.lastClaim ? '胡' : '自摸' };
       const decline = { ...pass, label: own.declaredReady ? '過' : '不，我還能更大...' };
       decision('self-draw', [win, decline], win);
       own.selfdraw = !own.lastClaim;

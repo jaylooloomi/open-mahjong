@@ -16,7 +16,7 @@ const { PNG } = require(process.env.OPEN_MAHJONG_PNGJS ?? (existsSync(bundledPng
 const faces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
   .concat([...'ESWNFCP'], Array.from({ length: 8 }, (_, index) => `flower-${index + 1}`));
 const seats = ['bottom', 'right', 'top', 'left'];
-const relevantButton = /^(?:我要打麻將！|開始|吃|碰|槓|補槓|胡|胡了！|我胡了|過|聽牌|取消聽牌|返回|取消|打下一局|對子|不，我還能更大\.\.\.|\d{3}[萬條筒])$/u;
+const relevantButton = /^(?:我要打麻將！|開始|吃|碰|槓|補槓|胡|自摸|胡了！|我胡了|過|聽牌|取消聽牌|返回|取消|打下一局|對子|不，我還能更大\.\.\.|\d{3}[萬條筒])$/u;
 const canonicalLabel = label => label?.replace(/[「」\s]/gu, '');
 
 function inside(point, bounds, frame) {

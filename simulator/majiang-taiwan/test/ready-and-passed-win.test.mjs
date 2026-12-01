@@ -606,7 +606,7 @@ test('聽牌 waits for an explicit physical tile even with one eligible face', (
   }
 });
 
-test('a declared-ready win prompt explicitly offers both 胡 and 過', t => {
+test('a declared-ready self-draw prompt explicitly offers both 自摸 and 過', t => {
   const { player, ui } = playerFixture(completeSets.concat(31, 31));
   player.declaredReady = true;
   let prompt;
@@ -614,7 +614,8 @@ test('a declared-ready win prompt explicitly offers both 胡 and 過', t => {
   let wins = 0;
   let passes = 0;
   ui.askForWinConfirmation(() => { wins++; }, () => { passes++; });
-  assert.deepEqual(prompt.options.map(option => option.label), ['胡', '過']);
+  assert.equal(prompt.label, '是否宣告自摸？');
+  assert.deepEqual(prompt.options.map(option => option.label), ['自摸', '過']);
   prompt.choose(prompt.options[1].value);
   assert.equal(player.passedWin, true);
   assert.equal(passes, 1);
@@ -622,7 +623,28 @@ test('a declared-ready win prompt explicitly offers both 胡 and 過', t => {
   ui.askForWinConfirmation(() => { wins++; }, () => { passes++; });
   prompt.choose(prompt.options[0].value);
   assert.equal(wins, 1);
+  assert.equal(player.selfdraw, true);
   assert.equal(passes, 1);
+});
+
+test('an ordinary own-turn win distinguishes a self-drawn tile from a claim', t => {
+  const { player, ui } = playerFixture(completeSets.concat(31, 31));
+  let prompt;
+  t.mock.method(modal, 'choiceInput', (label, options, choose) => { prompt = { label, options, choose }; });
+  let wins = 0;
+  ui.askForWinConfirmation(() => { wins++; }, () => {});
+  assert.equal(prompt.label, '是否宣告自摸？');
+  assert.equal(prompt.options[0].label, '自摸');
+  prompt.choose(prompt.options[0].value);
+  assert.equal(player.selfdraw, true);
+
+  player.lastClaim = { claimtype: CLAIM.PUNG };
+  ui.askForWinConfirmation(() => { wins++; }, () => {});
+  assert.equal(prompt.label, '是否宣告胡牌？');
+  assert.equal(prompt.options[0].label, '胡');
+  prompt.choose(prompt.options[0].value);
+  assert.equal(player.selfdraw, false);
+  assert.equal(wins, 2);
 });
 
 test('the explicit own-turn kong chooser waits, cancels, then locks a drawn concealed kong', t => {
@@ -676,7 +698,7 @@ test('passing a legal win blocks discard wins and self-draw until a nonwinning d
   const discarded = [];
   const listen = () => ui.listenForDiscard(player.discardHandler(tile => discarded.push(tile)));
   listen();
-  assert.match(prompt.label, /胡牌/u);
+  assert.equal(prompt.label, '是否宣告自摸？');
   assert.equal(prompt.cancel, undefined);
   assert.equal(player.tiles.filter(readyBadge).length, 0);
   prompt.choose('');

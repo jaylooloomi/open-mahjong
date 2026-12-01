@@ -336,13 +336,14 @@ class ClientUI extends ClientUIMaster {
    * The user can win with the tiles they currently have. Do they want to?
    */
   askForWinConfirmation(resolve, resumeDiscard) {
+    const selfdraw = !this.player.lastClaim;
     const decline = () => { this.player.passWin(); resumeDiscard(); };
-    modal.gameplayChoice("是否宣告胡牌？", [
-      { label: this.player.declaredReady ? '胡' : '胡了！', value: 'win' },
+    modal.gameplayChoice(selfdraw ? "是否宣告自摸？" : "是否宣告胡牌？", [
+      { label: selfdraw ? '自摸' : '胡', value: 'win' },
       { label: this.player.declaredReady ? '過' : '不，我還能更大...', value: '' },
     ], result => {
       if (result === 'win') {
-        this.player.selfdraw = !this.player.lastClaim;
+        this.player.selfdraw = selfdraw;
         resolve(undefined);
       } else decline();
     });
@@ -509,16 +510,18 @@ class ClientUI extends ClientUIMaster {
     if (!currentTile || this.selectingReady || !modal.isHidden()) return restore?.();
     const kong = this.player.ownKongOptions().find(option => option.tiles.includes(currentTile));
     const canWin = this.player.canWinOnOwnTurn();
+    const selfdraw = !this.player.lastClaim;
 
     // build the self-declare options for this action
     let options = [
       kong ? { label: kongOptionLabel(kong), value: CLAIM.KONG } : false,
-      canWin ? { label: "我胡了", value: CLAIM.WIN } : false,
+      canWin ? { label: selfdraw ? "自摸" : "胡", value: CLAIM.WIN } : false,
       { label: "取消", value: CLAIM.IGNORE },
     ].filter(v => v);
 
     if (options.length === 1) return restore?.();
-    modal.gameplayChoice("是否槓牌或胡牌？", options, result => {
+    const heading = canWin && selfdraw ? (kong ? "是否槓牌或自摸？" : "是否宣告自摸？") : "是否槓牌或胡牌？";
+    modal.gameplayChoice(heading, options, result => {
       if (result === CLAIM.IGNORE) {
         if (restore) return restore();
       }
@@ -526,7 +529,7 @@ class ClientUI extends ClientUIMaster {
         return this.discardForKong(kong, suggestions, resolve, currentTile);
       }
       if (result === CLAIM.WIN) {
-        this.player.selfdraw = !this.player.lastClaim;
+        this.player.selfdraw = selfdraw;
         this.clearDiscardInteraction(suggestions);
         return resolve(undefined);
       }
