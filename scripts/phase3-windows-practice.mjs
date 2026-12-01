@@ -14,6 +14,8 @@ import { createPracticeWindowLive, locateWindowsPracticeTarget } from '../src/ph
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
 
+const captureTargetMs = 100;
+
 const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, pid: { type: 'string' }, seconds: { type: 'string' },
   output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, rounds: { type: 'string' },
@@ -80,6 +82,8 @@ let advice = 0;
 let sent = 0;
 let captureGaps = 0;
 let lastEvidenceAt;
+let lastCaptureAtMs;
+const captureIntervalsMs = [];
 const settlements = new Set();
 let stopped = false;
 let failure;
@@ -143,6 +147,7 @@ try {
   const observedTurns = new Set();
   let previous = null;
   while (!stopped && performance.now() < end) {
+    const startedAtMs = performance.now();
     let result;
     try { result = await live.tick(); }
     catch (error) {
@@ -171,6 +176,8 @@ try {
       previous = null;
     }
     captured++;
+    if (lastCaptureAtMs !== undefined) captureIntervalsMs.push(frame.observedAtMs - lastCaptureAtMs);
+    lastCaptureAtMs = frame.observedAtMs;
     if (action?.performed) sent++;
     const firstAdvice = decision && !observedTurns.has(table.turnId);
     if (firstAdvice) {
@@ -207,7 +214,8 @@ try {
     for (const event of events) if (event.type === 'settlement') settlements.add(event.roundId);
     if (exercise ? exercise.progress().complete : automatic && settlements.size >= roundLimit) break;
     previous = key;
-    await setTimeout(75);
+    const delay = captureTargetMs - (performance.now() - startedAtMs);
+    if (delay > 0) await setTimeout(delay);
   }
   if (exercise && !exercise.progress().complete) throw new Error('The practice control exercise did not send every requested step.');
   if (!exercise && automatic && settlements.size < roundLimit) throw new Error('The requested practice rounds did not reach visible settlement.');
@@ -228,7 +236,11 @@ try {
     await displayJournal.close();
   }
   if (panel) await panel.close();
+  const intervals = captureIntervalsMs.sort((a, b) => a - b);
+  const intervalPercentile = percentile => intervals.length ? Math.round(intervals[Math.ceil(intervals.length * percentile) - 1]) : null;
   const summary = { source: autoAllowed ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
+    captureCadence: { targetIntervalMs: captureTargetMs, intervals: intervals.length,
+      p50IntervalMs: intervalPercentile(.5), p95IntervalMs: intervalPercentile(.95), maxIntervalMs: intervalPercentile(1) },
     completedRounds: settlements.size, ...(exercise ? { exercise: exercise.progress() } : {}),
     ...(!automatic && { captureGaps }),
     failure: failure ?? null };
