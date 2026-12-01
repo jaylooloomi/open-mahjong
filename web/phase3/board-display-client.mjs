@@ -45,7 +45,12 @@ function setupLayout() {
     return component;
   }
   main.append(group('board', '牌桌', '.display-preview', '.display-our-waits'));
-  middle.append(group('advice', '本巡出牌建議', '.display-decision', '.display-comparison', '.display-analysis'));
+  const adviceTop = document.createElement('div');
+  adviceTop.className = 'display-advice-top';
+  adviceTop.append(grid.querySelector('.display-decision'), grid.querySelector('.display-comparison'));
+  const advice = group('advice', '本巡出牌建議', '.display-analysis');
+  advice.prepend(adviceTop);
+  middle.append(advice);
   side.append(group('events', '即時事件流', '.display-stream'));
 
   async function loadLayout() {

@@ -156,6 +156,8 @@ body { margin: 0; }
 }
 .display-layout[data-live-layout] [data-layout-panel] > * { order: initial; }
 .display-layout[data-live-layout]:not([data-layout-editing]) > [data-layout-empty] { display: none; }
+.display-layout[data-live-layout] [data-layout-panel="advice"] { container: live-advice / inline-size; }
+.display-advice-top { display: grid; min-width: 0; gap: var(--live-gap, 11px); }
 
 @media (min-width: 860px) and (min-height: 460px) {
   .live-board-display {
@@ -210,7 +212,7 @@ body { margin: 0; }
   .live-board-display .display-our-waits { min-height: 0; overflow: auto; }
   .display-layout[data-live-layout] [data-layout-panel="advice"] {
     container-type: size;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(100px, 1fr);
     overflow: auto;
   }
   .live-board-display .display-decision { max-height: max(78px, 45cqh); overflow: auto; }
@@ -223,8 +225,31 @@ body { margin: 0; }
 }
 
 @media (min-width: 860px) and (max-width: 1100px) and (min-height: 460px) {
+  .display-layout[data-live-layout] {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr) minmax(0, .58fr);
+  }
   .live-board-display .display-table-wrap { max-height: clamp(65px, 23cqh, 145px); }
   .live-board-display .display-seats { gap: 5px; }
+}
+
+@media (min-width: 600px) {
+  @container live-advice (min-width: 315px) {
+    .display-advice-top {
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      grid-template-rows: minmax(0, 1fr);
+      max-height: clamp(150px, 46cqh, 272px);
+    }
+    .display-advice-top .display-heading { flex-wrap: wrap; gap: 3px 7px; }
+    .display-advice-top .display-decision { min-height: 0; max-height: none; overflow: auto; }
+    .display-advice-top .display-tile { width: 34px; height: 42px; font-size: 13px; }
+    .display-advice-top .display-comparison { display: flex; flex-direction: column; min-height: 0; }
+    .display-advice-top .display-table-wrap { flex: 1; min-height: 0; max-height: none; }
+    .display-advice-top .display-comparison :is(th, td) { padding-inline: 4px; }
+  }
+  @container live-advice (315px <= width < 370px) {
+    .display-advice-top .display-panel { padding-inline: 8px; }
+    .display-advice-top .display-tile { width: 28px; height: 36px; font-size: 12px; }
+  }
 }
 
 .display-panel {
