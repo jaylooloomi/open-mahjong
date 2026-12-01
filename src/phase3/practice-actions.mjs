@@ -45,7 +45,7 @@ export function createPracticeActionRunner(source, { now = () => performance.now
         return null;
       }
       const signature = JSON.stringify([frame.geometry.version, screen, intent.action, intent.tile ?? null,
-        intent.turnId, intent.bounds]);
+        intent.turnId, intent.bounds, intent.guardRegions ?? null]);
       if (candidate?.signature !== signature) {
         candidate = { signature, frameIndex: frame.frameIndex, deadlineAtMs: intent.deadlineAtMs };
         return null;
@@ -63,7 +63,8 @@ export function createPracticeActionRunner(source, { now = () => performance.now
         await onIntent?.({ frame, screen, action: intent.action, stepId, bounds: intent.bounds });
         if (!enabled || version !== epoch) return { performed: false, reason: 'practice-cancelled' };
         const action = control ? await source.clickControl(frame, { ...payload, control })
-          : await source.click(frame, { ...payload, tile: intent.tile, clickMode: 'window' });
+          : await source.click(frame, { ...payload, tile: intent.tile, clickMode: 'window',
+            ...(intent.guardRegions && { guardRegions: intent.guardRegions }) });
         if (action.performed || action.inputStatus === 'unconfirmed') {
           pending = { screen, frameIndex: frame.frameIndex, geometry: frame.geometry.version,
             uncertain: action.inputStatus === 'unconfirmed' };

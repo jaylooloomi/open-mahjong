@@ -104,6 +104,36 @@ test('a fixed control exercise is accepted only as native button evidence', () =
   assert.equal(verifyNativePractice({ ...evidence, minimumRounds: 0, requireNextRound: false }).passed, true);
 });
 
+test('verifies the exact practice discard guard inside its unchanged whole screenshot', () => {
+  const evidence = fixture();
+  const request = evidence.nativeRows.find(row => row.type === 'action-intent' && row.intent.tile).intent;
+  const outcome = evidence.nativeRows.find(row => row.type === 'action-outcome' && row.action.tile);
+  const { frame, action } = outcome;
+  const rgb = Buffer.alloc(784 * 784 * 3, 42);
+  const ppm = Buffer.concat([Buffer.from('P6\n784 784\n255\n'), rgb]);
+  evidence.images.set(frame.image, ppm);
+  frame.sha256 = sha(ppm, 'hex');
+  frame.board = [0, 0, 784, 784];
+  Object.assign(frame.source, { width: 784, height: 784 });
+  request.window.region.width = request.window.region.height = 784;
+  request.bounds = [149, 711, 27, 38];
+  request.clientPoint = { x: 162, y: 730 };
+  request.screenPoint = action.screenPoint = { x: 62, y: 830 };
+  request.rgbSha256Base64 = sha(rgb, 'base64');
+  request.pixelGuard = { kind: 'practice-discard-rectangles',
+    regions: [[0, 0, 784, 667], [49, 718, 35, 18], [94, 723, 596, 16], [153, 714, 19, 6]] };
+  const guardedBytes = request.pixelGuard.regions.reduce((total, [, , w, h]) => total + w * h * 3, 0);
+  request.pixelGuard.rgbSha256Base64 = action.pixelGuardRgbSha256Base64 = sha(Buffer.alloc(guardedBytes, 42), 'base64');
+  Object.assign(evidence.ourDiscardClick.details, { boardPoint: [162, 730], boardSize: [784, 784] });
+  const result = verifyNativePractice(evidence);
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  action.pixelGuardRgbSha256Base64 = request.rgbSha256Base64;
+  assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+  action.pixelGuardRgbSha256Base64 = request.pixelGuard.rgbSha256Base64;
+  request.pixelGuard.regions[2][0]++;
+  assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+});
+
 test('declines headless, observation-only, and unreconciled native evidence', () => {
   for (const source of ['headless-practice-screenshots', 'windows-physical-practice-observation']) {
     const evidence = fixture();

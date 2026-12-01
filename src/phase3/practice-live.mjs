@@ -7,6 +7,7 @@ import { createWindowsWindowSource, isWindowsCaptureRegion } from '../phase2/win
 import { listWindowsTargets } from '../phase2/windows-target-selection.mjs';
 import { createPracticeActionRunner } from './practice-actions.mjs';
 import { createPracticeObservationReader } from './practice-observation.mjs';
+import { practiceDiscardGuardRegions } from './practice-pixel-guard.mjs';
 import { locateSimulatorBoard } from './simulator-controls.mjs';
 
 const menuAction = { menu: 'play', start: 'start', settlement: 'next-round' };
@@ -104,7 +105,7 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
         const intent = point ? { ...scope, action: control.action, bounds: [point.x, point.y, 1, 1],
           deadlineAtMs: screenState.seenAtMs + 5000 }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
-            deadlineAtMs: deadline } : null;
+            deadlineAtMs: deadline, guardRegions: practiceDiscardGuardRegions(view.board, slot.bounds) ?? undefined } : null;
         const action = await input.tick(frame, screen, intent);
         if (plan) exercise.recordDispatch({ plan, frame, intent, action });
         return { frame, view, river, events, table, decision, intent, action };

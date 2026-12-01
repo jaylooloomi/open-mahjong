@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { practiceDiscardGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
 import { parseNdjson } from './verify-local-table-log.mjs';
 
 const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
@@ -65,8 +66,21 @@ function validFrame(record, intent, action, images) {
   if (!Buffer.isBuffer(bytes) || createHash('sha256').update(bytes).digest('hex') !== frame.sha256) return false;
   const header = Buffer.from(`P6\n${geometry.width} ${geometry.height}\n255\n`);
   const rgb = bytes.subarray(header.length);
-  return bytes.subarray(0, header.length).equals(header) && rgb.length === geometry.width * geometry.height * 3 &&
-    createHash('sha256').update(rgb).digest('base64') === intent.rgbSha256Base64;
+  if (!bytes.subarray(0, header.length).equals(header) || rgb.length !== geometry.width * geometry.height * 3 ||
+      createHash('sha256').update(rgb).digest('base64') !== intent.rgbSha256Base64) return false;
+  if (intent.pixelGuard === undefined) return action.pixelGuardRgbSha256Base64 === undefined;
+  const expectedRegions = practiceDiscardGuardRegions({ x: boardX, y: boardY, width: boardWidth, height: boardHeight }, intent.bounds);
+  if (intent.control !== undefined || !expectedRegions || intent.pixelGuard?.kind !== 'practice-discard-rectangles' ||
+      !isDeepStrictEqual(expectedRegions, intent.pixelGuard.regions)) return false;
+  const guarded = createHash('sha256');
+  for (const [left, top, w, h] of expectedRegions) {
+    for (let row = top; row < top + h; row++) {
+      const begin = (row * geometry.width + left) * 3;
+      guarded.update(rgb.subarray(begin, begin + w * 3));
+    }
+  }
+  const digest = guarded.digest('base64');
+  return digest === intent.pixelGuard.rgbSha256Base64 && digest === action.pixelGuardRgbSha256Base64;
 }
 
 function inspectNativeRows(rows, images, errors) {
