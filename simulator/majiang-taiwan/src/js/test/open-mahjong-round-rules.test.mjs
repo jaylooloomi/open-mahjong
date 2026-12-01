@@ -506,6 +506,54 @@ test('discard wins charge the discarder and ordinary self-draw charges three pla
   assert.equal(shown.mock.calls[1].arguments[5], selfDraw.scoreHistory[0].result);
 });
 
+test('a bot completing a winning pung retains the original discard and earlier melds', async t => {
+  const game = fixtureTurn('open_mahjong_win_on_discard', 1);
+  const winner = game.players[2];
+  winner.reset(1, 2, 0, 0);
+  game.players.forEach(player => { player.wind = player.id; });
+  [0, 0, 3, 4, 5, 13, 14, 15, 15, 24, 25, 31, 31].forEach(face => winner.append(face));
+  for (const [face, from, claimtype] of [[12, 1, CLAIM.CHOW1], [26, 1, CLAIM.CHOW3], [31, 3, CLAIM.PUNG]]) {
+    const tile = create(face);
+    tile.setFrom(from);
+    winner.receiveDiscardForClaim({ claimtype }, tile);
+  }
+  winner.append(41);
+  const originalRack = winner.getTileFaces();
+  assert.deepEqual(originalRack, [0, 0, 3, 4, 5, 15, 15]);
+  assert.ok(winner.tilesNeeded().lookout[15].includes(`${CLAIM.WIN}s${CLAIM.PUNG}`));
+
+  game.players[1].discardCount = 1;
+  game.discard = create(15);
+  game.discard.setFrom(1);
+  const browser = new EventTarget();
+  const emitted = [];
+  browser.addEventListener('majiang:game-event', event => emitted.push(event.detail));
+  const previousWindow = globalThis.window;
+  globalThis.window = browser;
+  const shown = t.mock.method(modal, 'setScores', () => {});
+  try {
+    await game.play({ p: 2, claimtype: CLAIM.PUNG });
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+
+  const { result, fullDisclosure, scores, adjustments } = game.scoreHistory[0];
+  assert.deepEqual(result.source, { kind: 'discard', seat: 1, wind: 1, position: 'right' });
+  assert.equal(result.winner.id, 2);
+  assert.equal(result.winningTile, 15);
+  assert.equal(result.reason, 'normal');
+  assert.deepEqual(result.concealed, originalRack);
+  assert.deepEqual(result.melds.map(meld => meld.tiles), [[12, 13, 14], [24, 25, 26], [31, 31, 31]]);
+  assert.deepEqual(result.flowers, [41]);
+  assert.equal(winner.locked.length, 4);
+  assert.equal(fullDisclosure[2].opening.fromFirstDiscard, false);
+  assert.ok(!scores[2].patterns.some(pattern => pattern.id === 'human-win'));
+  assert.deepEqual(adjustments, [0, -340, 340, 0]);
+  assert.equal(emitted.find(event => event.type === 'round.win').details.result, result);
+  assert.equal(shown.mock.calls[0].arguments[5], result);
+});
+
 test('a bot robbery records seat zero, the actual fourth tile, and a genuine earlier meld', async t => {
   const game = fixtureTurn('open_mahjong_win_on_discard', 1);
   const [declarer, winner] = game.players;

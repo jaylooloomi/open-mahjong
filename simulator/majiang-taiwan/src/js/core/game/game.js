@@ -2,6 +2,7 @@ import { Player } from "../players/player.js";
 import { Ruleset } from "../scoring/ruleset.js";
 import { Wall } from "./wall/wall.js";
 import { createHandResult } from "./hand-result.js";
+import { chowTypes } from "../players/discard-rules.js";
 import { CLAIM } from "../../../config.js";
 import { modal } from "../../page/modal/modal.js";
 import { config } from "../../../config.js";
@@ -394,6 +395,7 @@ class Game {
     this.playDelay = (hand === config.PAUSE_ON_HAND && this.counter === config.PAUSE_ON_PLAY) ? 60 * 60 * 1000 : config.PLAY_INTERVAL;
     let player = players[currentPlayerId];
     let claimedWin = null;
+    let winningMeld = null;
     this.latestOwnDraw.delete(player);
     player.passedPungs?.clear();
     player.exposedKongSupplementWinBlocked = false;
@@ -427,10 +429,17 @@ class Game {
       if (claim.claimtype === CLAIM.KONG) {
         player.exposedKongSupplementWinBlocked = player.tilesNeeded().waiting;
       }
-      if (claim.claimtype === CLAIM.WIN) {
-        claimedWin = createHandResult(player, players, {
+      const directWin = claim.claimtype === CLAIM.WIN;
+      const completesMeld = (claim.claimtype === CLAIM.PUNG || chowTypes.includes(claim.claimtype)) &&
+        player.tilesNeeded().lookout[discard.getTileFace()]?.includes(`${CLAIM.WIN}s${claim.claimtype}`);
+      if (directWin || completesMeld) {
+        // A bot can accept a meld and recognize the completed hand afterward.
+        // Keep the original discard and rack before that winning set is locked.
+        const result = createHandResult(player, players, {
           tile: discard, from: discardpid, kind: 'discard', reason: 'normal', direction: config.TURN_DIRECTION,
         });
+        if (directWin) claimedWin = result;
+        else winningMeld = result;
       }
       let tiles = player.receiveDiscardForClaim(claim, discard);
       config.log(`${player.id} has [${player.getTileFaces()}], [${player.getLockedTileFaces()}]`);
@@ -457,7 +466,7 @@ class Game {
         this.announceTableAction('exposed-kong');
       } else if (claim.claimtype === CLAIM.PUNG) {
         this.announceTableAction('pung');
-      } else if ([CLAIM.CHOW1, CLAIM.CHOW2, CLAIM.CHOW3].includes(claim.claimtype)) {
+      } else if (chowTypes.includes(claim.claimtype)) {
         this.announceTableAction('chow');
       }
     }
@@ -474,10 +483,12 @@ class Game {
       discard = this.discard = await new Promise(resolve => player.getDiscard(wall.remaining, resolve));
 
       // Did anyone win?
-      if (!discard) return this.processWin(player, player.selfdraw ? false : discardpid, claimedWin);
+      if (!discard) return this.processWin(player, player.selfdraw ? false : discardpid,
+        claimedWin, player.selfdraw ? null : winningMeld);
 
       // no winner, but did this player declare/meld a kong?
       if (discard.exception === CLAIM.KONG) {
+        winningMeld = null;
         let kong = discard.kong;
         let melded = (kong.length === 1);
 
@@ -588,9 +599,9 @@ class Game {
    * was the last hand to be played and it resolved
    * in a way that would normally rotate the winds).
    */
-  async processWin(player, discardpid, claimedWin = null) {
+  async processWin(player, discardpid, claimedWin = null, winningMeld = null) {
     const drawn = discardpid === false ? this.latestOwnDraw.get(player) : null;
-    const result = claimedWin ?? createHandResult(player, this.players, {
+    const result = claimedWin ?? winningMeld ?? createHandResult(player, this.players, {
       ...drawn, from: discardpid, kind: discardpid === false ? 'self-draw' : 'unknown', direction: config.TURN_DIRECTION,
     });
     let hand = this.hand;
@@ -614,7 +625,8 @@ class Game {
     const opening = {
       dealerOpeningWin: openingSelfDraw && player.wind === 0,
       firstOwnDraw: openingSelfDraw && player.wind !== 0,
-      fromFirstDiscard: result.source.kind === 'discard' && players[result.source.seat]?.discardCount === 1,
+      // Keep the existing opening award tied to declaring a win on the discard.
+      fromFirstDiscard: !winningMeld && result.source.kind === 'discard' && players[result.source.seat]?.discardCount === 1,
       earlyReady: player.declaredReady ? player.earlyReady : undefined,
       passedLegalWinSinceReady: Boolean(player.passedLegalWinSinceReady),
     };
