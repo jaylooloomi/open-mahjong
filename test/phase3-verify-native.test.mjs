@@ -134,6 +134,37 @@ test('verifies the exact practice discard guard inside its unchanged whole scree
   assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
 });
 
+test('recomputes the native control guard from the visible active seat and central button', () => {
+  const evidence = fixture();
+  const request = evidence.nativeRows.find(row => row.type === 'action-intent' && row.intent.control === 'pass').intent;
+  const outcome = evidence.nativeRows.find(row => row.type === 'action-outcome' && row.action.control === 'pass');
+  const { frame, action } = outcome;
+  const rgb = Buffer.alloc(784 * 784 * 3, 42);
+  for (let y = 691; y < 749; y++) {
+    for (let x = 699; x < 747; x++) rgb.set([20, 50, 180], (y * 784 + x) * 3);
+  }
+  const ppm = Buffer.concat([Buffer.from('P6\n784 784\n255\n'), rgb]);
+  evidence.images.set(frame.image, ppm);
+  frame.sha256 = sha(ppm, 'hex');
+  frame.board = [0, 0, 784, 784];
+  Object.assign(frame.source, { width: 784, height: 784 });
+  request.window.region.width = request.window.region.height = 784;
+  request.bounds = [487, 661, 1, 1];
+  request.clientPoint = { x: 487, y: 661 };
+  request.screenPoint = action.screenPoint = { x: 387, y: 761 };
+  request.rgbSha256Base64 = sha(rgb, 'base64');
+  const guardHash = createHash('sha256').update(Buffer.alloc(667 * 784 * 3, 42))
+    .update(Buffer.alloc(20 * 25 * 3, Buffer.from([20, 50, 180]))).digest('base64');
+  request.pixelGuard = { kind: 'practice-control-rectangles', regions: [[0, 0, 667, 784], [714, 710, 20, 25]], rgbSha256Base64: guardHash };
+  action.pixelGuardRgbSha256Base64 = guardHash;
+  evidence.tableRows.find(row => row.type === 'ui.click' && row.details.label === '過').details.boardPoint = [487, 661];
+  evidence.tableRows.find(row => row.type === 'ui.click' && row.details.label === '過').details.boardSize = [784, 784];
+  const result = verifyNativePractice(evidence);
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  request.pixelGuard.regions[0][2]--;
+  assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+});
+
 test('declines headless, observation-only, and unreconciled native evidence', () => {
   for (const source of ['headless-practice-screenshots', 'windows-physical-practice-observation']) {
     const evidence = fixture();

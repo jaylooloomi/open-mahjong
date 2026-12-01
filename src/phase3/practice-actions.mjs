@@ -55,7 +55,7 @@ export function createPracticeActionRunner(source, { now = () => performance.now
       if (now() >= deadlineAtMs) return null;
       const stepId = `${intent.roundId}/step-${++step}`;
       const payload = { runId: intent.runId, matchId: intent.matchId, roundId: intent.roundId, turnId: intent.turnId,
-        stepId, bounds: intent.bounds, deadlineAtMs };
+        stepId, bounds: intent.bounds, deadlineAtMs, ...(intent.guardRegions && { guardRegions: intent.guardRegions }) };
       const epoch = version;
       inProgress = true;
       candidate = null;
@@ -63,8 +63,7 @@ export function createPracticeActionRunner(source, { now = () => performance.now
         await onIntent?.({ frame, screen, action: intent.action, stepId, bounds: intent.bounds });
         if (!enabled || version !== epoch) return { performed: false, reason: 'practice-cancelled' };
         const action = control ? await source.clickControl(frame, { ...payload, control })
-          : await source.click(frame, { ...payload, tile: intent.tile, clickMode: 'window',
-            ...(intent.guardRegions && { guardRegions: intent.guardRegions }) });
+          : await source.click(frame, { ...payload, tile: intent.tile, clickMode: 'window' });
         if (action.performed || action.inputStatus === 'unconfirmed') {
           pending = { screen, frameIndex: frame.frameIndex, geometry: frame.geometry.version,
             uncertain: action.inputStatus === 'unconfirmed' };

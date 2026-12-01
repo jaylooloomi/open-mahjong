@@ -6,12 +6,14 @@ import { pickWindowsNativeSlot } from '../phase2/windows-live.mjs';
 import { createWindowsWindowSource, isWindowsCaptureRegion } from '../phase2/windows-source.mjs';
 import { listWindowsTargets } from '../phase2/windows-target-selection.mjs';
 import { createPracticeActionRunner } from './practice-actions.mjs';
+import { readPracticeActiveSeat } from './practice-board.mjs';
 import { createPracticeObservationReader } from './practice-observation.mjs';
-import { practiceDiscardGuardRegions } from './practice-pixel-guard.mjs';
+import { practiceControlGuardRegions, practiceDiscardGuardRegions } from './practice-pixel-guard.mjs';
 import { locateSimulatorBoard } from './simulator-controls.mjs';
 
 const menuAction = { menu: 'play', start: 'start', settlement: 'next-round' };
 const responses = new Set(['claim', 'variants', 'win-choice']);
+const staticControls = new Set(['play', 'start']);
 
 function defaultControl(view) {
   const enabled = view.controls.filter(control => control.state === 'enabled' && control.clickPoint);
@@ -99,11 +101,14 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
         const selection = plan ? plan.control : selectControl(view);
         const control = view.controls.includes(selection) && selection.state === 'enabled' ? selection : null;
         const point = control?.clickPoint;
+        const controlGuard = point && !staticControls.has(control.action) && view.board
+          ? practiceControlGuardRegions(view.board, [control.bounds.x, control.bounds.y, control.bounds.width, control.bounds.height],
+            readPracticeActiveSeat({ width: frame.width, height: frame.height, rgb: frame.data }, view.board)) : null;
         const slot = plan?.discardTile ? selectExerciseSlot(table, decision, plan.discardTile)
           : !plan || plan.allowDiscard ? pickWindowsNativeSlot(table, decision) : null;
         const scope = { runId, matchId, roundId: table.roundId ?? 'opening', turnId: table.turnId ?? 'control' };
         const intent = point ? { ...scope, action: control.action, bounds: [point.x, point.y, 1, 1],
-          deadlineAtMs: screenState.seenAtMs + 5000 }
+          deadlineAtMs: screenState.seenAtMs + 5000, guardRegions: controlGuard ?? undefined }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
             deadlineAtMs: deadline, guardRegions: practiceDiscardGuardRegions(view.board, slot.bounds) ?? undefined } : null;
         const action = await input.tick(frame, screen, intent);

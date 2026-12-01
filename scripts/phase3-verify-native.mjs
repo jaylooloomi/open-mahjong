@@ -3,7 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { practiceDiscardGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
+import { readPracticeActiveSeat } from '../src/phase3/practice-board.mjs';
+import { practiceControlGuardRegions, practiceDiscardGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
 import { parseNdjson } from './verify-local-table-log.mjs';
 
 const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
@@ -69,8 +70,14 @@ function validFrame(record, intent, action, images) {
   if (!bytes.subarray(0, header.length).equals(header) || rgb.length !== geometry.width * geometry.height * 3 ||
       createHash('sha256').update(rgb).digest('base64') !== intent.rgbSha256Base64) return false;
   if (intent.pixelGuard === undefined) return action.pixelGuardRgbSha256Base64 === undefined;
-  const expectedRegions = practiceDiscardGuardRegions({ x: boardX, y: boardY, width: boardWidth, height: boardHeight }, intent.bounds);
-  if (intent.control !== undefined || !expectedRegions || intent.pixelGuard?.kind !== 'practice-discard-rectangles' ||
+  const board = { x: boardX, y: boardY, width: boardWidth, height: boardHeight };
+  const isControl = intent.control !== undefined;
+  const kind = isControl ? 'practice-control-rectangles' : 'practice-discard-rectangles';
+  if (['open-table', 'start'].includes(intent.control)) return false;
+  const expectedRegions = isControl ? practiceControlGuardRegions(board, intent.bounds,
+    readPracticeActiveSeat({ width: geometry.width, height: geometry.height, rgb }, board))
+    : practiceDiscardGuardRegions(board, intent.bounds);
+  if (!expectedRegions || intent.pixelGuard?.kind !== kind ||
       !isDeepStrictEqual(expectedRegions, intent.pixelGuard.regions)) return false;
   const guarded = createHash('sha256');
   for (const [left, top, w, h] of expectedRegions) {
