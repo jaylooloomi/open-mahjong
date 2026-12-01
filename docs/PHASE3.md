@@ -142,6 +142,7 @@
 2. 執行 `npm run phase3:window -- --board-display`。終端會顯示本次的 `boardDisplay` 網址和紀錄目錄。開啟該網址看候選比較、各家的等牌組和即時事件，將牌桌留在前景可維持 Windows 擷取。若無法自動定位，透過 `--handle`、`--pid` 和 `--region` 選定本機練習桌，詳細參數可用 `--help` 查詢。
 3. 浮窗預設為「貼牌桌」，同一份分析也可切到「側邊板」。預設由你出牌。受控練習桌可用 `--allow-auto` 加上已通過的 `--gate-report` 啟用開關，再手動開啟自動點牌。送出操作後，工具以後續可見畫面確認結果。牌河沒有辨識到該次捨牌時，會核對前後兩個連續影格的手牌變化。
 4. 用 `node scripts/render-phase3-board-replay.mjs --run <擷取目錄> --output <新的輸出目錄>` 匯出手機版 MP4 及逐幀時間對照。匯出需要 FFmpeg、ffprobe 與本機 Chromium。擷取目錄內含原始影格、`frames.ndjson` 和 `display.ndjson`。
+5. 用 `npm run accept:phase3:board-display -- --help` 取得完整驗收的參數。指定同一次實測的擷取資料、獨立牌桌日誌、游標紀錄與影片，再指定版面切換和 Windows 標註的實測證據。完整驗收會重跑兩套測試並輸出 `summary.json`。Windows 原始影格及日誌留在本機。
 
 ### 待辦與對應的自動驗收
 
