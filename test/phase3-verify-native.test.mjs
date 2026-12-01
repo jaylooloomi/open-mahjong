@@ -8,7 +8,7 @@ const wallTime = 1765000000000;
 const iso = milliseconds => new Date(milliseconds).toISOString();
 const sha = (data, encoding) => createHash('sha256').update(data).digest(encoding);
 
-function fixture({ draw = false } = {}) {
+function fixture({ draw = false, nextRound = true } = {}) {
   const tableRows = [];
   const nativeRows = [{ type: 'native.start', source: 'windows-physical-practice', at: iso(wallTime) }];
   const images = new Map();
@@ -21,38 +21,61 @@ function fixture({ draw = false } = {}) {
     tableRows.push(row);
     return row;
   }
+  function picture() {
+    const source = { width: 64, height: 64, version: 'fixture-client', foreground: true, processId: 12, left: -100, top: 100 };
+    const rgb = Buffer.alloc(64 * 64 * 3, frameIndex);
+    const image = `frames/${frameIndex}.ppm`;
+    const ppm = Buffer.concat([Buffer.from('P6\n64 64\n255\n'), rgb]);
+    images.set(image, ppm);
+    return { rgb, frame: { index: frameIndex, source, board: [4, 8, 40, 40], image, sha256: sha(ppm, 'hex') } };
+  }
+  function visibleSettlement(outcome, winner) {
+    frameIndex++;
+    timestamp = Math.max(timestamp, Date.parse(nativeRows.at(-1).at) + 1);
+    const { frame } = picture();
+    const roundId = `round-${round}`;
+    const source = { frameIndex };
+    nativeRows.push({ type: 'frame', at: iso(timestamp++), frame, view: { family: 'settlement' }, events: [
+      { type: 'settlement', roundId, source, settlement: { outcome } },
+      { type: 'table', roundId, source, state: { observation: 'settlement', settlement: { outcome, winner } } },
+    ] });
+  }
   function input(control, label, details = {}, settlement = null) {
+    if (!control) table('ui.state', { wait: 'your-discard', activeSeat: '0', discardable: 2,
+      discardSlots: [{ slot: details.slot, face: Number(details.face) }, { slot: details.slot + 1, face: 16 }] });
     timestamp += 1000;
     frameIndex += 2;
     const bounds = [6, 12, 6, 8];
     const clientPoint = { x: 9, y: 16 };
     const screenPoint = { x: -91, y: 116 };
     const region = { x: 7, y: 9, width: 64, height: 64 };
-    const source = { width: 64, height: 64, version: 'fixture-client', foreground: true, processId: 12, left: -100, top: 100 };
+    const { rgb, frame } = picture();
+    const { source } = frame;
     const roundId = round === null ? 'opening' : `round-${round}`;
     const turnId = !control ? `${roundId}/turn-1` : 'control';
     const identity = { runId: 'fixture', matchId: 'test-match', roundId, turnId,
       stepId: `step-${frameIndex}`, intentId: `intent-${frameIndex}`, frameIndex, clickMode: 'window',
       ...(control ? { control } : { tile: '2m' }) };
-    const rgb = Buffer.alloc(64 * 64 * 3, frameIndex);
-    const image = `frames/${frameIndex}.ppm`;
-    const ppm = Buffer.concat([Buffer.from('P6\n64 64\n255\n'), rgb]);
-    images.set(image, ppm);
     nativeRows.push({ type: 'action-intent', at: iso(timestamp - 3), intent: {
       ...identity, bounds, clientPoint, screenPoint, window: { handle: 83, processId: 12, region, geometryVersion: source.version },
       untilTickMs: 78500, rgbSha256Base64: sha(rgb, 'base64'),
     } });
     const click = table('ui.click', { label, trusted: true, boardPoint: [2.5, 4], boardSize: [20, 20], ...details });
-    const frame = { index: frameIndex, source, board: [4, 8, 40, 40], image, sha256: sha(ppm, 'hex') };
     const events = [];
     let decision = null;
     if (settlement) events.push({ type: 'table', roundId, state: { observation: 'settlement', settlement: { outcome: settlement } } });
     if (!control) {
       const slot = `web-tile-${details.slot + 1}`;
-      events.push({ type: 'table', roundId, turnId, source: { frameIndex },
-        turn: { activeSeat: 'bottom', canDiscard: true, candidateSlots: [{ id: slot, tile: identity.tile, bounds }] } });
+      const alternate = `web-tile-${details.slot + 2}`;
+      const timeMs = timestamp - wallTime;
+      events.push({ type: 'table', roundId, turnId, source: { frameIndex, timeMs }, availableAtMs: timeMs + 1,
+        state: { observation: 'table' }, turn: { activeSeat: 'bottom', canDiscard: true, deadlineAtMs: timeMs + 5000,
+          candidateSlots: [{ id: slot, tile: identity.tile, bounds }, { id: alternate, tile: '8m', bounds: [12, 12, 6, 8] }] } });
       decision = { roundId, turnId, runId: identity.runId, matchId: identity.matchId, sourceFrameIndex: frameIndex,
-        geometryVersion: source.version, recommendedSlotId: slot, candidates: [{ slotId: slot, tile: identity.tile, legal: 'valid' }] };
+        sourceTimeMs: timeMs, basedOnAvailableAtMs: timeMs + 1, computedAtMs: timeMs + 2,
+        geometryVersion: source.version, recommendedSlotId: slot, recommendations: { balanced: null, attack: slot, defense: alternate },
+        candidates: [{ slotId: slot, tile: identity.tile, legal: 'valid', reasons: ['Scored tile'] },
+          { slotId: alternate, tile: '8m', legal: 'valid', reasons: ['Scored tile'] }] };
     }
     nativeRows.push({ type: 'frame', at: iso(timestamp + 2), frame, events, decision });
     nativeRows.push({ type: 'action-outcome', at: iso(timestamp + 3), frame, action: { ...identity, performed: true, inputStatus: 'sent', tickMs: 78450,
@@ -80,21 +103,25 @@ function fixture({ draw = false } = {}) {
     table('round.win', { winner: 1, from: null, result: { winningTile: 5 } });
     table('round.score', { adjustments: [-100, 300, -100, -100] });
   }
-  input('next-round', '打下一局', {}, draw ? 'draw' : 'win');
-  round = 2;
-  turn = null;
-  table('round.start', { dealerWind: 1 });
-  input('start', '開始');
-  turn = 1;
-  table('turn.start', { seat: 0 });
-  table('discard.wait', { seat: 0 });
-  input(null, undefined, { face: '10', slot: 3, selectable: true, wait: 'your-discard' });
-  table('discard', { seat: 0, face: 10 });
-  table('round.draw', { remaining: 0 });
+  visibleSettlement(draw ? 'draw' : 'win', draw ? null : 'right');
+  if (nextRound) {
+    input('next-round', '打下一局', {}, draw ? 'draw' : 'win');
+    round = 2;
+    turn = null;
+    table('round.start', { dealerWind: 1 });
+    input('start', '開始');
+    turn = 1;
+    table('turn.start', { seat: 0 });
+    table('discard.wait', { seat: 0 });
+    input(null, undefined, { face: '10', slot: 3, selectable: true, wait: 'your-discard' });
+    table('discard', { seat: 0, face: 10 });
+    table('round.draw', { remaining: 0 });
+    visibleSettlement('draw', null);
+  }
   nativeRows.push({ type: 'native.end', at: iso(timestamp + 100) });
   const cursorSamples = Array.from({ length: Math.ceil((timestamp - wallTime) / 50) + 10 },
     (_, index) => ({ t: wallTime + index * 50, m: false }));
-  return { tableRows, nativeRows, images, cursorSamples, minimumRounds: 1, requireNextRound: true, ourDiscardClick };
+  return { tableRows, nativeRows, images, cursorSamples, minimumRounds: 1, requireNextRound: nextRound, ourDiscardClick };
 }
 
 for (const draw of [false, true]) test(`verifies native opening, play, cursor, ${draw ? 'draw' : 'win'}, and next-round click`, () => {
@@ -103,6 +130,7 @@ for (const draw of [false, true]) test(`verifies native opening, play, cursor, $
   assert.equal(result.seed, 11427);
   assert.deepEqual(result.steps.map(row => row.kind), ['open-table', 'start', 'discard', 'pass', 'next-round', 'start', 'discard']);
   assert.deepEqual(result.rounds.map(row => row.kind), [draw ? 'draw' : 'win', 'draw']);
+  assert.deepEqual(result.settlements.map(row => row.roundId), ['round-1', 'round-2']);
   assert.deepEqual(result.transitions.map(({ from, to, firstTurn }) => [from, to, firstTurn]),
     [['round-1', 'round-2', 'round-2/turn-1']]);
   assert.ok(result.cursor.every(row => row.status === 'stationary'));
@@ -137,6 +165,8 @@ test('verifies the exact practice discard guard inside its unchanged whole scree
   Object.assign(frame.source, { width: 784, height: 784 });
   request.window.region.width = request.window.region.height = 784;
   request.bounds = [149, 711, 27, 38];
+  evidence.nativeRows.find(row => row.type === 'frame' && row.frame.index === frame.index)
+    .events[0].turn.candidateSlots[0].bounds = request.bounds;
   request.clientPoint = { x: 162, y: 730 };
   request.screenPoint = action.screenPoint = { x: 62, y: 830 };
   request.rgbSha256Base64 = sha(rgb, 'base64');
@@ -273,7 +303,7 @@ test('requires visible settlement and fresh first-turn native advice for a cross
   const staleRound = fixture();
   captureForNewRound(staleRound).events[0].roundId = 'round-1';
   assert.match(verifyNativePractice(staleRound).errors.join('\n'), /fresh, eligible advice/u);
-  assert.equal(verifyNativePractice({ ...staleRound, requireNextRound: false }).passed, true);
+  assert.match(verifyNativePractice({ ...staleRound, requireNextRound: false }).errors.join('\n'), /fresh, eligible advice/u);
 
   const staleFrame = fixture();
   captureForNewRound(staleFrame).decision.sourceFrameIndex--;
@@ -290,4 +320,30 @@ test('requires visible settlement and fresh first-turn native advice for a cross
   const hiddenSettlement = fixture();
   hiddenSettlement.nativeRows.find(row => row.events?.[0]?.state?.settlement).events = [];
   assert.match(verifyNativePractice(hiddenSettlement).errors.join('\n'), /matching visible settlement/u);
+});
+
+test('requires complete same-frame decisions and a hash-backed visible result without an advance', () => {
+  const findDecision = evidence => evidence.nativeRows.find(row => row.decision);
+  const findSettlement = evidence => evidence.nativeRows.find(row => row.view?.family === 'settlement');
+  const scenario = () => fixture({ nextRound: false });
+  const single = verifyNativePractice(scenario());
+  assert.equal(single.passed, true, JSON.stringify(single.errors));
+  assert.deepEqual(single.settlements.map(row => row.roundId), ['round-1']);
+  assert.deepEqual(single.transitions, []);
+
+  const omitted = scenario();
+  findDecision(omitted).decision.candidates.pop();
+  assert.match(verifyNativePractice(omitted).errors.join('\n'), /independent legal slots/u);
+  const wrongTile = scenario();
+  findDecision(wrongTile).decision.candidates[1].tile = '7m';
+  assert.match(verifyNativePractice(wrongTile).errors.join('\n'), /independent legal slots/u);
+  const wrongTiming = scenario();
+  findDecision(wrongTiming).decision.computedAtMs = findDecision(wrongTiming).events[0].turn.deadlineAtMs;
+  assert.match(verifyNativePractice(wrongTiming).errors.join('\n'), /independent legal slots/u);
+  const missingImage = scenario();
+  missingImage.images.delete(findSettlement(missingImage).frame.image);
+  assert.match(verifyNativePractice(missingImage).errors.join('\n'), /no matching visible settlement capture/u);
+  const wrongWinner = scenario();
+  findSettlement(wrongWinner).events[1].state.settlement.winner = 'top';
+  assert.match(verifyNativePractice(wrongWinner).errors.join('\n'), /no matching visible settlement capture/u);
 });

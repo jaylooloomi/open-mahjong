@@ -9,6 +9,7 @@ import { parseNdjson } from './verify-local-table-log.mjs';
 
 const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
   .concat([...'ESWNFCP']);
+const seatNames = ['bottom', 'right', 'top', 'left'];
 const controlLabels = {
   'open-table': ['我要打麻將！'], start: ['開始'], pass: ['過', '不，我還能更大...'],
   chi: ['吃'], peng: ['碰'], kong: ['槓'], hu: ['胡', '胡了！'], ting: ['聽牌'],
@@ -39,6 +40,16 @@ const sameTurn = (a, b) => a.round === b.round && a.turn === b.turn;
 const isImagePath = value => typeof value === 'string' && /^frames\/\d+\.ppm$/u.test(value);
 const tileFromLog = value => tileFaces[typeof value === 'string' && /^\d+$/u.test(value) ? Number(value) : value];
 
+function framePixels(frame, images) {
+  const { width, height } = frame?.source ?? {};
+  if (![width, height].every(side => integer(side) && side > 0) || !isImagePath(frame.image)) return null;
+  const bytes = images.get(frame.image);
+  if (!Buffer.isBuffer(bytes) || createHash('sha256').update(bytes).digest('hex') !== frame.sha256) return null;
+  const header = Buffer.from(`P6\n${width} ${height}\n255\n`);
+  const rgb = bytes.subarray(header.length);
+  return bytes.subarray(0, header.length).equals(header) && rgb.length === width * height * 3 ? rgb : null;
+}
+
 function validFrame(record, intent, action, images) {
   const { frame } = record;
   const region = intent.window?.region;
@@ -63,12 +74,8 @@ function validFrame(record, intent, action, images) {
       !samePoint(intent.clientPoint, clientX, clientY) || !samePoint(intent.screenPoint, screenX, screenY) ||
       !samePoint(action.screenPoint, screenX, screenY)) return false;
 
-  const bytes = images.get(frame.image);
-  if (!Buffer.isBuffer(bytes) || createHash('sha256').update(bytes).digest('hex') !== frame.sha256) return false;
-  const header = Buffer.from(`P6\n${geometry.width} ${geometry.height}\n255\n`);
-  const rgb = bytes.subarray(header.length);
-  if (!bytes.subarray(0, header.length).equals(header) || rgb.length !== geometry.width * geometry.height * 3 ||
-      createHash('sha256').update(rgb).digest('base64') !== intent.rgbSha256Base64) return false;
+  const rgb = framePixels(frame, images);
+  if (!rgb || createHash('sha256').update(rgb).digest('base64') !== intent.rgbSha256Base64) return false;
   if (intent.pixelGuard === undefined) return action.pixelGuardRgbSha256Base64 === undefined;
   const board = { x: boardX, y: boardY, width: boardWidth, height: boardHeight };
   const isControl = intent.control !== undefined;
@@ -198,6 +205,47 @@ function clickMatches(entry, row) {
     detail.slot >= 0 && detail.slot < 17 && tileFromLog(detail.face) === tile;
   if (control === 'chi-option') return nonempty(detail.label) && !knownButtonLabels.has(detail.label);
   return controlLabels[control]?.includes(detail.label);
+}
+
+function sameFrameAdvice(entry, click, preceding, expectedRoundId) {
+  const { intent, frame, capture } = entry;
+  const current = capture?.events?.findLast(event => event?.type === 'table');
+  const advice = capture?.decision;
+  const turnId = intent.turnId;
+  const turn = current?.turn;
+  if (!expectedRoundId || intent.roundId !== expectedRoundId || !turnId.startsWith(`${expectedRoundId}/turn-`) ||
+      !/^[1-9]\d*$/u.test(turnId.slice(`${expectedRoundId}/turn-`.length)) || current?.roundId !== expectedRoundId ||
+      current.turnId !== turnId || current.source?.frameIndex !== frame.index || current.state?.observation !== 'table' ||
+      turn?.activeSeat !== 'bottom' || turn.canDiscard !== true || !Array.isArray(turn.candidateSlots) ||
+      advice?.roundId !== expectedRoundId || advice.turnId !== turnId || advice.sourceFrameIndex !== frame.index ||
+      advice.runId !== intent.runId || advice.matchId !== intent.matchId || advice.geometryVersion !== frame.source.version ||
+      advice.sourceTimeMs !== current.source.timeMs || advice.basedOnAvailableAtMs !== current.availableAtMs ||
+      ![advice.computedAtMs, current.availableAtMs, turn.deadlineAtMs].every(Number.isFinite) ||
+      advice.computedAtMs < current.availableAtMs || advice.computedAtMs >= turn.deadlineAtMs ||
+      !Array.isArray(advice.candidates)) return false;
+
+  const independent = preceding.findLast(row => row.type === 'ui.state' && sameTurn(row, click))?.details;
+  const slots = independent?.discardSlots;
+  if (independent?.wait !== 'your-discard' || String(independent.activeSeat) !== '0' || !Array.isArray(slots) ||
+      slots.length !== independent.discardable || slots.length !== turn.candidateSlots.length ||
+      slots.length !== advice.candidates.length || slots.length < 1 || slots.length > 17) return false;
+
+  const expected = new Map();
+  for (const slot of slots) {
+    const tile = tileFromLog(slot?.face);
+    if (!integer(slot?.slot) || slot.slot < 0 || slot.slot >= 17 || !tile || expected.has(`web-tile-${slot.slot + 1}`)) return false;
+    expected.set(`web-tile-${slot.slot + 1}`, tile);
+  }
+  const selectedId = `web-tile-${click.details.slot + 1}`;
+  const visual = new Map(turn.candidateSlots.map(slot => [slot?.id, slot]));
+  const presented = new Map(advice.candidates.map(candidate => [candidate?.slotId, candidate]));
+  if (advice.recommendedSlotId !== selectedId || expected.get(selectedId) !== intent.tile ||
+      !isDeepStrictEqual(visual.get(selectedId)?.bounds, intent.bounds)) return false;
+  if (!['balanced', 'attack', 'defense'].every(name => advice.recommendations?.[name] === null ||
+      expected.has(advice.recommendations?.[name]))) return false;
+  return [...expected].every(([id, tile]) => visual.get(id)?.tile === tile && rectangle(visual.get(id).bounds) &&
+    presented.get(id)?.tile === tile && presented.get(id).legal === 'valid' &&
+    Array.isArray(presented.get(id).reasons) && presented.get(id).reasons.some(nonempty));
 }
 
 function chowClaimForLabel(label, face) {
@@ -366,8 +414,34 @@ function inspectRounds(rows, proofs, minimumRounds, requireNextRound, errors) {
   return completed.map(round => ({ round: round.round, startSeq: round.first, ...round.settlement }));
 }
 
-function verifyRoundTransitions(tableRows, proofs, sent, completed, errors) {
-  const tableOpenings = tableRows.filter(row => row.type === 'round.start');
+function verifyVisibleSettlements(tableRows, tableOpenings, nativeRows, sent, images, completed, errors) {
+  const witness = [];
+  const window = sent[0]?.intent.window;
+  for (const round of completed) {
+    const ordinal = tableOpenings.findIndex(opening => opening.seq === round.startSeq) + 1;
+    const roundId = `round-${ordinal}`;
+    const resultAt = atMs(tableRows[round.seq - 1].at);
+    const nextAt = atMs(tableOpenings[ordinal]?.at);
+    const capture = nativeRows.find(row => {
+      const at = atMs(row?.at);
+      const source = row?.frame?.source;
+      if (row?.type !== 'frame' || at < resultAt || Number.isFinite(nextAt) && at >= nextAt ||
+          row.view?.family !== 'settlement' || !source?.foreground || source.processId !== window?.processId ||
+          !rectangle(row.frame.board) || !Array.isArray(row.events)) return false;
+      const state = row.events.findLast(event => event?.type === 'table' && event.roundId === roundId &&
+        event.source?.frameIndex === row.frame.index)?.state;
+      const result = row.events.find(event => event?.type === 'settlement' && event.roundId === roundId &&
+        event.source?.frameIndex === row.frame.index)?.settlement;
+      return state?.observation === 'settlement' && state.settlement?.outcome === round.kind && result?.outcome === round.kind &&
+        state.settlement.winner === (round.kind === 'win' ? seatNames[round.winner] : null) && framePixels(row.frame, images);
+    });
+    if (!capture) errors.push(`Round ${round.round}: engine result has no matching visible settlement capture.`);
+    else witness.push({ round: round.round, roundId, frameIndex: capture.frame.index, image: capture.frame.image, effectSeq: round.seq });
+  }
+  return witness;
+}
+
+function verifyRoundTransitions(tableOpenings, proofs, sent, completed, verifiedDiscards, errors) {
   const nativeSteps = new Map(sent.map(step => [step.intent.intentId, step]));
   const transitions = [];
   for (const advance of proofs.filter(proof => proof.kind === 'next-round')) {
@@ -392,21 +466,9 @@ function verifyRoundTransitions(tableRows, proofs, sent, completed, errors) {
       continue;
     }
 
-    const { intent, frame, capture } = nativeSteps.get(firstDiscard.intentId);
-    const current = capture?.events?.find(event => event?.type === 'table');
-    const advice = capture?.decision;
+    const { intent, frame } = nativeSteps.get(firstDiscard.intentId);
     const expectedTurn = `${nextId}/turn-1`;
-    const slot = `web-tile-${tableRows[firstDiscard.clickSeq - 1].details.slot + 1}`;
-    if (intent.roundId !== nextId || intent.turnId !== expectedTurn || current?.roundId !== nextId ||
-        current.turnId !== expectedTurn || current.source?.frameIndex !== frame.index ||
-        current.turn?.activeSeat !== 'bottom' || current.turn.canDiscard !== true ||
-        !Array.isArray(current.turn.candidateSlots) ||
-        !current.turn.candidateSlots.some(candidate => candidate?.id === slot && candidate.tile === intent.tile &&
-          isDeepStrictEqual(candidate.bounds, intent.bounds)) ||
-        advice?.roundId !== nextId || advice.turnId !== expectedTurn || advice.sourceFrameIndex !== frame.index ||
-        advice.runId !== intent.runId || advice.matchId !== intent.matchId || advice.geometryVersion !== frame.source.version ||
-        advice.recommendedSlotId !== slot || !Array.isArray(advice.candidates) ||
-        !advice.candidates.some(candidate => candidate?.slotId === slot && candidate.tile === intent.tile && candidate.legal === 'valid')) {
+    if (intent.turnId !== expectedTurn || !verifiedDiscards.has(firstDiscard.intentId)) {
       errors.push(`Round ${newRound}: first native discard lacks fresh, eligible advice under the new round ID.`);
       continue;
     }
@@ -458,8 +520,12 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
       errors.push(`Table row ${row.seq}: browser error or competing automation (${row.type}).`);
   }
   const { sent, refused } = inspectNativeRows(nativeRows, images, errors);
+  const tableOpenings = tableRows.filter(row => row.type === 'round.start');
+  const nativeRoundIds = new Map(tableOpenings.map((opening, index) => [opening.round, `round-${index + 1}`]));
+  const strictRounds = practiceMode === 'autonomous' && (minimumRounds > 0 || requireNextRound);
   const clicks = tableRows.filter(row => row.type === 'ui.click');
   const counted = new Set();
+  const verifiedDiscards = new Set();
   const proofs = [];
   const cursorWindows = [];
   let previousSeq = 0;
@@ -483,6 +549,10 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
       continue;
     }
     const intent = entry.intent;
+    if (strictRounds && !intent.control) {
+      if (sameFrameAdvice(entry, click, preceding, nativeRoundIds.get(click.round))) verifiedDiscards.add(intent.intentId);
+      else errors.push(`Native step ${stepId}: discard lacks complete, fresh, eligible advice for the independent legal slots.`);
+    }
     proofs.push({ stepId, intentId: intent.intentId, kind: intent.control ?? 'discard', tile: intent.tile ?? null,
       round: click.round, turn: click.turn, frameIndex: entry.frame.index, clickSeq: click.seq, effectSeq: effect.seq,
       effectType: effect.type });
@@ -492,10 +562,11 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
   if (!proofs.length) errors.push('No verified native practice action.');
   if (minimumRounds > 0 && !proofs.some(proof => proof.kind === 'discard')) errors.push('No verified native discard.');
   const rounds = inspectRounds(tableRows, proofs, minimumRounds, requireNextRound, errors);
-  const transitions = requireNextRound ? verifyRoundTransitions(tableRows, proofs, sent, rounds, errors) : [];
+  const settlements = strictRounds ? verifyVisibleSettlements(tableRows, tableOpenings, nativeRows, sent, images, rounds, errors) : [];
+  const transitions = requireNextRound ? verifyRoundTransitions(tableOpenings, proofs, sent, rounds, verifiedDiscards, errors) : [];
   const cursor = verifyCursor(cursorSamples, cursorWindows, errors);
   return { passed: errors.length === 0, session, seed, practiceMode, sent: sent.length, refused,
-    steps: proofs, rounds, transitions, cursor, errors };
+    steps: proofs, rounds, settlements, transitions, cursor, errors };
 }
 
 async function main() {

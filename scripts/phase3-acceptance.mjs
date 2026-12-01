@@ -58,7 +58,8 @@ async function verifyWindows(evidencePath, visualReport) {
   const missing = ['open-table', 'start', 'discard', 'chi', 'peng', 'kong', 'hu', 'pass', 'ting', 'chi-option', 'back', 'next-round']
     .filter(control => !controls.has(control));
   record(['P3-07'], valid && missing.length === 0 ? 'passed' : 'failed', reports, { missing });
-  const guards = await run('--test', ['test/windows-action-journal.test.mjs', 'test/phase3-practice-actions.test.mjs']);
+  const guards = await run('--test', ['test/windows-action-journal.test.mjs', 'test/windows-source.test.mjs',
+    'test/phase3-practice-actions.test.mjs', 'test/phase3-practice-control-exercise.test.mjs']);
   record(['P3-08'], valid && guards.passed ? 'passed' : 'failed', reports, guards.detail);
   const autonomous = trials.filter(trial => trial.minimumRounds > 0 && trial.verified?.practiceMode === 'autonomous' && trial.verified.rounds.length > 0);
   const complete = new Map(autonomous.map(trial => [trial.verified.session, trial]));
