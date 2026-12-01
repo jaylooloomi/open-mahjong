@@ -164,7 +164,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
             <table aria-label="全部實體候選牌位">
               <thead><tr>
                 <th scope="col">牌位</th><th scope="col">向聽</th><th scope="col">受入</th>
-                <th scope="col">放槍</th><th scope="col">下家</th><th scope="col">理由</th>
+                <th scope="col">放槍</th><th scope="col">下家</th><th scope="col" class="display-reason-heading">理由</th>
               </tr></thead>
               <tbody></tbody>
             </table>
@@ -309,7 +309,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     query('[data-candidate-count]').textContent = Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown;
     const recommendedIds = new Set(recommended.map(candidate => candidate.slotId));
     const orderedCandidates = [...recommended, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
-    const rows = orderedCandidates.map(candidate => {
+    const rows = orderedCandidates.flatMap(candidate => {
       const row = node('tr');
       if (candidate.slotId != null) row.dataset.slotId = String(candidate.slotId);
       row.dataset.recommended = String(recommendedIds.has(candidate.slotId));
@@ -322,10 +322,18 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       row.addEventListener('pointerenter', () => { if (!inspecting) showOwnWaits(candidate); });
       row.addEventListener('pointerleave', () => { if (!inspecting) showOwnWaits(selected); });
       heading.append(inspect);
+      const detail = reasons(candidate) || unknown;
       row.append(heading, node('td', numberLabel(candidate.offense?.shanten)), node('td', numberLabel(candidate.offense?.ukeire)),
         node('td', riskLabel(candidate.dealInRisk)), node('td', impactLabel(candidate.nextSeatImpact)),
-        node('td', reasons(candidate) || unknown, 'display-candidate-detail'));
-      return row;
+        node('td', detail, 'display-candidate-detail'));
+      if (readOnly) return [row];
+      const note = node('tr', undefined, 'display-candidate-note');
+      note.dataset.recommended = row.dataset.recommended;
+      const noteCell = node('td', detail);
+      noteCell.colSpan = 5;
+      noteCell.setAttribute('aria-label', '理由：' + detail);
+      note.append(noteCell);
+      return [row, note];
     });
     if (!rows.length) {
       const blank = node('td', '候選牌位未知');

@@ -25,6 +25,7 @@ function setupLayout() {
   const toolbar = document.createElement('div');
   root.querySelector('.display-controls').append(toolbar);
   const grid = root.querySelector('.display-layout');
+  const comparison = grid.querySelector('.display-comparison');
   grid.id = 'live-board-layout';
   grid.querySelector('.display-decision h2').textContent = '本巡出牌建議';
   const main = grid.querySelector('.display-board-column');
@@ -37,21 +38,22 @@ function setupLayout() {
   grid.dataset.liveLayout = '';
   grid.append(side);
 
-  function group(id, title, ...selectors) {
-    const component = document.createElement('div');
+  function panel(id, title, component) {
     component.dataset.layoutPanel = id;
     component.dataset.layoutTitle = title;
-    component.append(...selectors.map(selector => grid.querySelector(selector)));
     return component;
   }
-  main.append(group('board', '牌桌', '.display-preview', '.display-our-waits'));
-  const adviceTop = document.createElement('div');
-  adviceTop.className = 'display-advice-top';
-  adviceTop.append(grid.querySelector('.display-decision'), grid.querySelector('.display-comparison'));
-  const advice = group('advice', '本巡出牌建議', '.display-analysis');
-  advice.prepend(adviceTop);
-  middle.append(advice);
-  side.append(group('events', '即時事件流', '.display-stream'));
+  const board = document.createElement('div');
+  board.append(grid.querySelector('.display-preview'), grid.querySelector('.display-our-waits'));
+  main.append(panel('board', '牌桌', board));
+  middle.append(panel('advice', '本巡出牌建議', grid.querySelector('.display-decision')),
+    panel('analysis', '四家分析', grid.querySelector('.display-analysis')));
+  side.append(panel('candidates', '全部候選牌位', comparison),
+    panel('events', '即時事件流', grid.querySelector('.display-stream')));
+
+  new ResizeObserver(() => {
+    grid.style.setProperty('--candidate-card-height', `${comparison.getBoundingClientRect().height}px`);
+  }).observe(comparison, { box: 'border-box' });
 
   async function loadLayout() {
     try {

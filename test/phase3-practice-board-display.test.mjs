@@ -200,7 +200,7 @@ test('saved layout stays local and survives a new board display URL and port', a
   const origin = new URL(panel.url).origin;
   const save = (value, from = origin) => fetch(panel.url + 'layout', { method: 'POST',
     headers: { Origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
-  const layout = { main: ['events'], middle: ['advice'], side: ['board'] };
+  const layout = { main: ['events', 'advice'], middle: ['candidates'], side: ['analysis', 'board'] };
 
   for (const asset of ['panel-layout.mjs', 'panel-layout.css']) {
     const response = await fetch(panel.url + asset);
@@ -209,7 +209,8 @@ test('saved layout stays local and survives a new board display URL and port', a
   }
   assert.equal(await (await fetch(panel.url + 'layout')).json(), null);
   assert.equal((await save(layout, 'http://127.0.0.1:1')).status, 404);
-  assert.equal((await save({ main: ['events'], middle: ['advice'], side: ['events'] })).status, 400);
+  assert.equal((await save({ ...layout, side: ['board', 'events'] })).status, 400);
+  assert.equal((await save({ main: ['events'], middle: ['advice'], side: ['board'] })).status, 400);
   assert.equal((await save('a'.repeat(300))).status, 413);
   assert.equal(await (await fetch(panel.url + 'layout')).json(), null);
   assert.deepEqual(await (await save(layout)).json(), layout);
@@ -220,11 +221,11 @@ test('saved layout stays local and survives a new board display URL and port', a
   assert.deepEqual(await (await fetch(relaunched.url + 'layout')).json(), layout);
   await writeFile(layoutFile, JSON.stringify({ main: ['board'], side: ['advice', 'events'] }));
   assert.deepEqual(await (await fetch(relaunched.url + 'layout')).json(), {
-    main: ['board'], middle: ['advice'], side: ['events'],
+    main: ['board'], middle: ['advice', 'analysis'], side: ['candidates', 'events'],
   });
-  await writeFile(layoutFile, JSON.stringify({ main: ['events', 'advice'], side: ['board'] }));
+  await writeFile(layoutFile, JSON.stringify({ main: ['events', 'advice'], middle: ['board'], side: [] }));
   assert.deepEqual(await (await fetch(relaunched.url + 'layout')).json(), {
-    main: ['events', 'advice'], middle: [], side: ['board'],
+    main: ['candidates', 'events', 'advice', 'analysis'], middle: ['board'], side: [],
   });
   await writeFile(layoutFile, '{');
   assert.equal(await (await fetch(relaunched.url + 'layout')).json(), null);

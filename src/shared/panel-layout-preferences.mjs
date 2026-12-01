@@ -14,10 +14,10 @@ export function panelLayoutPreferences(surface, directory = join(process.env.LOC
         if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
         throw error;
       }
-      return normalizePanelLayout(layout);
+      return normalizePanelLayout(layout, surface);
     },
     async write(layout) {
-      if (!validPanelLayout(layout)) throw new TypeError('Invalid panel layout');
+      if (!validPanelLayout(layout, surface)) throw new TypeError('Invalid panel layout');
       await mkdir(directory, { recursive: true });
       const temporary = join(directory, `${surface}-${randomUUID()}.tmp`);
       try {
@@ -31,12 +31,12 @@ export function panelLayoutPreferences(surface, directory = join(process.env.LOC
 }
 
 // The caller verifies the local origin and session path before accepting writes.
-export async function servePanelLayout(request, response, store) {
+export async function servePanelLayout(request, response, store, { surface = 'windows-dashboard' } = {}) {
   const send = (status, value) => response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
   }).end(JSON.stringify(value));
   if (request.method === 'GET') {
-    try { return send(200, await store.read()); }
+    try { return send(200, normalizePanelLayout(await store.read(), surface)); }
     catch { return send(503, null); }
   }
 
@@ -48,7 +48,7 @@ export async function servePanelLayout(request, response, store) {
       if (Buffer.byteLength(body) > 256) return send(413, null);
     }
     layout = JSON.parse(body);
-    if (!validPanelLayout(layout)) return send(400, null);
+    if (!validPanelLayout(layout, surface)) return send(400, null);
   } catch { return send(400, null); }
 
   try {

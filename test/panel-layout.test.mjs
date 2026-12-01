@@ -46,3 +46,26 @@ test('normalizing an already-current layout returns independent lane arrays', ()
   assert.deepEqual(normalized, original);
   for (const lane of Object.keys(original)) assert.notEqual(normalized[lane], original[lane]);
 });
+
+test('the practice board validates five independently placed panels without changing the Windows schema', () => {
+  const layout = { main: ['advice', 'events'], middle: ['candidates', 'board'], side: ['analysis'] };
+  assert.equal(validPanelLayout(layout, 'board-display'), true);
+  assert.equal(validPanelLayout(layout, 'windows-dashboard'), false);
+  assert.equal(normalizePanelLayout(layout, 'windows-dashboard'), null);
+  const normalized = normalizePanelLayout(layout, 'board-display');
+  assert.deepEqual(normalized, layout);
+  assert.notEqual(normalized.main, layout.main);
+  assert.equal(validPanelLayout({ ...layout, side: ['board'] }, 'board-display'), false);
+  assert.equal(normalizePanelLayout({ ...layout, side: ['board'] }, 'board-display'), null);
+});
+
+test('practice board migration splits old groups in their columns without disturbing custom order', () => {
+  const customized = { main: ['events', 'advice'], middle: [], side: ['board'] };
+  const expanded = { main: ['candidates', 'events', 'advice', 'analysis'], middle: [], side: ['board'] };
+  assert.equal(validPanelLayout(customized, 'board-display'), false);
+  assert.deepEqual(normalizePanelLayout(customized, 'board-display'), expanded);
+  assert.deepEqual(normalizePanelLayout({ main: customized.main, side: customized.side }, 'board-display'), expanded);
+  assert.deepEqual(normalizePanelLayout({ main: ['board'], side: ['advice', 'events'] }, 'board-display'),
+    { main: ['board'], middle: ['advice', 'analysis'], side: ['candidates', 'events'] });
+  assert.equal(normalizePanelLayout({ main: ['board'], middle: ['advice'], side: ['analysis'] }, 'board-display'), null);
+});

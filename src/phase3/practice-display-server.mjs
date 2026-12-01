@@ -91,7 +91,7 @@ export async function servePracticeDisplay({ port = 0, command, initial, layoutS
     if (key === 'layout' && (req.method === 'GET' || req.method === 'POST' && req.headers.origin === origin &&
         req.headers['content-type'] === 'application/json')) {
       for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
-      return servePanelLayout(req, res, layoutStore);
+      return servePanelLayout(req, res, layoutStore, { surface: 'board-display' });
     }
     if (req.method === 'GET') {
       const asset = Object.hasOwn(bundled, key) ? bundled[key] : null;

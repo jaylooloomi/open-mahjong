@@ -1,30 +1,45 @@
 const laneNames = ['main', 'middle', 'side'];
 const laneLabels = { main: '左欄', middle: '中欄', side: '右欄' };
-const panelNames = ['board', 'advice', 'events'];
+const windowsDashboard = 'windows-dashboard';
+const boardDisplay = 'board-display';
+const panelsBySurface = {
+  [windowsDashboard]: ['board', 'advice', 'events'],
+  [boardDisplay]: ['board', 'advice', 'analysis', 'candidates', 'events'],
+};
 const panelArrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const panelEditAttributes = ['tabindex', 'draggable', 'role', 'aria-label', 'aria-keyshortcuts'];
 
-function hasPanelsInLanes(value, names) {
+function hasPanelsInLanes(value, names, panelNames) {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== names.length ||
       !names.every(name => Object.hasOwn(value, name) && Array.isArray(value[name]))) return false;
   const all = names.flatMap(name => [...value[name]]);
   return all.length === panelNames.length && panelNames.every(name => all.includes(name));
 }
 
-export function validPanelLayout(value) {
-  return hasPanelsInLanes(value, laneNames);
+export function validPanelLayout(value, surface = windowsDashboard) {
+  return Object.hasOwn(panelsBySurface, surface) && hasPanelsInLanes(value, laneNames, panelsBySurface[surface]);
 }
 
 const copy = layout => ({ main: [...layout.main], middle: [...layout.middle], side: [...layout.side] });
 
-export function normalizePanelLayout(value) {
+function normalizeDashboardLayout(value) {
   if (validPanelLayout(value)) return copy(value);
-  if (!hasPanelsInLanes(value, ['main', 'side'])) return null;
+  if (!hasPanelsInLanes(value, ['main', 'side'], panelsBySurface[windowsDashboard])) return null;
   const { main, side } = value;
   if (main.length === 1 && main[0] === 'board' && side[0] === 'advice' && side[1] === 'events') {
     return { main: ['board'], middle: ['advice'], side: ['events'] };
   }
   return { main: [...main], middle: [], side: [...side] };
+}
+
+export function normalizePanelLayout(value, surface = windowsDashboard) {
+  if (surface === windowsDashboard) return normalizeDashboardLayout(value);
+  if (surface !== boardDisplay) return null;
+  if (validPanelLayout(value, surface)) return copy(value);
+  const previous = normalizeDashboardLayout(value);
+  if (previous === null) return null;
+  const splitPanels = { board: ['board'], advice: ['advice', 'analysis'], events: ['candidates', 'events'] };
+  return Object.fromEntries(laneNames.map(lane => [lane, previous[lane].flatMap(id => splitPanels[id])]));
 }
 
 export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLayout, onSave }) {
@@ -39,7 +54,8 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
       return id;
     });
   }
-  if (!validPanelLayout(defaults)) throw new Error('Each layout panel must appear exactly once');
+  const surface = Object.keys(panelsBySurface).find(name => validPanelLayout(defaults, name));
+  if (surface === undefined) throw new Error('Each layout panel must appear exactly once');
 
   const button = (action, label) => {
     const element = document.createElement('button');
@@ -76,11 +92,11 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
     return [name, zone];
   }));
 
-  let saved = normalizePanelLayout(initialLayout);
+  let saved = normalizePanelLayout(initialLayout, surface);
   if (!onSave && !saved) {
     try {
       const value = JSON.parse((storage ?? document.defaultView.localStorage).getItem(storageKey));
-      saved = normalizePanelLayout(value);
+      saved = normalizePanelLayout(value, surface);
     } catch { /* Missing or blocked storage uses the default layout. */ }
   }
   saved ??= copy(defaults);
