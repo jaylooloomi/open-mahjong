@@ -46,7 +46,7 @@ function containsComparisons(candidate) {
  * deliberately never added to a browser's virtual pre-action time.
  */
 export async function replayAdviceFrames(frames, { runId = 'practice-advice-replay', profile = DEFAULT_STRATEGY_PROFILE, style,
-  observe = createPracticeObservationReader({ readMelds: readPracticeMelds }), clock = () => performance.now() } = {}) {
+  observe = createPracticeObservationReader({ readMelds: readPracticeMelds }), clock = () => performance.now(), onFrame } = {}) {
   const matchId = runId + ':practice';
   const vision = createPhaseTwoVision({ runId, matchId, mediaId: matchId });
   const strategy = createStrategyRuntime(profile, style);
@@ -66,6 +66,8 @@ export async function replayAdviceFrames(frames, { runId = 'practice-advice-repl
     const afterVision = clock();
     const decision = deadline !== null && atMs < deadline ? strategy.recommend(table, atMs) : null;
     const end = clock();
+    onFrame?.({ view, events, table, decision, frame: { frameIndex: table.source.frameIndex, observedAtMs: atMs,
+      width, height, geometry: { ...table.geometry, foreground: true } } });
     replay.push({ id, atMs, family: view.family, table, decision,
       visualEvidence: { signals: observation.signals, handSlots: observation.handSlots, metadata: observation.evidence },
       processingMs: { decode: decodeMs, observation: afterVision - start, advice: end - afterVision, total: decodeMs + end - start } });
