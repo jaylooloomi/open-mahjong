@@ -19,6 +19,7 @@
 | 播放影片、看即時建議與模擬點牌 | `npm run phase2 -- --video <影片.mp4>` |
 | 自動驗收即時建議與操作 | `npm run accept:phase2`，參數見[第二階段規格](docs/PHASE2.md#本機播放與驗收) |
 | 用本機牌桌逐手對照畫面辨識與建議 | [第三階段規劃](docs/PHASE3.md) |
+| 開啟 A 版牌桌優先與即時事件流 | `npm run phase3:window -- --board-display`，詳見 [A 版操作與回放](docs/PHASE3.md#a-版操作與回放) |
 | 依序重跑影片、視窗、疊層與縮放驗收 | `npm run accept:phase2:release -- --help`，詳見[完整驗收命令](docs/PHASE2.md#完整驗收命令) |
 | 在受控 Windows 視窗讀牌並驗證點牌 | `npm run phase2:window -- --help`，詳見 [Windows 視窗來源](docs/PHASE2.md#windows-視窗來源) |
 | 框選 Windows 牌桌並開啟即時面板 | `npm run phase2:dashboard -- --profile-source "<原片.mp4>"`，詳見 [Windows 即時面板](docs/PHASE2.md#windows-即時面板) |

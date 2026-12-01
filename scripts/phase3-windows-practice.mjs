@@ -222,7 +222,10 @@ try {
   await closeObservationGap(finishedAt, finishedAt);
   await journal.record([{ type: 'native.end', at: finishedAt, failure: failure ?? null }], { durable: true });
   await journal.close();
-  if (displayJournal) await displayJournal.close();
+  if (displayJournal) {
+    if (displayRows.length) await displayJournal.record(displayRows.splice(0), { durable: true });
+    await displayJournal.close();
+  }
   if (panel) await panel.close();
   const summary = { source: autoAllowed ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
     completedRounds: settlements.size, ...(exercise ? { exercise: exercise.progress() } : {}),

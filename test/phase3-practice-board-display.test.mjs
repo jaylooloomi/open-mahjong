@@ -78,6 +78,31 @@ test('only a later observed discard can confirm sent input, and a gap removes pr
   assert.equal(blocked.seats.every(seat => seat.hand === null), true);
 });
 
+test('a missing river read can be confirmed by two stable images of the exact own rack change', () => {
+  let now = 1030;
+  const display = createPracticeDisplayModel({ now: () => now });
+  const obs = sample();
+  const own = obs.table.state.seats.find(seat => seat.position === 'bottom');
+  const rack = ['5m', '5m', '3p', 'E'];
+  Object.assign(own, { hand: rack, melds: [] });
+  display.observe(obs);
+  display.recordAction({ intentId: 'duplicate-face', performed: true, tile: '5m' });
+  function next(index, hand) {
+    now += 90;
+    const result = sample(index, now - 20, { waiting: true, active: 'right' });
+    Object.assign(result.table.state.seats.find(seat => seat.position === 'bottom'), { hand, melds: [] });
+    return display.observe(result);
+  }
+  assert.equal(next(49, ['5m', '4p', 'E']).action.status, 'sent');
+  assert.equal(next(50, ['5m', '3p', 'E']).action.status, 'sent');
+  assert.equal(next(51, ['5m', null, 'E']).action.status, 'sent');
+  assert.equal(next(52, ['5m', '3p', 'E']).action.status, 'sent');
+  const effect = next(53, ['E', '5m', '3p']);
+  assert.deepEqual(effect.events.find(event => event.type === 'action-confirmed').evidence,
+    { kind: 'own-rack-delta', tile: '5m', firstFrameIndex: 52 });
+  assert.equal(effect.action.status, 'confirmed');
+});
+
 test('a stable seat marker is not refreshed when the compositor retained it, and side mode clears it', async () => {
   const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
   const display = createPracticeDisplayModel({ now: () => 1030 });

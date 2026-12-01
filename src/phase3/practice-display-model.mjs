@@ -77,6 +77,22 @@ function increasedMeldCount(table, before) {
   return Number.isInteger(before) && Number.isInteger(current) && current > before;
 }
 
+function observeOwnRackChange(pending, { frame, table, view }) {
+  const own = table.state.seats.find(seat => seat.position === 'bottom');
+  const { action, rack, meldCount } = pending;
+  const remaining = own?.hand;
+  const index = rack?.indexOf(action.tile) ?? -1;
+  const collectsStableRack = !action.control && view.family === 'table' && table.roundId === pending.roundId &&
+    !table.turn.canDiscard && Number.isInteger(meldCount) && own?.melds?.length === meldCount && index >= 0 &&
+    rack.every(Boolean) && remaining?.every(Boolean) && remaining.length === rack.length - 1 &&
+    JSON.stringify(remaining.toSorted()) === JSON.stringify(rack.toSpliced(index, 1).sort());
+  const firstFrameIndex = pending.rackFrameIndex;
+  pending.rackFrameIndex = collectsStableRack ? frame.frameIndex : null;
+  if (collectsStableRack && firstFrameIndex === frame.frameIndex - 1)
+    return { kind: 'own-rack-delta', tile: action.tile, firstFrameIndex };
+  return null;
+}
+
 export function createPracticeDisplayModel({ now = () => performance.now(), calibrationModel } = {}) {
   const waits = createOpponentWaitTracker({ calibrationModel });
   const tableTimeline = createWindowsEventTimeline();
@@ -152,12 +168,15 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     }
 
     if (pending) {
-      if (hasVisibleEffect(pending, observation)) {
+      const expired = table.source.timeMs > pending.timeMs + 5000;
+      const visible = !expired && hasVisibleEffect(pending, observation);
+      const evidence = !visible && !expired ? observeOwnRackChange(pending, observation) : null;
+      if (visible || evidence) {
         actionState = { ...actionState, status: 'confirmed' };
         add('action-confirmed', table.source.timeMs, frame.frameIndex, '畫面確認 · ' + actionState.label, null,
-          { actionId: pending.action.intentId });
+          { actionId: pending.action.intentId, ...(evidence && { evidence }) });
         pending = null;
-      } else if (table.source.timeMs > pending.timeMs + 5000) {
+      } else if (expired) {
         actionState = { ...actionState, status: 'unknown' };
         add('action-unknown', table.source.timeMs, frame.frameIndex, '未取得操作的後續畫面', null,
           { actionId: pending.action.intentId });
@@ -190,8 +209,9 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       { actionId: action.intentId });
     currentDecision = status === 'sent' ? null : currentDecision;
     if (status === 'sent') {
+      const own = table.state.seats.find(seat => seat.position === 'bottom');
       pending = { action, frameIndex: frame.frameIndex, timeMs, family: view.family, roundId: table.roundId, turnId: table.turnId,
-        meldCount: table.state.seats.find(seat => seat.position === 'bottom')?.melds?.length };
+        meldCount: own?.melds?.length, rack: own?.hand ?? null, rackFrameIndex: null };
     }
     return projection();
   }
