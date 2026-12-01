@@ -174,7 +174,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
   const comparison = query('.display-comparison tbody');
   const seatList = query('.display-seats');
   const events = query('.display-events');
-  const pills = query('.display-pills');
+  const pills = query('.display-decision .display-pills');
   const ownWaitTitle = query('[data-board-own-waits]');
   const ownWaitTiles = query('[data-board-own-tiles]');
   let mode = 'attached';

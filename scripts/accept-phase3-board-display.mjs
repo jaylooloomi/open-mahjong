@@ -365,31 +365,48 @@ async function phoneRange(url, bytes, expectedHash) {
   return address.href;
 }
 
-async function phonePlayback(url, movie, output) {
+async function phonePlayback(url, movie, output, phonePage) {
   const bundled = join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.cache', 'codex-runtimes',
     'codex-primary-runtime', 'dependencies', 'node', 'node_modules', 'playwright');
   const { chromium } = require(process.env.OPEN_MAHJONG_PLAYWRIGHT ?? (existsSync(bundled) ? bundled : 'playwright'));
   const installedChrome = join(process.env.ProgramFiles ?? 'C:/Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
-  const executablePath = process.env.OPEN_MAHJONG_BROWSER ??
+  const executablePath = process.env.OPEN_MAHJONG_PLAYBACK_BROWSER ??
     (process.platform === 'win32' && existsSync(installedChrome) ? installedChrome : undefined);
   const browser = await chromium.launch({ executablePath, headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true });
     page.setDefaultTimeout(15_000);
-    const fixture = 'http://open-mahjong-phone-playback.invalid/';
+    const fixture = phonePage ? new URL(phonePage) : new URL('./open-mahjong-playback-proof.html', url);
+    insist(fixture.origin === new URL(url).origin && !fixture.username && !fixture.password && !fixture.hash && fixture.href !== url,
+      '手機播放頁面必須和驗收影片使用同一個 HTTPS 來源。');
     await page.route('**/*', async route => {
       const address = route.request().url();
-      if (address === url) await route.continue();
-      else if (address === fixture) await route.fulfill({
+      if (address === url || phonePage && address === fixture.href) await route.continue();
+      else if (address === fixture.href) await route.fulfill({
         contentType: 'text/html; charset=utf-8',
         body: '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><style>body{margin:0;background:#111}video{display:block;width:100%;height:auto}</style><video playsinline controls muted preload=metadata></video>',
       });
       else await route.abort();
     });
-    await page.goto(fixture);
+    await page.goto(fixture.href, { waitUntil: 'domcontentloaded' });
     const video = page.locator('video');
-    await video.evaluate((element, address) => { element.src = address; }, url);
-    await page.waitForFunction(() => document.querySelector('video').readyState >= 2);
+    const videoSource = await video.evaluate((element, { url, verifiedPage }) => {
+      if (!verifiedPage) element.src = url;
+      element.muted = true;
+      element.preload = 'auto';
+      element.play().catch(error => { element.dataset.playbackError = error.message; });
+      return element.src || element.querySelector('source')?.src;
+    }, { url, verifiedPage: Boolean(phonePage) });
+    insist(videoSource === url, '手機播放頁面的影片網址不符。');
+    await page.waitForFunction(() => {
+      const element = document.querySelector('video');
+      return element.readyState >= 2 || element.error || element.dataset.playbackError;
+    });
+    const playbackError = await video.evaluate(element => {
+      element.pause();
+      return element.error?.message ?? element.dataset.playbackError ?? null;
+    });
+    insist(!playbackError, '手機瀏覽器播放失敗。' + (playbackError ?? ''));
     const dimensions = await video.evaluate(element => ({
       width: element.videoWidth, height: element.videoHeight, playerWidth: element.getBoundingClientRect().width,
       durationMs: element.duration * 1000,
@@ -412,7 +429,7 @@ async function phonePlayback(url, movie, output) {
   } finally { await browser.close(); }
 }
 
-async function verifyMovie(output, { run, replayDirectory, phoneUrl }) {
+async function verifyMovie(output, { run, replayDirectory, phoneUrl, phonePage }) {
   const evidence = [];
   const commands = [];
   if (!run || !existsSync(join(run, 'display.ndjson')) || !existsSync(join(run, 'summary.json'))) {
@@ -452,7 +469,7 @@ async function verifyMovie(output, { run, replayDirectory, phoneUrl }) {
     if (!phoneUrl) return { status: missing('同局影片已解碼，尚缺可從手機讀取的 HTTPS MP4 連結。', evidence),
       metrics, commands };
     const url = await phoneRange(phoneUrl, replay.media.bytes, replay.media.sha256);
-    const playback = await phonePlayback(url, replay, output);
+    const playback = await phonePlayback(url, replay, output, phonePage);
     evidence.push(playback.screenshot);
     return { status: passed('原始影格與實際顯示時間逐筆吻合，影片完整解碼並以手機尺寸驗證播放和分段讀取。',
       evidence), metrics, playback, commands };
@@ -473,6 +490,7 @@ async function optionsFor(values) {
     uiRun: file('ui-run', 'uiRun'), uiTable: file('ui-table', 'uiTable'), uiReceipt: file('ui-receipt', 'uiReceipt'),
     causality: file('causality'),
     replayDirectory: file('replay-directory', 'replayDirectory'), phoneUrl: values['phone-url'] ?? manifest.phoneUrl,
+    phonePage: values['phone-page'] ?? manifest.phonePage,
     output: resolve(values.output ?? join('output', 'phase3-board-acceptance', new Date().toISOString().replace(/[:.]/gu, '-'))),
     manifest: manifestPath, skipSuites: values['skip-suites'] === true,
   };
@@ -547,12 +565,12 @@ if (isCliEntry(import.meta.url)) {
     manifest: { type: 'string' }, output: { type: 'string' }, run: { type: 'string' }, table: { type: 'string' },
     cursor: { type: 'string' }, 'geometry-report': { type: 'string' }, 'ui-run': { type: 'string' },
     'ui-table': { type: 'string' }, 'ui-receipt': { type: 'string' }, 'replay-directory': { type: 'string' }, causality: { type: 'string' },
-    'phone-url': { type: 'string' }, 'skip-suites': { type: 'boolean' }, help: { type: 'boolean' },
+      'phone-url': { type: 'string' }, 'phone-page': { type: 'string' }, 'skip-suites': { type: 'boolean' }, help: { type: 'boolean' },
   } });
   if (values.help) {
     console.log('Usage: node scripts/accept-phase3-board-display.mjs [--manifest <v1.json>] [--run <native-directory> --table <engine.ndjson> --cursor <cursor.ndjson>]\n' +
       '  [--geometry-report <native-overlay-report.json>] [--ui-run <observe-run> --ui-table <engine.ndjson> --ui-receipt <iab.json>]\n' +
-      '  [--replay-directory <existing-export>] [--causality <existing-pixel-report.json>] [--phone-url <HTTPS direct MP4>] [--output <new-directory>] [--skip-suites]');
+        '  [--replay-directory <existing-export>] [--causality <existing-pixel-report.json>] [--phone-url <HTTPS direct MP4>] [--phone-page <same-origin page>] [--output <new-directory>] [--skip-suites]');
   } else {
     try {
       const result = await acceptPhase3BoardDisplay(await optionsFor(values));
