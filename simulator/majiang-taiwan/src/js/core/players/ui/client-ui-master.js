@@ -653,10 +653,22 @@ class ClientUIMaster {
    */
   sortTiles(bank) {
     bank = (bank || this.el);
-    Array
-      .from(bank.querySelectorAll(`game-tile`))
-      .sort(this.tilebank_sort_function)
-      .forEach(tile => bank.appendChild(tile));
+    const tiles = Array.from(bank.querySelectorAll(`game-tile`)).sort(this.tilebank_sort_function);
+    const flowers = bank === this.playerbanks[0] ? tiles.filter(tile => tile.isBonus()) : [];
+    if (flowers.length) {
+      let row = bank.querySelector(`.player-flowers`);
+      if (!row) {
+        row = document.createElement(`div`);
+        row.className = `player-flowers`;
+        row.setAttribute(`role`, `group`);
+        row.setAttribute(`aria-label`, `花牌`);
+        bank.prepend(row);
+      }
+      row.replaceChildren(...flowers);
+    }
+    for (const tile of tiles) {
+      if (!flowers.includes(tile)) bank.appendChild(tile);
+    }
   }
 
   /**

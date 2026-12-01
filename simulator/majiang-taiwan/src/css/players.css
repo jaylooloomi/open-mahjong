@@ -105,6 +105,18 @@
   margin-inline-start: calc(var(--score-gap) + var(--draw-slot-width));
 }
 
+.player-flowers {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + var(--sep) + 1px);
+  display: flex;
+  gap: 2px;
+}
+
+.player .player-flowers > game-tile {
+  margin: 0;
+}
+
 :root[data-turn-direction="clockwise"] .player:nth-child(2),
 :root:not([data-turn-direction="clockwise"]) .player:nth-child(4) {
   --xp: calc(calc(2 * var(--ph)) - var(--w));

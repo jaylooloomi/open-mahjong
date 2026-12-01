@@ -5,6 +5,7 @@ const rotations = { bottom: 0, right: 270, top: 180, left: 90 };
 const rackColors = [[216, 217, 197], [207, 215, 230], [245, 240, 220], [248, 235, 144], [255, 215, 0]];
 const compact = { width: 21.6875, height: 29.5625, top: 706.35 };
 const full = { width: 27.59375, height: 37.828125, top: 710.75 };
+const localFlowerRow = { ...compact, top: 752.99, end: 224 };
 const scanStart = 35;
 const scanEnd = 704;
 
@@ -60,11 +61,12 @@ const isDarkEdge = rgb => Math.max(...rgb) < 177 && !isRed(rgb);
 
 function edgeRuns(pixel, geometry, predicate, offsets) {
   const runs = [];
+  const end = geometry.end ?? scanEnd;
   for (const dy of offsets) {
     const row = geometry.top + dy;
     let start;
-    for (let u = scanStart; u <= scanEnd; u += 0.5) {
-      if (u < scanEnd && predicate(pixel(u, row))) {
+    for (let u = scanStart; u <= end; u += 0.5) {
+      if (u < end && predicate(pixel(u, row))) {
         start ??= u;
         continue;
       }
@@ -182,11 +184,13 @@ export function readPracticeMelds(frame, board, { matchTile = matchMajiangTaiwan
     const pixel = rackPixel(frame, board, rotation, scale);
     if (!rackIsVisible(pixel)) return [seat, unknown()];
     const compactFlowers = topEdges(pixel, compact, true);
+    const rowFlowers = seat === 'bottom' ? topEdges(pixel, localFlowerRow, true) : [];
     const overlapsFlower = tile => compactFlowers.some(flower => Math.abs(flower.center - tile.center) < 5);
     const flowerSlots = [
       ...compactFlowers.map(tile => ({ tile, geometry: compact })),
       ...topEdges(pixel, full, true).filter(tile => !overlapsFlower(tile))
         .map(tile => ({ tile, geometry: full })),
+      ...rowFlowers.map(tile => ({ tile, geometry: localFlowerRow })),
     ].sort((a, b) => a.tile.center - b.tile.center)
       .map(({ tile, geometry }) => readTile(frame, board, scale, rotation, tile, geometry, matchTile));
     const meldSlots = topEdges(pixel, compact, false).filter(tile => !overlapsFlower(tile))

@@ -33,10 +33,10 @@ function rackFixture(scale = 1, background = [216, 217, 197]) {
     }
   }
 
-  function draw(seat, x, code, { flower = false, backed = false, full = false } = {}) {
+  function draw(seat, x, code, { flower = false, backed = false, full = false, flowerRow = false } = {}) {
     const w = full ? 27.594 : 21.688;
     const h = full ? 37.828 : 29.562;
-    const y = full ? 710.75 : 706.35;
+    const y = flowerRow ? 752.99 : full ? 710.75 : 706.35;
     const border = flower ? [207, 24, 24] : [0, 0, 0];
     // The shorter outer edges on the first row reproduce the rounded corners.
     fill(seat, x + 1, y + 0.4, w - 2, 1.8, border);
@@ -64,6 +64,16 @@ function rackFixture(scale = 1, background = [216, 217, 197]) {
   });
   return { board, width, height, rgb, fill, draw, read };
 }
+
+test('reads eight flowers in the local row below the main rack', () => {
+  const expected = Array.from({ length: 8 }, (_, index) => `flower-${index + 1}`);
+  for (const scale of [1, 1.25]) {
+    const fixture = rackFixture(scale);
+    expected.forEach((tile, index) => fixture.draw('bottom', 35 + 23.6875 * index, tile, { flower: true, flowerRow: true }));
+    assert.deepEqual(fixture.read().bottom.flowers, expected);
+    assert.deepEqual(fixture.read().right.flowers, []);
+  }
+});
 
 test('reads flowers and separate groups in all four orientations across board scales and rack themes', () => {
   const flowers = ['flower-1', 'flower-2', 'flower-8'];
