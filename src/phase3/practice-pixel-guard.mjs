@@ -1,6 +1,6 @@
 const practiceBoardSize = 784;
 const controlAreas = {
-  bottom: [[0, 0, 784, 667], [49, 718, 84, 736], [94, 723, 690, 739]],
+  bottom: [[0, 0, 784, 674], [49, 718, 84, 736], [94, 723, 690, 739]],
   right: [[0, 0, 667, 784], [714, 710, 734, 735]],
   top: [[0, 117, 784, 784], [704, 44, 730, 65]],
   left: [[117, 0, 784, 784], [48, 49, 69, 73]],
@@ -38,7 +38,7 @@ export function practiceControlGuardRegions(board, bounds, activeSeat) {
 export function practiceDiscardGuardRegions(board, target) {
   if (!supportedBoard(board) || !Array.isArray(target) || target.length !== 4 ||
       !target.every(Number.isSafeInteger)) return null;
-  const regions = controlAreas.bottom.map(area => translate(board, area));
+  const regions = [[0, 0, 784, 667], ...controlAreas.bottom.slice(1)].map(area => translate(board, area));
   const clickX = target[0] + Math.floor(target[2] / 2);
   const clickY = target[1] + Math.floor(target[3] / 2);
   if (target[2] < 1 || target[3] < 1 || !coveredBy(regions[2], [clickX, clickY, 1, 1])) return null;

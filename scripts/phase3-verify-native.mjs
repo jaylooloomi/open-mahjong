@@ -199,6 +199,26 @@ function clickMatches(entry, row) {
   return controlLabels[control]?.includes(detail.label);
 }
 
+function chowClaimForLabel(label, face) {
+  if (!Number.isInteger(face) || face < 0 || face > 26) return null;
+  const suit = ['條', '萬', '筒'][Math.floor(face / 9)];
+  const incoming = face % 9 + 1;
+  const compact = /^([1-9])([1-9])([1-9])([萬筒條])$/u.exec(label);
+  let ranks;
+  if (compact) {
+    if (compact[4] !== suit) return null;
+    ranks = compact.slice(1, 4).map(Number);
+  } else {
+    if (!/^(?:[1-9][萬筒條]|「[1-9][萬筒條]」){3}$/u.test(label)) return null;
+    const tiles = [...label.matchAll(/(「?)([1-9])([萬筒條])」?/gu)];
+    const highlighted = tiles.filter(([, mark]) => mark === '「');
+    if (tiles.some(tile => tile[3] !== suit) || highlighted.length !== 1 || Number(highlighted[0][2]) !== incoming) return null;
+    ranks = tiles.map(tile => Number(tile[2]));
+  }
+  const position = ranks.indexOf(incoming);
+  return position !== -1 && ranks[1] === ranks[0] + 1 && ranks[2] === ranks[1] + 1 ? 4 + position : null;
+}
+
 function engineEffect(entry, click, preceding, following) {
   const control = entry.intent.control;
   const recentState = preceding.findLast(row => row.type === 'ui.state');
@@ -246,11 +266,9 @@ function engineEffect(entry, click, preceding, following) {
       if (recentState?.details.dialog === '選擇要槓的牌')
         return current.find(row => row.type === 'draw.supplement' && row.details.seat === 0);
       if (ownWin || playerClaim === 32) return ownWin ?? response;
-      const sequence = click.details.label.match(/^(\d)\d\d[萬筒條]$/u);
       const offer = preceding.findLast(row => row.type === 'claim.wait' && sameTurn(row, click));
-      const face = Number(offer?.details.face);
-      const wanted = sequence && face >= 0 && face <= 26 ? 4 + (face % 9 + 1) - Number(sequence[1]) : null;
-      return [4, 5, 6].includes(wanted) && playerClaim === wanted ? response : null;
+      const wanted = chowClaimForLabel(click.details.label, Number(offer?.details.face));
+      return wanted !== null && playerClaim === wanted ? response : null;
     }
     default:
       return null;

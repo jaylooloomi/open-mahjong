@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { verifyNativePractice } from '../scripts/phase3-verify-native.mjs';
+import { practiceControlGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
 
 const wallTime = 1765000000000;
 const iso = milliseconds => new Date(milliseconds).toISOString();
@@ -163,6 +164,32 @@ test('recomputes the native control guard from the visible active seat and centr
   assert.equal(result.passed, true, JSON.stringify(result.errors));
   request.pixelGuard.regions[0][2]--;
   assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
+});
+
+test('protects all of the physical ready button above the bottom pulse', () => {
+  const board = { x: 0, y: 0, width: 784, height: 784 };
+  assert.deepEqual(practiceControlGuardRegions(board, [338, 640, 45, 30], 'bottom'),
+    [[0, 0, 784, 674], [49, 718, 35, 18], [94, 723, 596, 16]]);
+  assert.equal(practiceControlGuardRegions(board, [338, 650, 45, 30], 'bottom'), null);
+});
+
+test('verifies a real chow option label with the offered tile highlighted', () => {
+  const evidence = fixture();
+  const request = evidence.nativeRows.find(row => row.type === 'action-intent' && row.intent.control === 'pass').intent;
+  const outcome = evidence.nativeRows.find(row => row.type === 'action-outcome' && row.action.control === 'pass').action;
+  request.control = outcome.control = 'chi-option';
+  const click = evidence.tableRows.find(row => row.type === 'ui.click' && row.details.label === '過');
+  click.details.label = '4筒「5筒」6筒';
+  evidence.tableRows.find(row => row.type === 'discard' && row.details.seat === 1).details.face = 22;
+  evidence.tableRows.find(row => row.type === 'claim.wait').details.face = 22;
+  evidence.tableRows.find(row => row.type === 'claim.responses').details.actions[0].claim = 5;
+  assert.equal(verifyNativePractice(evidence).passed, true);
+  click.details.label = '456筒';
+  assert.equal(verifyNativePractice(evidence).passed, true);
+  for (const incorrect of ['「4筒」5筒6筒', '456萬', '466筒']) {
+    click.details.label = incorrect;
+    assert.match(verifyNativePractice(evidence).errors.join('\n'), /expected table or engine effect/u);
+  }
 });
 
 test('declines headless, observation-only, and unreconciled native evidence', () => {
