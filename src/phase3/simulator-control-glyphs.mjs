@@ -118,6 +118,11 @@ const encoded = [
   ["槓",16,16,"ALgBqaqqGgD4Av7//y9A+gL+//8vpP+q/v//r/j/r/7//6+k/xr+//8vgP8avqr+L6T/r/7//y/6/6r+//8v+v8C/v//L6T6Avn//xoA+AL5q/4aAPiSvgborwC4kWoAkKo="],
   ["胡",14,15,"APoKAKqqqgD/DwD///+q/68K/6r/////D/8K/6r/rwr/r/8A/w8A////qv+vAP+q/////wr/oP//qvoP//r//wDwD/////8A8K+vqv//qvr/DwD//6+q/w+g/6oKAP8K+v8="],
   ["過",15,14,"+L8A+P//L4C/ACgA4C8AuAAo/v8v+P8LKP7/L/j/Cyj+4i+Av/j/////+Av4CwAA/v///+v/L/74///rAi7+APj/6/8v/oC/+Osv/v+A//8LAOAv+P///+L///gL+P////8="],
+  // The native chow chooser uses a separate button size and text raster.
+  ["345筒",42,18,"AAAAAIBaqqQAGaSRr//5AS754u6qmUYvXvHuapCCL67gqrrgki7+4am6oOYuruapugq7bgbr+bZO+79L6667rqZuruauu6kBGanhabsAAAAAkABpAAAAAAAAAAAAQKoGAAA="],
+  ["456筒",42,18,"AAAAAEBqq0BBaqCRv/+Qgr/04u6q4JJWndbuavTiGq6Aqrqo4m/+gaq6meK6r4aquq6asA6L+rv/77BOi6q7qupqroaqu0CRGqWBZroAAAAAQAFpAAAAAAAAAACgqgAAAAA="],
+  ["返回",30,14,"Lvj/i////7j4/4v///8ouACACwDgv/j/iwsA4L/4/4vr/+u4uICL6+vrLvj/guuC6/+6/oLrguv/L/iC6//ruK7/i+v/6/j/i48LAOC+6gKKCwDg/v/6j////4v//4////8="],
+  ["過",15,14,"+AuA////Avi/gC8A/gKAC4D///8C/7+A////Av+/gP8v/gL4C/j///8v+Av4CwDgL////////y//v/j/4v8vgL/4////L4C/+P8C/i/4/78AAP4v/////+L//7+A//////8="],
 ];
 
 export const controlGlyphs = encoded.map(([label, width, height, base64]) => {
