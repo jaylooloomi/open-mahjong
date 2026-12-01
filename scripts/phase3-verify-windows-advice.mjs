@@ -8,6 +8,7 @@ import { parseNdjson } from './verify-local-table-log.mjs';
 
 const source = 'windows-physical-practice-observation';
 const adviceLimitMs = 5000;
+const gapReasons = new Set(['capture-region-occluded', 'capture-geometry-changed', 'window-not-foreground']);
 const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => `${rank + 1}${suit}`))
   .concat([...'ESWNFCP']);
 const recommendationNames = ['balanced', 'attack', 'defense'];
@@ -86,27 +87,47 @@ async function inspectWindows(rows, readImage, errors) {
     errors.push('Expected a completed, read-only Windows practice capture with real timestamps.');
   }
   const frames = [];
+  const gaps = [];
   let previousFrame = -1;
   let previousAt = startedAt;
   let previousObservedAt = startedAt;
+  let pendingGapUntil = null;
   let processId;
   for (const row of rows.slice(1, -1)) {
+    const at = time(row?.at);
+    if (row?.type === 'capture-gap') {
+      const from = time(row.from);
+      const until = time(row.until);
+      if (!Number.isFinite(at) || at < previousAt || at > finishedAt || from !== previousObservedAt ||
+          !Number.isFinite(until) || until <= from || until > at || pendingGapUntil !== null ||
+          !Array.isArray(row.reasons) || row.reasons.length === 0 || !row.reasons.every(reason => gapReasons.has(reason)) ||
+          new Set(row.reasons).size !== row.reasons.length || row.action != null || row.decision != null) {
+        errors.push('Read-only Windows capture contains an invalid recovery gap.');
+        continue;
+      }
+      gaps.push({ from, until, reasons: row.reasons });
+      pendingGapUntil = until;
+      previousAt = at;
+      continue;
+    }
     if (row?.type !== 'frame' || (row.action !== undefined && row.action !== null)) {
       errors.push('Read-only Windows capture contains an action or a non-frame record.');
       continue;
     }
     const { frame } = row;
-    const at = time(row.at);
     const observedAt = time(frame?.observedAt);
     const geometry = frame?.source;
     if (!Number.isFinite(at) || !Number.isFinite(observedAt) || observedAt < previousObservedAt ||
         at < previousAt || observedAt > at || at > finishedAt ||
         !index(frame?.index) || frame.index <= previousFrame || !positive(geometry?.processId) ||
-        !id(geometry.version) || !positive(geometry.width) || !positive(geometry.height) ||
+        !id(geometry.version) || !positive(geometry.width) || !positive(geometry.height) || geometry.foreground !== true ||
         !isImagePath(frame.image) || !Array.isArray(row.events)) {
       errors.push(`Windows frame ${frame?.index ?? 'unknown'} has invalid time, geometry, or provenance.`);
       continue;
     }
+    if (pendingGapUntil !== null && observedAt !== pendingGapUntil)
+      errors.push(`Windows capture gap is not closed by recovered frame ${frame.index}.`);
+    pendingGapUntil = null;
     processId ??= geometry.processId;
     if (processId !== geometry.processId) errors.push(`Windows frame ${frame.index} came from a different process.`);
     previousAt = at;
@@ -126,8 +147,10 @@ async function inspectWindows(rows, readImage, errors) {
     }
     frames.push({ frame, observedAt, at, decision: row.decision, table: row.events.findLast(event => event?.type === 'table') });
   }
+  if (pendingGapUntil !== null && pendingGapUntil !== finishedAt)
+    errors.push('Windows capture gap is not closed by the end of the observation.');
   if (!frames.length) errors.push('No Windows evidence frames were verified.');
-  return { startedAt, finishedAt, frames };
+  return { startedAt, finishedAt, frames, gaps };
 }
 
 function validAdvice(entry, window) {
@@ -162,7 +185,7 @@ export async function verifyWindowsPracticeAdvice({ tableRows, windowsRows, read
   const errors = [];
   const browser = inspectBrowser(tableRows, errors);
   const capture = await inspectWindows(windowsRows, readImage, errors);
-  const { startedAt, finishedAt, frames } = capture;
+  const { startedAt, finishedAt, frames, gaps } = capture;
   const windows = browser.windows.filter(window => window.openedAt < finishedAt &&
     (window.closedAt === null || window.closedAt > startedAt));
   const proofs = windows.map(window => {
@@ -170,7 +193,9 @@ export async function verifyWindowsPracticeAdvice({ tableRows, windowsRows, read
     if (window.openedAt < startedAt || Math.min(window.closedAt ?? Infinity, window.openedAt + adviceLimitMs) > finishedAt) {
       errors.push(`Browser window at row ${window.openSeq} is only partly covered by the Windows recording.`);
     }
-    return { ...window, limit, adviceFrameIndex: null, adviceAt: null, latencyMs: null };
+    const interrupted = gaps.some(gap => gap.from < limit && gap.until > window.openedAt);
+    if (interrupted) errors.push(`Browser window at row ${window.openSeq} overlaps a Windows capture gap.`);
+    return { ...window, limit, interrupted, adviceFrameIndex: null, adviceAt: null, latencyMs: null };
   });
   for (const entry of frames.filter(frame => frame.decision !== null && frame.decision !== undefined)) {
     const window = proofs.find(proof => entry.observedAt >= proof.openedAt && entry.observedAt < (proof.closedAt ?? Infinity));
@@ -178,6 +203,7 @@ export async function verifyWindowsPracticeAdvice({ tableRows, windowsRows, read
       errors.push(`Windows frame ${entry.frame.index} gave advice outside its independent legal time window.`);
       continue;
     }
+    if (window.interrupted) continue;
     if (!validAdvice(entry, window)) {
       errors.push(`Windows frame ${entry.frame.index} did not compare the exact legal physical slots with valid recommendations.`);
       continue;
@@ -193,7 +219,8 @@ export async function verifyWindowsPracticeAdvice({ tableRows, windowsRows, read
   }
   if (proofs.length < minimumWindows)
     errors.push(`Expected ${minimumWindows} independently witnessed discard window(s); found ${proofs.length}.`);
-  return { version: 1, source, passed: errors.length === 0, session: browser.session, frames: frames.length, windows: proofs, errors };
+  return { version: 1, source, passed: errors.length === 0, session: browser.session, frames: frames.length,
+    captureGaps: gaps, windows: proofs, errors };
 }
 
 async function main() {
