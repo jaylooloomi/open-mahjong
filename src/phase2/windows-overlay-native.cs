@@ -199,8 +199,19 @@ public sealed class MahjongWindowsOverlay : IDisposable
 
     private bool CanShow()
     {
-        return version != null && MahjongWindowsCapture.GetTickCount64() < deadline &&
-            MahjongWindowsCapture.IsCurrentOverlayTarget(target, processId, cropX, cropY, form.Width, form.Height, version);
+        if (version == null || MahjongWindowsCapture.GetTickCount64() >= deadline) return false;
+        // The passive marks may follow a visible background board. A popup
+        // belonging to the game still hides any annotation that it covers.
+        var passive = VisibleExcludedHandle() != 0 && form.Marks.All(mark => mark.role == "seat");
+        var passiveMarks = passive ? form.Marks.Select(mark => new Rectangle(mark.x, mark.y, mark.width, mark.height)).ToArray() : null;
+        return MahjongWindowsCapture.IsCurrentOverlayTarget(target, processId, cropX, cropY, form.Width, form.Height,
+            version, form.Handle, passiveMarks);
+    }
+
+    public bool IsPassiveVisible()
+    {
+        return (bool)form.Invoke(new Func<bool>(() => VisibleExcludedHandle() != 0 &&
+            form.Marks.All(mark => mark.role == "seat") && CanShow()));
     }
 
     private void ShowAndPaint()

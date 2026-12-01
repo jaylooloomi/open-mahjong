@@ -187,6 +187,23 @@ test('equal efficiency and overall risk still distinguish reading evidence from 
   assert.deepEqual(decision.recommendationGroups.attack, [green.slotId]);
 });
 
+test('the recorded 9 bamboo, green dragon and white dragon tie when the call risk is unknown', () => {
+  const hand = ['2s', '4s', '6s', '9s', '6m', '6m', '8m', '2p', '2p', '5p', '8p', '8p', 'W', 'W', 'F', 'P', '3s'];
+  const seats = [
+    { position: 'bottom', hand, discards: ['S'], melds: [], flowers: [] },
+    { position: 'left', hand: null, discards: ['2s', '6s'], melds: [], flowers: [] },
+    { position: 'top', hand: null, discards: ['S', '1m'], melds: [], flowers: [] },
+    { position: 'right', hand: null, discards: ['8m'], melds: [], flowers: [] },
+  ];
+  const input = inTurn('round-1/turn-2', { seats, tiles: hand });
+  input.state.turnDirection = 'counterclockwise';
+  const result = createStrategyRuntime().recommend(input, 1600);
+  const leaders = result.recommendationGroups.overall.map(id => result.candidates.find(candidate => candidate.slotId === id));
+  assert.deepEqual(leaders.map(candidate => candidate.tile), ['9s', 'F', 'P']);
+  assert.deepEqual(leaders.map(candidate => candidate.offense.ukeire), [72, 72, 72]);
+  assert.deepEqual(leaders.map(candidate => candidate.nextSeatImpact.possibleCalls), [['chi', 'pon'], ['pon'], ['pon']]);
+});
+
 test('insufficient hand evidence keeps only the defensive primary slot', () => {
   const seats = withReadyOpponent.map(seat => seat.position === 'bottom' ? { ...seat, hand: null } : seat);
   const decision = createStrategyRuntime().recommend(inTurn('unknown-hand', { seats, tiles: ['F', 'F'] }), 1600);

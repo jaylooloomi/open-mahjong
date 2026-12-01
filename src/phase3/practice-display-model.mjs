@@ -121,6 +121,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   const advisedTurns = new Set();
   let currentDecision = null;
   let lastTurnAdvice = null;
+  let lastTurnCutoff = null;
   let actionState = null;
   let pending = null;
   let blockedReason = null;
@@ -142,8 +143,13 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     const awaitingSameWindow = pending && pending.roundId === table?.roundId && pending.turnId === table?.turnId;
     const decision = currentFrame && cutoff !== null && at < cutoff && !awaitingSameWindow
       ? currentDecision : null;
-    const lastPreviewDecision = !decision && cutoff !== null && at >= cutoff && !awaitingSameWindow &&
-      lastTurnAdvice?.turnId === table.turnId && lastTurnAdvice?.roundId === table.roundId
+    const slots = table?.turn.candidateSlots;
+    const lastPreviewDecision = !decision && lastTurnAdvice && !awaitingSameWindow &&
+      view?.family === 'table' && state?.activeSeat === 'bottom' && state.discardAnimation?.position !== 'bottom' &&
+      lastTurnAdvice.turnId === table.turnId && lastTurnAdvice.roundId === table.roundId &&
+      (!slots?.length || lastTurnAdvice.candidates.length === slots.length &&
+        lastTurnAdvice.candidates.every((earlier, index) => slots[index].id === earlier.slotId &&
+          (!slots[index].tile || !earlier.tile || slots[index].tile === earlier.tile)))
       ? lastTurnAdvice : null;
     let adviceState = 'unknown';
     if (blockedReason) adviceState = 'blocked';
@@ -151,7 +157,8 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     else if (awaitingSameWindow || ['claim', 'win-choice', 'variants'].includes(view?.family)) adviceState = 'waiting-action';
     else if (state?.observation !== 'table') adviceState = 'waiting-table';
     else if (state.activeSeat !== 'bottom') adviceState = 'waiting-turn';
-    else if (cutoff !== null && at >= cutoff) adviceState = 'expired';
+    else if (cutoff !== null && at >= cutoff || lastPreviewDecision && lastTurnCutoff !== null && at >= lastTurnCutoff)
+      adviceState = 'expired';
     else if (recommendedCandidate(decision)) adviceState = 'ready';
     else if (!table.turn.canDiscard || table.turn.candidateSlots?.some(slot => !slot.tile)) adviceState = 'waiting-rack';
     return {
@@ -215,14 +222,20 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
         pending = null;
       }
     }
-    if (table.turnId !== priorTurn) {
+    const ownDiscardNow = events.some(event => event.type === 'discard' && event.discard?.position === 'bottom' &&
+      !event.discard.refinement && event.source.frameIndex === frame.frameIndex);
+    if (table.turnId !== priorTurn || ownDiscardNow) {
+      if (!pending && table.turnId !== priorTurn) actionState = null;
       priorTurn = table.turnId;
       lastTurnAdvice = null;
-      if (!pending) actionState = null;
+      lastTurnCutoff = null;
     }
-    currentDecision = normalizedDecision(table, decision);
+    currentDecision = ownDiscardNow ? null : normalizedDecision(table, decision);
     const recommended = recommendedCandidate(currentDecision);
-    if (recommended) lastTurnAdvice = currentDecision;
+    if (recommended) {
+      lastTurnAdvice = currentDecision;
+      lastTurnCutoff = phaseTwoAdviceDeadline(table);
+    }
     if (recommended && !advisedTurns.has(table.turnId)) {
       advisedTurns.add(table.turnId);
       const recommendedIds = decision.recommendationGroups?.overall ?? [];

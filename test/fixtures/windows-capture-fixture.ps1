@@ -68,9 +68,11 @@ public static class NativeCaptureFixture
             var tileColor = originalTile;
             var imageChanged = false;
             var pulse = false;
+            var captionChanged = false;
             var scaleImage = false;
             var imagePatch = new Rectangle(10, 10, 8, 8);
             var pulsePatch = new Rectangle(27, 685, 9, 9);
+            var captionPatch = new Rectangle(100, 184, 6, 6);
             board.Paint += (sender, args) => {
                 if (image != null) {
                     if (scaleImage) {
@@ -83,6 +85,8 @@ public static class NativeCaptureFixture
                         args.Graphics.FillRectangle(brush, imagePatch);
                     if (pulse) using (var brush = new SolidBrush(Color.FromArgb(211, 59, 130)))
                         args.Graphics.FillRectangle(brush, pulsePatch);
+                    if (captionChanged) using (var brush = new SolidBrush(Color.FromArgb(129, 41, 166)))
+                        args.Graphics.FillRectangle(brush, captionPatch);
                 }
                 else using (var brush = new SolidBrush(tileColor)) args.Graphics.FillRectangle(brush, tile);
             };
@@ -119,6 +123,8 @@ public static class NativeCaptureFixture
                                 case "restore-client": board.ClientSize = new Size(board.ClientSize.Width - 29, board.ClientSize.Height - 19); break;
                                 case "practice-pulse-on": if (practiceOverlay) pulse = true; break;
                                 case "practice-pulse-off": if (practiceOverlay) pulse = false; break;
+                                case "practice-caption-on": if (practiceOverlay) captionChanged = true; break;
+                                case "practice-caption-off": if (practiceOverlay) captionChanged = false; break;
                                 case "practice-scale-125":
                                     if (practiceOverlay && image != null) {
                                         scaleImage = true;

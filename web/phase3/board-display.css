@@ -178,6 +178,32 @@ body { margin: 0; }
 }
 
 .live-board-display { --toolbar-height: 36px; max-width: 1440px; }
+.live-board-display .display-status {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-rows: 1.5em 1.85em;
+  row-gap: 3px;
+}
+.live-board-display .display-status > [data-board-scope] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  white-space: nowrap;
+}
+.display-status-detail {
+  display: flex;
+  grid-column: 1 / -1;
+  align-self: stretch;
+  gap: 12px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) var(--background);
+  white-space: nowrap;
+}
+.display-status-detail > * { flex: none; }
+.display-status-detail > .display-windows-evidence { flex-wrap: nowrap; }
+.display-status-detail:has(> .display-blocked:not([hidden])) > :not(.display-blocked) { display: none; }
 @media (pointer: coarse) {
   .live-board-display { --toolbar-height: 44px; }
 }
@@ -447,7 +473,7 @@ body { margin: 0; }
 .display-seat small { display: block; overflow-wrap: anywhere; }
 .display-waits { margin: 4px 0 0; padding: 0; list-style: none; color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
 .display-waits li { display: flex; justify-content: space-between; align-items: baseline; gap: 5px; overflow-wrap: anywhere; }
-.display-waits span:last-child { flex: none; color: var(--muted); font-size: 11px; }
+.display-waits li > span:last-child { flex: none; color: var(--muted); font-size: 11px; }
 .display-public { grid-column: 1 / -1; }
 .live-board-display .display-seat {
   display: grid;
@@ -458,6 +484,14 @@ body { margin: 0; }
 .display-seat-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .live-board-display .display-waits { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .live-board-display .display-public .display-waits { margin: 0; }
+.display-public .display-public-wait {
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px 2px 3px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.display-public-wait-faces { display: flex; flex-wrap: wrap; gap: 2px; }
 .display-seat-data { min-width: 0; }
 .display-seat-activity {
   display: flex;

@@ -92,12 +92,12 @@ export function evaluateBoardAcceptance({ raw, repeated, causality, geometry, ex
   const completeAdvice = Array.isArray(presentations) && presentations.length > 0 && discardSteps?.length === presentations.length &&
     new Set(presentations.map(item => item.stepId)).size === presentations.length &&
     discardSteps.every(step => presentations.some(item => item.stepId === step.stepId)) &&
-    presentations.every(item => item.candidateCount > 0 && item.seatLabelCount >= 3 &&
+    presentations.every(item => item.candidateCount > 0 && item.seatLabelCount === 3 && item.nativeTileMarkerCount === 0 &&
       Number.isFinite(item.latencyMs) && item.latencyMs >= 0 && item.latencyMs <= 5000);
   checks['P3A-02'] = !native ? missing('需要實機推薦與獨立牌位核對。', raw?.evidence) :
     native.checks.compositorTiming === 'failed' || binding === 'failed' ? failed('候選牌位、公開資訊分析或顯示時間核對失敗。', raw.evidence) :
     binding === 'passed' && native.checks.compositorTiming === 'passed' && completeAdvice ?
-      passed('獨立核對每次出牌時全部合法候選及四家可見資訊。', raw.evidence) :
+      passed('獨立核對每次出牌前的瀏覽器候選、四家可見資訊和牌桌上的三個座位標籤。', raw.evidence) :
       missing('缺少可核對的完整候選與座位畫面。', raw.evidence);
   checks['P3A-03'] = geometry ?? missing('缺少 Windows 實際合成畫面的一般、移動與 125% 測試。');
   checks['P3A-04'] = experience ?? missing('缺少同一手切換及建議模式的實機證據。');
@@ -195,6 +195,12 @@ async function checkedArtifact(proof, folder, type) {
   return path;
 }
 
+function threeSeatCaptions(presentation) {
+  return Array.isArray(presentation) && presentation.length === 3 &&
+    presentation.every(mark => mark?.role === 'seat') &&
+    ['left', 'top', 'right'].every(anchor => presentation.some(mark => mark.anchor === anchor));
+}
+
 async function verifyGeometry(path) {
   if (!path || !existsSync(path)) return missing('缺少 Windows 牌桌實際合成的尺寸、移動與避障證據。', path ? [path] : []);
   try {
@@ -213,7 +219,7 @@ async function verifyGeometry(path) {
     const [base, moved, scaled] = ['base', 'moved', 'scaled125'].map(key => report.checks[key]);
     // Client-only screenshots can be identical when the board has moved but
     // its contents have stayed unchanged. Check the physical origin instead.
-    insist(new Set(screens).size === 3 && [base, moved, scaled].every(entry => entry.presentation?.length > 0 &&
+    insist(new Set(screens).size === 3 && [base, moved, scaled].every(entry => threeSeatCaptions(entry.presentation) &&
       entry.geometry?.foreground === true && Number.isSafeInteger(entry.geometry.processId)) &&
       base.geometry.processId === moved.geometry.processId &&
       (base.geometry.left !== moved.geometry.left || base.geometry.top !== moved.geometry.top) && scaled.scale === 1.25 &&
@@ -243,11 +249,11 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
   const comparable = model => [model.roundId, model.turnId, model.decision?.recommendedSlotId,
     model.decision?.recommendations, model.decision?.candidates, model.seats, model.publicView];
   const freshlyPresented = model => model.overlay?.visible === true && model.overlay.frameIndex === model.frameIndex &&
-    model.overlay.presentation?.length > 0;
+    threeSeatCaptions(model.overlay.presentation);
   const visible = model => freshlyPresented(model) || (model.overlay?.visible === true &&
     model.overlay.retainedInFrameIndex === model.frameIndex && frames.get(model.frameIndex)?.overlayVisible === true &&
     models.some(prior => prior.frameIndex === model.overlay.frameIndex && freshlyPresented(prior) &&
-      prior.geometryVersion === model.geometryVersion && prior.turnId === model.turnId &&
+      prior.geometryVersion === model.geometryVersion && prior.runId === model.runId && prior.matchId === model.matchId &&
       isDeepStrictEqual(prior.overlay.presentation, model.overlay.presentation)));
   const modes = records.map((record, index) => record.trigger === 'mode' ? index : null).filter(index => index !== null);
   const found = modes.flatMap((modeIndex, index) => {

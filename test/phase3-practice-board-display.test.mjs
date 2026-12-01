@@ -166,15 +166,23 @@ test('a stable seat marker is not refreshed when the compositor retained it, and
   const obs = sample();
   const state = display.observe(obs);
   const calls = [];
-  const source = { showOverlay(_frame, marks, options) { calls.push({ marks, options }); return { visible: true }; },
+  const source = { showOverlay(_frame, marks, options) {
+    calls.push({ marks, options });
+    return calls.length === 1 ? { visible: true, captureExcluded: true }
+      : { visible: false, retainedPrevious: true };
+  },
     hideOverlay() { calls.push('hidden'); } };
   await overlay.update(source, obs, state);
   assert.deepEqual(calls[0].marks.filter(mark => mark.role === 'seat').map(mark => mark.label.split(' ')[0]),
     ['上家', '對家', '下家']);
-  assert.equal(calls[0].marks.find(mark => mark.recommended).x, 127);
-  assert.equal(calls[0].options.guardRegions.length, 4);
+  assert.equal(calls[0].marks.length, 3);
+  assert.deepEqual(calls[0].options.guardRegions,
+    calls[0].marks.map(({ x, y, width, height }) => [x, y, width, height]));
   await overlay.update(source, { ...obs, frame: { ...obs.frame, overlayVisible: true } }, state);
   assert.equal(calls.length, 1);
+  const update = { ...state, turnDirection: 'clockwise' };
+  const next = { ...obs, frame: { ...obs.frame, frameIndex: 49, overlayVisible: true } };
+  assert.equal((await overlay.update(source, next, update)).retainedInFrameIndex, 49);
   await overlay.update(source, obs, display.setMode('side'));
   assert.equal(calls.at(-1), 'hidden');
 });
@@ -197,6 +205,72 @@ test('click-through mode changes disarm an in-flight overlay and hold an expired
   assert.equal(expired.decision, null);
   assert.equal(expired.adviceState, 'expired');
   assert.equal(expired.lastPreviewDecision.recommendedSlotId, 'slot-2');
+});
+
+test('retains three native seat captions through advice changes and claim prompts', async () => {
+  const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
+  const display = createPracticeDisplayModel({ now: () => 1030 });
+  const original = sample();
+  const model = display.observe(original);
+  const seatOnly = { ...model, decision: null };
+  const calls = [];
+  const source = { showOverlay(_frame, marks) { calls.push(marks); return { visible: true }; } };
+  await overlay.update(source, original, seatOnly);
+  const next = sample(49, 1010, { turnId: 'round-1/turn-8' });
+  next.frame.overlayVisible = true;
+  const retained = await overlay.update(source, next, seatOnly);
+  assert.equal(retained.retainedInFrameIndex, 49);
+  assert.equal(calls.length, 1);
+  assert.equal((await overlay.update(source, next, model)).retainedInFrameIndex, 49);
+  const following = sample(50, 1020, { turnId: 'round-1/turn-9' });
+  following.frame.overlayVisible = true;
+  assert.equal((await overlay.update(source, following, model)).retainedInFrameIndex, 50);
+  const claim = sample(51, 1025, { active: 'left', family: 'claim' });
+  claim.frame.overlayVisible = true;
+  assert.equal((await overlay.update(source, claim, model)).retainedInFrameIndex, 51);
+  assert.equal(calls[0].length, 3);
+  assert.ok(calls[0].every(mark => mark.role === 'seat'));
+  const variants = sample(52, 1028, { active: 'left', family: 'variants' });
+  variants.frame.overlayVisible = true;
+  assert.equal((await overlay.update(source, variants, model)).retainedInFrameIndex, 52);
+  assert.equal(calls.length, 1);
+});
+
+test('expired advice stays in the analysis while the game keeps only the three seat captions', async () => {
+  let now = 1030;
+  const overlay = createPracticeDisplayOverlay({ now: () => now });
+  const display = createPracticeDisplayModel({ now: () => now });
+  display.observe(sample());
+  now = 4100;
+  const expired = sample(49, 4075);
+  expired.decision = null;
+  const model = display.observe(expired);
+  assert.equal(model.decision, null);
+  assert.equal(model.adviceState, 'expired');
+  assert.equal(model.lastPreviewDecision.recommendedSlotId, 'slot-2');
+  const hover = sample(50, 4090, { waiting: true });
+  const interrupted = display.observe(hover);
+  assert.equal(interrupted.decision, null);
+  assert.equal(interrupted.adviceState, 'expired');
+  assert.equal(interrupted.lastPreviewDecision.recommendedSlotId, 'slot-2');
+  const changed = sample(51, 4095);
+  changed.decision = null;
+  changed.table.turn.candidateSlots[0].tile = 'S';
+  assert.equal(display.observe(changed).lastPreviewDecision, null);
+  let marks, cleared = false, released = false;
+  const source = { showOverlay(_frame, next) { marks = next; return { visible: true, captureExcluded: true }; },
+    hideOverlay() { cleared = true; }, releaseOverlay() { released = true; } };
+  await overlay.update(source, expired, model);
+  assert.deepEqual(marks.map(mark => mark.anchor).sort(), ['left', 'right', 'top']);
+  assert.ok(marks.every(mark => mark.role === 'seat' && !mark.recommended));
+  const background = sample(50, 4130, { foreground: false, active: 'left', family: 'claim' });
+  background.frame.overlayVisible = true;
+  assert.equal((await overlay.update(source, background, { ...model, status: 'paused' })).retainedInFrameIndex, 50);
+  background.frame.overlayVisible = false;
+  assert.equal((await overlay.update(source, background, { ...model, status: 'paused' })).visible, false);
+  assert.equal(cleared, true);
+  await overlay.hide(source, 'capture-paused');
+  assert.equal(released, true);
 });
 
 test('a large panel update is sent once per subscriber despite socket backpressure', async () => {

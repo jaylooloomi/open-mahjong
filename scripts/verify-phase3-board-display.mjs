@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { createOpponentWaitTracker } from '../src/phase2/phase2-opponent-waits.mjs';
-import { practiceDiscardGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
 import { verifyNativePractice } from './phase3-verify-native.mjs';
 import { parseNdjson } from './verify-local-table-log.mjs';
 
@@ -17,12 +16,12 @@ const controlLabels = { 'open-table': '開桌', start: '開始', pass: '過', ch
   hu: '胡', ting: '聽牌', 'cancel-ting': '取消聽牌', 'chi-option': '選擇吃牌組合', back: '返回', 'next-round': '打下一局' };
 const limits = 5000;
 const seats = ['bottom', 'left', 'top', 'right'];
+const captionBoxes = { left: [0.12, 0.23, 0.29, 0.043], top: [0.36, 0.14, 0.28, 0.043], right: [0.59, 0.23, 0.29, 0.043] };
 const integer = Number.isSafeInteger;
 const id = value => typeof value === 'string' && value.length > 0;
 const time = value => integer(value) ? value : typeof value === 'string' ? Date.parse(value) : NaN;
 const same = isDeepStrictEqual;
 const imagePath = /^frames\/\d+\.ppm$/u;
-const boardBox = ([x, y, width, height]) => ({ x, y, width, height });
 const rectangle = value => Array.isArray(value) && value.length === 4 && value.every(integer) &&
   value[0] >= 0 && value[1] >= 0 && value[2] > 0 && value[3] > 0;
 const inside = (outer, inner) => rectangle(outer) && rectangle(inner) &&
@@ -106,10 +105,31 @@ function bindsFrame(model, source) {
 
 function hasOnlyUnknownBoard(model) {
   return model.board === null && model.frameTimeMs === null && model.width === null && model.height === null &&
-    model.decision == null && model.overlay?.visible !== true && matchesGroups(model.publicView) &&
+    model.decision == null && matchesGroups(model.publicView) &&
     Array.isArray(model.seats) && model.seats.length === seats.length && seats.every(position =>
       model.seats.some(seat => seat?.position === position && seat.hand === null && seat.melds === null &&
         seat.discardCount === null && matchesGroups(seat)));
+}
+
+function seatOverlaySource(model, frames) {
+  const { overlay } = model;
+  const paintIndex = overlay.frameIndex;
+  const captureIndex = model.frameIndex ?? overlay.retainedInFrameIndex;
+  const painted = frames.get(paintIndex);
+  const current = frames.get(captureIndex);
+  if (model.mode !== 'attached' || overlay.reason !== null || !integer(paintIndex) || !integer(captureIndex) ||
+      paintIndex > captureIndex || !painted || !current || painted.row.frame.source.foreground !== true ||
+      ![painted, current].every(({ table }) => table.runId === model.runId && table.matchId === model.matchId &&
+        table.state?.observation === 'table') ||
+      painted.row.frame.source.version !== current.row.frame.source.version ||
+      !same(painted.row.frame.board, current.row.frame.board) ||
+      (model.frameIndex === null && (model.blockedReason !== 'window-not-foreground' ||
+        current.row.frame.source.foreground !== false || overlay.captureExcluded !== true)) ||
+      (model.frameIndex !== null && model.status !== 'table') ||
+      (captureIndex > paintIndex && (overlay.retainedInFrameIndex !== captureIndex ||
+        current.row.frame.overlayVisible !== true))) return null;
+  const regions = captionRegions(overlay, painted.row.frame.board);
+  return regions && { painted, current, regions };
 }
 
 function inspectDisplay(rows, frames, errors) {
@@ -131,20 +151,15 @@ function inspectDisplay(rows, frames, errors) {
     lastAt = availableAt;
     lastSource = model.sourceTimeMs;
     const source = frames.get(model.frameIndex);
+    const nativeOverlay = model.overlay?.visible === true ? seatOverlaySource(model, frames) : null;
     if (model.frameIndex === null ? !hasOnlyUnknownBoard(model)
       : !source || !bindsFrame(model, source)) {
       errors.push('Display row ' + (index + 1) + ' does not bind to its own capture, advice or public evidence.');
       continue;
     }
-    lastFrame = model.frameIndex ?? lastFrame;
-    if (model.overlay?.visible === true) {
-      const shown = frames.get(model.overlay.frameIndex);
-      if (model.mode !== 'attached' || model.status !== 'table' || !integer(model.overlay.frameIndex) ||
-          model.overlay.frameIndex > lastFrame || !shown || shown.table.roundId !== model.roundId ||
-          shown.table.turnId !== model.turnId || shown.row.frame.source.version !== model.geometryVersion) {
-        errors.push('Display row ' + (index + 1) + ' shows an overlay out of scope.');
-      }
-    }
+    lastFrame = model.frameIndex ?? nativeOverlay?.current.row.frame.index ?? lastFrame;
+    if (model.overlay?.visible === true && !nativeOverlay)
+      errors.push('Display row ' + (index + 1) + ' does not show exactly three in-scope native seat captions.');
     const previousEventCount = eventHistory.size;
     if (model.events.length < previousEventCount) {
       errors.push('Display row ' + (index + 1) + ' removed prior timeline evidence.');
@@ -162,7 +177,7 @@ function inspectDisplay(rows, frames, errors) {
       }
       if (!prior) eventHistory.set(expected, { event, model });
     }
-    if (source) bound.push({ model, ...source });
+    if (source) bound.push({ model, ...source, nativeOverlay });
   }
   if (!bound.length) errors.push('No recorded model is bound to a Windows capture.');
   return { bound, events: [...eventHistory.values()].sort((a, b) => a.event.id - b.event.id) };
@@ -193,12 +208,11 @@ function legalWindow(tableRows, step) {
   return opening && { slots, opening };
 }
 
-function boundGuard(frame, tile, images) {
+function boundGuard(frame, regions, images) {
   if (!imagePath.test(frame.image)) return null;
   const rgbFile = images.get(frame.image);
   const { width, height } = frame.source;
   const header = Buffer.from('P6\n' + width + ' ' + height + '\n255\n');
-  const regions = practiceDiscardGuardRegions(boardBox(frame.board), tile);
   if (!regions || !Buffer.isBuffer(rgbFile) || rgbFile.length !== header.length + width * height * 3 ||
       !rgbFile.subarray(0, header.length).equals(header) ||
       createHash('sha256').update(rgbFile).digest('hex') !== frame.sha256) return null;
@@ -212,46 +226,53 @@ function boundGuard(frame, tile, images) {
   return hash.digest('base64');
 }
 
-function validMarks(overlay, bounds, board) {
+function captionRegions(overlay, board) {
   const markers = overlay.presentation;
-  if (!Array.isArray(markers) || markers.length !== 4 || overlay.markers !== markers.length ||
-      !markers.every((mark, index) => mark?.index === index &&
-        inside(board, [mark.labelX, mark.labelY, mark.labelWidth, mark.labelHeight]))) return false;
-  const seatMarks = markers.filter(mark => mark.role === 'seat');
-  const tileMarks = markers.filter(mark => mark.role === 'tile');
-  return seatMarks.length === 3 && ['left', 'top', 'right'].every(seat => seatMarks.some(mark => mark.anchor === seat)) &&
-    tileMarks.length === 1 && tileMarks[0].x === bounds[0] + 3 && tileMarks[0].y === bounds[1] + 3 &&
-    tileMarks[0].labelY + tileMarks[0].labelHeight <= bounds[1];
+  if (!rectangle(board) || !Array.isArray(markers) || markers.length !== 3 || overlay.markers !== markers.length ||
+      new Set(markers.map(mark => mark?.anchor)).size !== markers.length) return null;
+  const [x, y, width, height] = board;
+  const regions = [];
+  for (const [index, mark] of markers.entries()) {
+    if (mark?.index !== index || mark.role !== 'seat' || !Object.hasOwn(captionBoxes, mark.anchor)) return null;
+    const [left, top, w, h] = captionBoxes[mark.anchor];
+    const region = [x + Math.round(left * width), y + Math.round(top * height),
+      Math.round(w * width), Math.round(h * height)];
+    if (!inside(board, region) || !same(region, [mark.labelX, mark.labelY, mark.labelWidth, mark.labelHeight]) ||
+        mark.x !== region[0] + 2 || mark.y !== region[1] + 2) return null;
+    regions.push(region);
+  }
+  return regions;
 }
 
 function presentationFor(entry, expected, request, outcome, images) {
-  const { model, row, table } = entry;
+  const { model, row, table, nativeOverlay } = entry;
   const { decision, overlay } = model;
-  if (model.mode !== 'attached' || !decision || overlay?.visible !== true || overlay.reason !== null ||
-      overlay.frameIndex !== model.frameIndex ||
+  if (!decision || !nativeOverlay ||
       model.roundId !== request.intent.roundId || model.turnId !== request.intent.turnId ||
       model.runId !== request.intent.runId || model.frameIndex > request.intent.frameIndex ||
       !integer(overlay.presentedTickMs) || overlay.presentedTickMs < 0 || overlay.presentedTickMs > outcome.action.tickMs ||
-      !Number.isFinite(overlay.confirmedAtMs) || overlay.confirmedAtMs < decision.computedAtMs ||
-      overlay.confirmedAtMs >= table.turn.eligibleSinceMs + limits ||
-      table.turn.deadlineAtMs != null && overlay.confirmedAtMs >= table.turn.deadlineAtMs ||
       model.events.some(event => event.type === 'action-sent' && event.actionId === request.intent.intentId)) return null;
   const selected = decision.candidates.find(item => item.slotId === decision.recommendedSlotId);
   if (!selected || expected.slots.size !== decision.candidates.length ||
       new Set(decision.candidates.map(candidate => candidate.slotId)).size !== expected.slots.size ||
       decision.candidates.some(candidate => candidate.legal !== 'valid' || expected.slots.get(candidate.slotId) !== candidate.tile) ||
-      selected.tile !== request.intent.tile || !same(selected.bounds, request.intent.bounds) ||
-      !validMarks(overlay, selected.bounds, model.board)) return null;
+      selected.tile !== request.intent.tile || !same(selected.bounds, request.intent.bounds)) return null;
   const openedAt = time(expected.opening.at);
-  const confirmedAt = time(row.frame.observedAt) + overlay.confirmedAtMs - row.frame.observedAtMs;
-  if (time(row.frame.observedAt) < openedAt || confirmedAt < openedAt || confirmedAt > openedAt + limits ||
-      confirmedAt > time(request.at) + 1 || confirmedAt > time(model.availableAt) + 1 ||
-      time(model.availableAt) > time(request.at) + 1) return null;
-  const digest = boundGuard(row.frame, selected.bounds, images);
+  const availableAt = time(model.availableAt);
+  const adviceDeadline = Math.min(table.turn.eligibleSinceMs + limits, table.turn.deadlineAtMs ?? Infinity);
+  const paintFrame = nativeOverlay.painted.row.frame;
+  const paintAgeMs = overlay.confirmedAtMs - paintFrame.observedAtMs;
+  if (!Number.isFinite(paintAgeMs) || paintAgeMs < 0 || paintAgeMs >= 850 ||
+      time(paintFrame.observedAt) + paintAgeMs > availableAt + 1 ||
+      time(row.frame.observedAt) < openedAt || availableAt < openedAt || availableAt > openedAt + limits ||
+      availableAt > time(request.at) + 1 ||
+      row.frame.observedAtMs + availableAt - time(row.frame.observedAt) >= adviceDeadline) return null;
+  const digest = boundGuard(paintFrame, nativeOverlay.regions, images);
   if (!digest || overlay.pixelGuardRgbSha256Base64 !== digest) return null;
-  return { frameIndex: model.frameIndex, compositorTickMs: overlay.presentedTickMs, availableAt: model.availableAt,
-    frameSha256: row.frame.sha256, guardSha256Base64: digest,
-    latencyMs: Math.ceil(confirmedAt - openedAt), seatLabelCount: 3, candidateCount: decision.candidates.length };
+  return { frameIndex: model.frameIndex, overlayFrameIndex: paintFrame.index, compositorTickMs: overlay.presentedTickMs,
+    availableAt: model.availableAt, frameSha256: row.frame.sha256, overlayFrameSha256: paintFrame.sha256, guardSha256Base64: digest,
+    latencyMs: Math.ceil(availableAt - openedAt), seatLabelCount: nativeOverlay.regions.length, nativeTileMarkerCount: 0,
+    candidateCount: decision.candidates.length };
 }
 
 function visualRackDiscard(frames, step, evidence, before, current, outcome) {
@@ -361,7 +382,7 @@ export function verifyPracticeBoardDisplay({ tableRows, nativeRows, displayRows,
     const presented = expected ? (rowsByTurn.get(request.intent.turnId) ?? [])
       .map(entry => presentationFor(entry, expected, request, outcome, images)).find(Boolean) : null;
     if (!presented) presentationErrors.push('Native discard ' + step.stepId +
-      ' lacks an on-time, guarded compositor marker for its exact clicked tile and independently legal slots.');
+      ' lacks on-time monitor advice for its exact click and independently legal slots, or guarded native seat captions.');
     else presentations.push({ stepId: step.stepId, tile: step.tile, clickFrame: step.frameIndex,
       openingSeq: expected.opening.seq, ...presented });
   }

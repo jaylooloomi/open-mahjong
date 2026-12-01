@@ -12,7 +12,7 @@ function acceptedRaw() {
     report: {
       source: 'windows-physical-board-display', version: 1, passed: true,
       checks: { captureBinding: 'passed', compositorTiming: 'passed', actionTimeline: 'passed', verifiedNativeRound: 'passed' },
-      displayPresentations: [{ stepId: 'step-4', latencyMs: 423, candidateCount: 17, seatLabelCount: 4 }],
+      displayPresentations: [{ stepId: 'step-4', latencyMs: 423, candidateCount: 17, seatLabelCount: 3, nativeTileMarkerCount: 0 }],
       native: { passed: true, practiceMode: 'autonomous', rounds: [{ kind: 'draw' }], steps: [{ kind: 'discard', stepId: 'step-4' }] },
     },
   };
@@ -26,6 +26,8 @@ test('only exact physical, complete evidence and both full suites satisfy the go
     report => { report.native.practiceMode = 'exercise'; },
     report => { report.native.rounds.length = 0; },
     report => { report.displayPresentations[0].latencyMs = 5000.01; },
+    report => { report.displayPresentations[0].seatLabelCount = 4; },
+    report => { report.displayPresentations[0].nativeTileMarkerCount = 1; },
     report => { report.displayPresentations[0].stepId = 'unrelated'; },
     report => { report.native.steps.push({ kind: 'discard', stepId: 'missing' }); },
   ]) {
@@ -51,7 +53,8 @@ function model(frameIndex, at, mode, visible, trigger = null) {
     frameIndex, mode, availableAt: date(at), geometryVersion: 'geometry-version', roundId: 'round-1', turnId: 'round-1/turn-3',
     board, width: 784, height: 784, autoEnabled: false,
     decision: { computedAtMs: at, recommendedSlotId: 'tile-2', candidates: [{ slotId: 'tile-2', tile: 'F' }] },
-    events: [{ id: 2 }, { id: 1 }], overlay: { frameIndex, visible, presentation: visible ? [{}] : [] },
+    events: [{ id: 2 }, { id: 1 }], overlay: { frameIndex, visible,
+      presentation: visible ? ['left', 'top', 'right'].map(anchor => ({ anchor, role: 'seat' })) : [] },
   } };
 }
 

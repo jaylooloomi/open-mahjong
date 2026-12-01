@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -207,7 +208,7 @@ public static class MahjongWindowsCapture
     }
 
     private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, CropLayout layout,
-        bool checkOcclusion, IntPtr excludedOverlay = default(IntPtr))
+        bool checkOcclusion, IntPtr excludedOverlay = default(IntPtr), Rectangle[] visibleMarks = null)
     {
         UsePhysicalCoordinates();
         if (layout != null) layout.AssertValid();
@@ -251,6 +252,11 @@ public static class MahjongWindowsCapture
             {
                 uint occludingProcess;
                 GetWindowThreadProcessId(above, out occludingProcess);
+                // The display can keep already-validated passive marks through
+                // an overlapping Chrome popup only if it covers none of them.
+                if (visibleMarks != null && occludingProcess == processId &&
+                    !visibleMarks.Any(mark => mark.IntersectsWith(Rectangle.FromLTRB(other.Left - origin.X,
+                        other.Top - origin.Y, other.Right - origin.X, other.Bottom - origin.Y)))) continue;
                 var error = new InvalidOperationException("capture-region-occluded");
                 error.Data["occludingWindow"] = above.ToInt64();
                 error.Data["occludingProcess"] = occludingProcess;
@@ -268,12 +274,15 @@ public static class MahjongWindowsCapture
         };
     }
 
-    public static bool IsCurrentOverlayTarget(long handle, uint processId, int x, int y, int width, int height, string version)
+    internal static bool IsCurrentOverlayTarget(long handle, uint processId, int x, int y, int width, int height,
+        string version, IntPtr overlay, Rectangle[] passiveMarks)
     {
         try
         {
-            var region = Inspect(handle, processId, x, y, width, height, null, false);
-            return region.foreground && region.version == version;
+            uint owner;
+            if (GetWindowThreadProcessId(overlay, out owner) == 0 || owner != GetCurrentProcessId()) return false;
+            var region = Inspect(handle, processId, x, y, width, height, null, true, overlay, passiveMarks);
+            return (region.foreground || passiveMarks != null) && region.version == version;
         }
         catch (InvalidOperationException) { return false; }
     }

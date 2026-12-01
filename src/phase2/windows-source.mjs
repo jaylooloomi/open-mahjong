@@ -321,12 +321,12 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     }
   }
 
-  async function hideOverlay() {
+  async function hideOverlay(release = false) {
     const epoch = ++overlayEpoch;
-    if (overlayCreated && !closed) {
+    if ((overlayCreated || release) && !closed) {
       await waitForOverlayRequest();
       if (epoch === overlayEpoch && !closed) {
-        await request({ op: 'overlay-clear' }).then(() => {
+        await request({ op: release ? 'overlay-release' : 'overlay-clear' }).then(() => {
           if (epoch === overlayEpoch) overlayCreated = false;
         }).catch(() => {});
       }
@@ -417,10 +417,15 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         }
         return { ...result, reason: result.visible ? null : 'overlay-target-not-current' };
       } catch (error) {
-        return { visible: false, reason: error.message, markers: 0 };
+        return { visible: false, reason: error.message, markers: 0,
+          ...(error.captureDetails?.overlayRetained === true && { retainedPrevious: true }) };
       }
     },
     hideOverlay,
+    releaseOverlay() {
+      overlayPreparation = null;
+      return hideOverlay(true);
+    },
     setAutoEnabled(enabled) {
       auto = !closed && !requiresReselection && enabled === true;
       generation++;

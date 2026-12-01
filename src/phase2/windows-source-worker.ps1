@@ -131,6 +131,7 @@ function Get-OverlayMarks($Items, [int]$Width, [int]$Height, [bool]$Practice) {
 try { while ($null -ne ($line = [Console]::ReadLine())) {
     $command = $null
     $resume = $false
+    $paintStarted = $false
     try {
         $command = ConvertFrom-Json -InputObject $line
         if ($command.op -eq 'list-targets' -or $command.op -eq 'describe-target') {
@@ -152,8 +153,13 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{ ready = $true } } -Compress))
             continue
         }
-        if ($command.op -eq 'overlay-clear') {
-            if ($overlayWindow) { $overlayWindow.Clear() }
+        if ($command.op -in @('overlay-clear', 'overlay-release')) {
+            if ($overlayWindow) {
+                if ($command.op -eq 'overlay-release') {
+                    $overlayWindow.Dispose()
+                    $overlayWindow = $null
+                } else { $overlayWindow.Clear() }
+            }
             $overlayState = $null
             [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{ visible = $false } } -Compress))
             continue
@@ -184,10 +190,14 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             if ($overlayWindow) {
                 $guarded = $null -ne $overlayState.guard
                 $retained = $excludedOverlay -ne 0
-                $digest = if (!$resume -and !$retained) { $null }
+                $passiveRetention = $retained -and $overlayState.passiveOnly
+                # Keep fixed seat captions through changes in the board pixels.
+                # Live recommendations still require exact pixels.
+                $checkContent = ($resume -or $retained) -and !$passiveRetention
+                $digest = if (!$checkContent) { $null }
                     elseif ($guarded) { Get-OverlayRegionDigest $pixels $after.width $after.height $overlayState.guard $overlayState.marks }
                     else { Get-FrameDigest $pixels }
-                if (!$after.foreground -or (($resume -or $retained) -and $digest -cne $overlayState.digest)) {
+                if ((!$after.foreground -and !$passiveRetention) -or ($checkContent -and $digest -cne $overlayState.digest)) {
                     $overlayWindow.Clear()
                     $overlayState = $null
                     $resume = $false
@@ -247,9 +257,11 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $after = [MahjongWindowsCapture]::InspectCapture($handle, $before.processId, $region.x, $region.y,
                 $region.width, $region.height, $selectedLayout, $excludedOverlay)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'overlay-target-not-current' }
+            $paintStarted = $true
             $visible = $overlayWindow.Update($handle, $after.processId, $region.x, $region.y,
               $after, [MahjongWindowsOverlay+Mark[]]@($marks), $until)
             $overlayState = if ($visible) { @{ digest = $digest; guard = $command.pixelGuard; marks = $marks;
+                passiveOnly = $guarded -and @($marks | Where-Object { $_.role -ceq 'tile' }).Count -eq 0;
                 keepVisible = $false; hardUntil = $until } } else { $null }
             $resume = $false
             $result = @{ visible = $visible; markers = $command.marks.Count }
@@ -279,12 +291,23 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
         $reply = @{ id = $command.id; ok = $true; result = $result }
     } catch {
         $failure = $_.Exception.GetBaseException()
-        if ($overlayWindow) { try { $overlayWindow.Clear() } catch {} }
-        $overlayState = $null
+        $temporaryOcclusion = $command.op -eq 'capture' -and $failure.Message -eq 'capture-region-occluded' -and
+            $failure.Data['occludingProcess'] -eq $command.processId
+        $replacementNotPainted = $command.op -eq 'overlay-show' -and !$paintStarted -and
+            $failure.Message -eq 'overlay-frame-pixels-changed'
+        $keptPassive = ($temporaryOcclusion -or $replacementNotPainted) -and $overlayState.passiveOnly -and
+            $null -ne $overlayWindow -and $overlayWindow.IsPassiveVisible()
+        if (!$keptPassive) {
+            if ($overlayWindow) { try { $overlayWindow.Clear() } catch {} }
+            $overlayState = $null
+        }
         $resume = $false
         $reply = @{ id = $command.id; ok = $false; error = $failure.Message }
         if ($failure.Data.Contains('occludingWindow')) {
-            $reply.captureDetails = @{ window = $failure.Data['occludingWindow']; processId = $failure.Data['occludingProcess'] }
+            $reply.captureDetails = @{ window = $failure.Data['occludingWindow']; processId = $failure.Data['occludingProcess'];
+                overlayRetained = $keptPassive }
+        } elseif ($keptPassive) {
+            $reply.captureDetails = @{ overlayRetained = $true }
         }
     }
     if ($resume) { [void]$overlayWindow.Resume($false) }

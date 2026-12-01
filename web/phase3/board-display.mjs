@@ -198,10 +198,12 @@ export function mountBoardDisplay(root, {
       <strong data-board-status></strong>
       <span data-board-scope></span>
       <time data-board-clock></time>
+      ${readOnly ? '' : '<div class="display-status-detail">'}
       <span class="display-blocked" data-board-blocked hidden></span>
       ${canControlCapture ? '<span class="display-capture-notice" data-capture-notice role="status" hidden></span>' : ''}
       ${canShowWindows ? `<div class="display-windows-evidence" data-windows-evidence hidden></div>
       <span class="display-capture-notice" data-windows-notice role="status" hidden></span>` : ''}
+      ${readOnly ? '' : '</div>'}
     </div>
     <div class="display-layout">
       <div class="display-board-column">
@@ -303,9 +305,7 @@ export function mountBoardDisplay(root, {
   let slotHighlights = new Map();
   let callout;
   const renderedSeats = new Map();
-  let upstreamActivity;
-  let activityRows = new Map();
-  let activityScope;
+  const seatActivities = new Map();
   let renderedEvents = new Map();
   let decisionKey;
   let comparisonKey;
@@ -542,14 +542,19 @@ export function mountBoardDisplay(root, {
 
   function showDecision(model, candidates, recommended) {
     const decision = model.decision;
-    const selected = recommended[0];
+    const previous = !readOnly && !recommended.length ? model.lastPreviewDecision : null;
+    const previousChoices = recommendations(previous, array(previous?.candidates), 'overall');
+    const saved = previousChoices.length > 0 &&
+      (['expired', 'waiting-rack'].includes(model.adviceState) || model.analysisPaused === true);
+    const displayed = saved ? previousChoices : recommended;
+    const selected = displayed[0];
     const remaining = model.remainingMs;
     setText(query('[data-board-deadline]'), Number.isFinite(remaining)
       ? '剩 ' + (Math.ceil(Math.max(0, remaining) / 100) / 10).toFixed(1) + ' 秒' : '出牌時限未知');
-    const names = selected ? distinctTiles(recommended) : ['—'];
-    const tied = recommended.length > 1;
+    const names = selected ? distinctTiles(displayed) : ['—'];
+    const tied = displayed.length > 1;
     const stateLabel = !readOnly ? adviceStates.get(model.adviceState) : null;
-    const slots = selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
+    const slots = saved ? stateLabel : selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
       : stateLabel ?? (decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料');
     const reason = selected ? reasons(selected) || '推薦理由未知' : '';
     const tags = recommendationKinds.map(([kind, label]) => {
@@ -560,22 +565,20 @@ export function mountBoardDisplay(root, {
     });
     const action = model.action;
     if (action) tags.unshift((nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status));
-    const nextDecisionKey = JSON.stringify([names, tied, slots, reason, tags]);
+    const nextDecisionKey = JSON.stringify([names, tied, saved, slots, reason, tags]);
     if (nextDecisionKey !== decisionKey) {
       decisionKey = nextDecisionKey;
       recommendedTiles.replaceChildren(...names.map(name => node('span', name, 'display-tile')));
       query('.display-hero').toggleAttribute('data-tied', tied);
-      query('.display-choice').textContent = tied ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
+      query('.display-choice').textContent = saved ? '本巡最後建議' : tied ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
       query('[data-recommended-slot]').textContent = slots;
       query('.display-reason').textContent = reason;
       pills.replaceChildren(...tags.map(tag => node('span', tag, 'display-pill')));
     }
     if (lastAdvice) {
-      const previous = !selected ? model.lastPreviewDecision : null;
-      const previousChoices = recommendations(previous, array(previous?.candidates), 'overall');
-      const previousLabel = model.adviceState === 'expired' ? '本巡最後建議' : '上次建議';
-      setText(lastAdvice, previousChoices.length ? previousLabel + ' · ' + distinctTiles(previousChoices).join('、') : '');
-      lastAdvice.hidden = previousChoices.length === 0;
+      const showPrevious = !saved && previousChoices.length > 0;
+      setText(lastAdvice, showPrevious ? '上次建議 · ' + distinctTiles(previousChoices).join('、') : '');
+      lastAdvice.hidden = !showPrevious;
     }
 
     setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown);
@@ -645,6 +648,7 @@ export function mountBoardDisplay(root, {
     const body = readOnly ? card : node('div', undefined, 'display-seat-data');
     heading.append(node('h3', name));
     if (waits.status) heading.append(node('small', waits.status));
+    else if (!readOnly && publicView) heading.append(node('small', '尚無可顯示的推估'));
     if (!publicView) {
       const hand = Array.isArray(seat?.hand) ? seat.hand.map(tileLabel).join('、') || '0 張' : unknown;
       const melds = Array.isArray(seat?.melds) ? seat.melds.map(group => array(group).map(tileLabel).join('、')).join('／') || '0 組' : unknown;
@@ -655,18 +659,32 @@ export function mountBoardDisplay(root, {
     const list = node('ul', undefined, 'display-waits');
     for (const group of waits.groups) {
       const line = node('li');
-      line.append(node('span', tileGroup(group?.tiles)), node('span', percent(group?.probability)));
+      const name = tileGroup(group?.tiles);
+      const probability = percent(group?.probability);
+      if (!readOnly && publicView) {
+        const faces = node('span', undefined, 'display-public-wait-faces');
+        faces.append(...array(group?.tiles).map(tileIcon));
+        line.className = 'display-public-wait';
+        line.title = name + ' · 推估 ' + probability;
+        line.setAttribute('aria-label', line.title);
+        line.append(faces);
+      } else line.append(node('span', name));
+      line.append(node('span', probability));
       list.append(line);
     }
     if (list.childElementCount) body.append(list);
-    if (!readOnly && name === '上家') {
-      if (!upstreamActivity) {
-        upstreamActivity = node('ol', undefined, 'display-seat-activity');
-        upstreamActivity.setAttribute('aria-label', '上家動作，依時間由早到晚');
-        upstreamActivity.tabIndex = 0;
-        upstreamActivity.hidden = true;
+    if (!readOnly && !publicView) {
+      let activity = seatActivities.get(position);
+      if (!activity) {
+        const list = node('ol', undefined, 'display-seat-activity');
+        list.tabIndex = 0;
+        list.hidden = true;
+        activity = { list, rows: new Map(), scope: undefined };
+        seatActivities.set(position, activity);
       }
-      body.append(upstreamActivity);
+      const label = (position === 'bottom' ? '我的動作' : name + '動作') + '，依時間由早到晚';
+      if (activity.list.getAttribute('aria-label') !== label) activity.list.setAttribute('aria-label', label);
+      body.append(activity.list);
     }
     if (!readOnly) card.append(heading, body);
     return card;
@@ -688,35 +706,55 @@ export function mountBoardDisplay(root, {
 
     const downstream = downstreamSeat(model.turnDirection);
     const upstream = downstream === 'right' ? 'left' : 'right';
-    const preserveActivityFocus = upstreamActivity && doc.activeElement === upstreamActivity;
-    const activityScroll = upstreamActivity ? {
-      left: upstreamActivity.scrollLeft,
-      atEnd: upstreamActivity.scrollLeft >= upstreamActivity.scrollWidth - upstreamActivity.clientWidth - 2,
-    } : null;
-    const positions = readOnly ? [...seats.keys()] : [downstream, 'top', upstream, 'bottom'];
-    const cards = positions.map(position => cardFor(position, seatHeading(position, model.turnDirection), bySeat.get(position)));
-    cards.push(cardFor(null, '別人怎麼讀我', model.publicView));
+    const focused = doc.activeElement;
+    const activityScroll = new Map([...seatActivities].map(([position, { list }]) => [position, {
+      left: list.scrollLeft,
+      atEnd: list.scrollLeft >= list.scrollWidth - list.clientWidth - 2,
+    }]));
+    const positions = readOnly ? [...seats.keys(), null] : [downstream, 'top', upstream, null, 'bottom'];
+    const cards = positions.map(position => {
+      if (position === null) return cardFor(null, '別人怎麼讀我', model.publicView);
+      const name = !readOnly && position === 'bottom' ? '真實的我' : seatHeading(position, model.turnDirection);
+      return cardFor(position, name, bySeat.get(position));
+    });
     cards.forEach((card, index) => {
       if (seatList.children[index] !== card) seatList.insertBefore(card, seatList.children[index] ?? null);
     });
-    if (upstreamActivity) {
-      showSeatActivity(upstream, model.roundId, bySeat.get(upstream)?.activity, activityScroll);
-      if (preserveActivityFocus && doc.activeElement !== upstreamActivity && !upstreamActivity.hidden)
-        upstreamActivity.focus({ preventScroll: true });
+    const scope = JSON.stringify([model.runId, model.roundId]);
+    for (const [position, activity] of seatActivities) {
+      showSeatActivity(activity, scope, bySeat.get(position)?.activity, activityScroll.get(position));
+      if (focused === activity.list && doc.activeElement !== focused && !activity.list.hidden)
+        activity.list.focus({ preventScroll: true });
     }
   }
 
-  function showSeatActivity(position, roundId, activity, scroll) {
-    const list = upstreamActivity;
+  function tileIcon(tile) {
+    const face = node('span', undefined, 'display-activity-tile');
+    const glyph = tileFace(tile);
+    const sprite = tileSprite(tile);
+    const name = tileLabel(tile);
+    face.title = name === unknown ? '未知牌' : name;
+    face.setAttribute('aria-hidden', 'true');
+    if (glyph) face.append(node('span', glyph, 'display-activity-glyph'));
+    face.append(node('span', name === unknown ? '？' : name, 'display-activity-tile-name'));
+    if (sprite) {
+      const artwork = node('span', undefined, 'display-activity-artwork');
+      artwork.style.backgroundPosition = `${sprite[0] / 8 * 100}% ${sprite[1] / 4 * 100}%`;
+      face.append(artwork);
+    }
+    return face;
+  }
+
+  function showSeatActivity(state, scope, activity, scroll) {
+    const { list, rows } = state;
     const entries = array(activity).filter(Boolean);
     list.hidden = !entries.length;
-    const scope = JSON.stringify([position, roundId]);
-    const followLatest = scope !== activityScope || scroll?.atEnd !== false;
+    const followLatest = scope !== state.scope || scroll?.atEnd !== false;
     const nextRows = new Map();
     entries.forEach((entry, index) => {
       const tiles = array(entry.tiles);
       const key = JSON.stringify([entry.id ?? index, entry.roundId, entry.kind, entry.timeMs, tiles]);
-      let ticket = activityRows.get(key);
+      let ticket = rows.get(key);
       if (!ticket) {
         const [action, symbol] = entry.kind === 'meld' && !Number.isFinite(entry.timeMs) ? ['已見副露，時間未知', '已露']
           : activityKinds.get(entry.kind) ?? ['未知動作', '？'];
@@ -733,28 +771,14 @@ export function mountBoardDisplay(root, {
           badge.setAttribute('aria-hidden', 'true');
           ticket.append(badge);
         }
-        tiles.forEach((tile, i) => {
-          const face = node('span', undefined, 'display-activity-tile');
-          const glyph = tileFace(tile);
-          const sprite = tileSprite(tile);
-          face.title = names[i];
-          face.setAttribute('aria-hidden', 'true');
-          if (glyph) face.append(node('span', glyph, 'display-activity-glyph'));
-          face.append(node('span', names[i] === '未知牌' ? '？' : names[i], 'display-activity-tile-name'));
-          if (sprite) {
-            const artwork = node('span', undefined, 'display-activity-artwork');
-            artwork.style.backgroundPosition = `${sprite[0] / 8 * 100}% ${sprite[1] / 4 * 100}%`;
-            face.append(artwork);
-          }
-          ticket.append(face);
-        });
+        ticket.append(...tiles.map(tileIcon));
       }
       if (list.children[index] !== ticket) list.insertBefore(ticket, list.children[index] ?? null);
       nextRows.set(key, ticket);
     });
-    for (const [key, ticket] of activityRows) if (!nextRows.has(key)) ticket.remove();
-    activityRows = nextRows;
-    activityScope = scope;
+    for (const [key, ticket] of rows) if (!nextRows.has(key)) ticket.remove();
+    state.rows = nextRows;
+    state.scope = scope;
     if (!list.hidden) list.scrollLeft = followLatest ? list.scrollWidth : scroll.left;
   }
 

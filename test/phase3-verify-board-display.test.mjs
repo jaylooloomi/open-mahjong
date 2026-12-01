@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { verifyPracticeBoardDisplay } from '../scripts/verify-phase3-board-display.mjs';
 import { createOpponentWaitTracker } from '../src/phase2/phase2-opponent-waits.mjs';
-import { practiceDiscardGuardRegions } from '../src/phase3/practice-pixel-guard.mjs';
 
 const wall = 1770000000000;
 const stamp = ms => new Date(wall + ms).toISOString();
@@ -15,7 +14,7 @@ const positions = ['bottom', 'left', 'top', 'right'];
 const unknown = { groups: [], basis: 'unknown', status: 'unknown', evidenceCount: 0 };
 const tileBounds = [149, 711, 28, 38];
 
-function fixture({ rackFallback = false } = {}) {
+function fixture({ rackFallback = false, retainedCaptions = false } = {}) {
   const tableRows = [];
   const nativeRows = [{ type: 'native.start', source: 'windows-physical-practice', at: stamp(0) }];
   const displayRows = [];
@@ -94,46 +93,53 @@ function fixture({ rackFallback = false } = {}) {
   table('ui.state', 150, 1, 1, { wait: 'your-discard', activeSeat: '0', discardable: 2,
     discardSlots: [{ slot: 0, face: 10 }, { slot: 1, face: 16 }] });
   const turnId = 'round-1/turn-1';
-  const deal = capture(2, 160, 176, 'table', 'round-1', turnId);
+  const priorPaint = retainedCaptions ? capture(2, 153, 155, 'table', 'round-1', null) : null;
+  if (priorPaint) nativeRows.push(priorPaint);
+  const dealIndex = retainedCaptions ? 3 : 2;
+  const deal = capture(dealIndex, 160, 176, 'table', 'round-1', turnId);
+  if (priorPaint) deal.frame.overlayVisible = true;
   const current = deal.events.at(-1);
   current.turn = { selfSeat: 'bottom', activeSeat: 'bottom', canDiscard: true, eligibleSinceMs: 160, deadlineAtMs: 5160,
     candidateSlots: [{ id: 'web-tile-1', tile: '2m', bounds: tileBounds }, { id: 'web-tile-2', tile: '8m', bounds: [178, 711, 28, 38] }] };
   if (rackFallback) Object.assign(current.state.seats[0], { hand: ['2m', '8m'], melds: [] });
   acknowledge(started, '開始', deal, 161);
-  deal.decision = { ...identities, sourceFrameIndex: 2, roundId: 'round-1', turnId, geometryVersion: 'window',
+  deal.decision = { ...identities, sourceFrameIndex: dealIndex, roundId: 'round-1', turnId, geometryVersion: 'window',
     sourceTimeMs: 160, basedOnAvailableAtMs: 161, computedAtMs: 162,
     candidates: current.turn.candidateSlots.map(slot => ({ slotId: slot.id, tile: slot.tile, legal: 'valid',
       offense: null, dealInRisk: null, nextSeatImpact: null, reasons: ['光學辨識的合法牌位'] })),
     recommendedSlotId: 'web-tile-1', recommendations: { balanced: null, attack: 'web-tile-1', defense: null } };
   const decision = { ...deal.decision, eligible: true,
     candidates: deal.decision.candidates.map((candidate, index) => ({ ...candidate, waits: null, bounds: current.turn.candidateSlots[index].bounds })) };
-  const guard = practiceDiscardGuardRegions({ x: 0, y: 0, width: 784, height: 784 }, tileBounds);
-  const bytes = guard.reduce((total, [, , width, height]) => total + width * height * 3, 0);
-  const markers = ['left', 'top', 'right'].map((anchor, index) => ({ index, role: 'seat', anchor, x: 90 + index * 85,
-    y: 110, labelX: 90 + index * 85, labelY: 108, labelWidth: 80, labelHeight: 17 }));
-  const overlay = { visible: true, markers: 4, frameIndex: 2, confirmedAtMs: 164, presentedTickMs: 190, reason: null,
-    pixelGuardRgbSha256Base64: hash(Buffer.alloc(bytes, 32), 'base64'),
-    presentation: [...markers, { index: 3, role: 'tile', x: 152, y: 714, labelX: 149, labelY: 690, labelWidth: 90, labelHeight: 18 }] };
+  const captions = [['left', 94, 180, 227, 34], ['top', 282, 110, 220, 34], ['right', 463, 180, 227, 34]];
+  const bytes = captions.reduce((total, [, , , width, height]) => total + width * height * 3, 0);
+  const markers = captions.map(([anchor, labelX, labelY, labelWidth, labelHeight], index) => ({
+    index, role: 'seat', anchor, x: labelX + 2, y: labelY + 2, labelX, labelY, labelWidth, labelHeight,
+  }));
+  const overlay = { visible: true, markers: 3, frameIndex: priorPaint?.frame.index ?? dealIndex,
+    confirmedAtMs: priorPaint ? 154 : 164, presentedTickMs: 190, reason: null,
+    ...(priorPaint && { retainedInFrameIndex: dealIndex }),
+    pixelGuardRgbSha256Base64: hash(Buffer.alloc(bytes, 32), 'base64'), presentation: markers };
   const presented = display(deal, 165, { decision, overlay });
   const discarded = press(deal, { name: '打出2萬', intentAt: 170, clickAt: 174, reported: 178, tick: 190,
     round: 1, turn: 1, bounds: tileBounds, tile: '2m' });
   table('discard', 180, 1, 1, { seat: 0, face: 10 });
-  const shownDiscard = capture(3, 185, 186, 'table', 'round-1', turnId);
+  const discardedIndex = dealIndex + 1;
+  const shownDiscard = capture(discardedIndex, 185, 186, 'table', 'round-1', turnId);
   nativeRows.push(shownDiscard);
-  let settledIndex = 4;
+  let settledIndex = discardedIndex + 1;
   if (rackFallback) {
-    const again = capture(4, 189, 190, 'table', 'round-1', turnId);
+    const again = capture(discardedIndex + 1, 189, 190, 'table', 'round-1', turnId);
     for (const row of [shownDiscard, again]) {
       Object.assign(row.events.at(-1).state.seats[0], { hand: ['8m'], melds: [] });
       row.events.at(-1).turn.canDiscard = false;
     }
     nativeRows.push(again);
     display(shownDiscard, 186);
-    acknowledge(discarded, '打出2萬', again, 190, {}, { kind: 'own-rack-delta', tile: '2m', firstFrameIndex: 3 });
-    settledIndex = 5;
+    acknowledge(discarded, '打出2萬', again, 190, {}, { kind: 'own-rack-delta', tile: '2m', firstFrameIndex: discardedIndex });
+    settledIndex++;
   } else {
     shownDiscard.events.unshift({ ...identities, type: 'discard', roundId: 'round-1', turnId,
-      source: { frameIndex: 3, timeMs: 185 }, discard: { id: 'fixture-discard-1', position: 'bottom', tile: '2m' } });
+      source: { frameIndex: discardedIndex, timeMs: 185 }, discard: { id: 'fixture-discard-1', position: 'bottom', tile: '2m' } });
     const waitTracker = createOpponentWaitTracker();
     const updates = nativeRows.flatMap(row => row.events ?? []).map(waitTracker.observe).filter(Boolean);
     const { evidenceCount, waitGroups } = updates.at(-1).selfRead;
@@ -152,12 +158,14 @@ function fixture({ rackFallback = false } = {}) {
   return { tableRows, nativeRows, displayRows, cursorSamples, images, presented };
 }
 
-test('binds actual-format frames, complete advice, compositor receipt, trusted clicks and later display effects', () => {
+test('binds full monitor advice, only three compositor captions, trusted clicks and later display effects', () => {
   const result = verifyPracticeBoardDisplay(fixture());
   assert.equal(result.passed, true, JSON.stringify(result));
   assert.deepEqual(result.confirmedActions.map(action => action.kind), ['open-table', 'start', 'discard']);
-  assert.equal(result.worstPresentationMs, 14);
+  assert.equal(result.worstPresentationMs, 15);
   assert.equal(result.displayPresentations[0].candidateCount, 2);
+  assert.equal(result.displayPresentations[0].seatLabelCount, 3);
+  assert.equal(result.displayPresentations[0].nativeTileMarkerCount, 0);
   assert.equal(result.displayPresentations[0].compositorTickMs, 190);
 });
 
@@ -170,13 +178,24 @@ test('rejects a missing compositor receipt even when decision, click and settlem
   assert.equal(result.passed, false);
 });
 
+test('accepts a native caption receipt retained across turns only with current capture evidence', () => {
+  const evidence = fixture({ retainedCaptions: true });
+  const result = verifyPracticeBoardDisplay(evidence);
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  assert.deepEqual(result.displayPresentations.map(({ frameIndex, overlayFrameIndex }) => [frameIndex, overlayFrameIndex]), [[3, 2]]);
+  evidence.nativeRows.find(row => row.type === 'frame' && row.frame.index === 3).frame.overlayVisible = false;
+  assert.equal(verifyPracticeBoardDisplay(evidence).checks.compositorTiming, 'failed');
+});
+
 test('rejects mismatched pixel guards, future presentations and incorrect marker geometry', () => {
   for (const change of [
     overlay => { overlay.pixelGuardRgbSha256Base64 = 'wrong'; },
     overlay => { overlay.confirmedAtMs = 180; },
     overlay => { overlay.presentedTickMs = 191; },
-    overlay => { overlay.presentation[3].x += 1; },
-    overlay => { overlay.presentation[3].labelY = 705; },
+    overlay => { overlay.presentation[2].x += 1; },
+    overlay => { overlay.presentation[2].labelY = 705; },
+    overlay => { overlay.presentation[2].anchor = 'bottom'; },
+    overlay => { overlay.presentation.push({ index: 3, role: 'tile' }); overlay.markers = 4; },
   ]) {
     const evidence = fixture();
     change(evidence.presented.overlay);

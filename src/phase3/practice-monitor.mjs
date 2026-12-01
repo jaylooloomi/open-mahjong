@@ -326,7 +326,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
           lastOcclusion = null;
         } catch (error) {
           if (!signal.aborted && !change && !paused) {
-            await drain(error.message).catch(() => {});
+            if (error.captureDetails?.overlayRetained !== true) await drain(error.message).catch(() => {});
             if (!signal.aborted && !change && !paused && live === target) {
               const occlusion = error.captureDetails;
               if (error.message === 'capture-region-occluded' && occlusion && occlusion.window !== lastOcclusion) {

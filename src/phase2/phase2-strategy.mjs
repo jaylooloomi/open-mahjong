@@ -101,9 +101,11 @@ function groupRecommendations(candidates, leaders) {
     if (legal !== 'valid' || !offense) continue;
     const { shanten, ukeire, tatsu, inventory } = offense;
     if (![shanten, ukeire, tatsu?.quality].every(Number.isFinite)) continue;
-    // Equivalent efficiency can come from different improvement faces. Compare
-    // its evaluated metrics and the full safety evidence, not the weighted score.
-    signatures.set(slotId, keys([shanten, ukeire, tatsu.quality, tatsu.groups, inventory, dealInRisk, nextSeatImpact]));
+    // A list of theoretically possible calls does not distinguish candidates
+    // when the downstream impact has no measured risk or probability.
+    const comparedImpact = nextSeatImpact?.level === null && nextSeatImpact.probability === null
+      ? { ...nextSeatImpact, possibleCalls: null } : nextSeatImpact;
+    signatures.set(slotId, keys([shanten, ukeire, tatsu.quality, tatsu.groups, inventory, dealInRisk, comparedImpact]));
   }
   return Object.fromEntries(Object.entries(leaders).map(([kind, leader]) => {
     if (leader === null) return [kind, []];

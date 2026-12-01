@@ -28,9 +28,9 @@ const tileFaces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, index
 const referenceSize = 784;
 const referencePPM = Buffer.from(`P6\n${referenceSize} ${referenceSize}\n255\n`);
 const positions = [
-  { anchor: 'left', label: '左家　未知', bounds: [77, 329, 125, 20] },
-  { anchor: 'top', label: '對家　未知', bounds: [332, 87, 125, 20] },
-  { anchor: 'right', label: '右家　未知', bounds: [580, 329, 125, 20] },
+  { anchor: 'left', label: '上家 等牌未知', bounds: [0.12, 0.23, 0.29, 0.043] },
+  { anchor: 'top', label: '對家 等牌未知', bounds: [0.36, 0.14, 0.28, 0.043] },
+  { anchor: 'right', label: '下家 等牌未知', bounds: [0.59, 0.23, 0.29, 0.043] },
 ];
 const inputFrame = await readFile(resolve(values.frame));
 assert.ok(inputFrame.subarray(0, referencePPM.length).equals(referencePPM) &&
@@ -139,17 +139,16 @@ async function openSource() {
 
 function markSeats(board) {
   return positions.map(({ anchor, label, bounds }) => {
-    const [x, y, width, height] = bounds.map(value => Math.round(value * board.width / referenceSize));
+    const [x, y, width, height] = bounds.map((value, index) => Math.round(value * (index % 2 ? board.height : board.width)));
     return { x: board.x + x, y: board.y + y, width, height, label, role: 'seat', anchor };
   });
 }
 
+const captionGuard = marks => marks.map(({ x, y, width, height }) => [x, y, width, height]);
+
 async function show(frame, evidence) {
-  const { board, slot } = evidence;
-  const [x, y, width, height] = slot.bounds;
-  const guardRegions = practiceDiscardGuardRegions(board, slot.bounds);
-  assert.ok(guardRegions, 'The recognized practice tile must support a canonical guard.');
-  const marks = [{ x, y, width, height, label: '未知', recommended: true }, ...markSeats(board)];
+  const marks = markSeats(evidence.board);
+  const guardRegions = captionGuard(marks);
   const retryable = ['overlay-expired', 'overlay-expired-before-paint', 'overlay-presentation-unconfirmed'];
   let result;
   let started;
@@ -164,7 +163,9 @@ async function show(frame, evidence) {
   }
   assert.equal(result.visible, true, `${result.reason} (${Math.round(started - frame.observedAtMs)}ms before send, ` +
     `${Math.round(performance.now() - started)}ms submission)`);
-  assert.equal(result.markers, marks.length);
+  assert.equal(result.markers, 3);
+  assert.deepEqual(result.presentation.map(({ role, anchor }) => [role, anchor]),
+    positions.map(({ anchor }) => ['seat', anchor]));
   assert.ok(result.confirmedAtMs - frame.observedAtMs < 850);
   return { ...result, frame };
 }
@@ -243,19 +244,20 @@ try {
 
   const beforeMutation = await source.capture();
   await show(beforeMutation, initial);
-  await command('mutate-board');
+  await command('practice-caption-on');
   const mutation = await source.capture();
-  assert.deepEqual(patch(mutation, 12, 12), [129, 41, 166]);
+  assert.deepEqual(patch(mutation, 102, 186), [129, 41, 166]);
   assert.equal(mutation.overlayVisible, false, 'Protected board changes must clear stale markers.');
   assert.equal(hasInk(await probe(mutation.geometry, point)), false);
-  await command('restore-board');
+  await command('practice-caption-off');
   const restored = await source.capture();
   assert.equal(Buffer.compare(bytes(restored.data), raw), 0);
-  await command('mutate-board');
-  const refusal = await source.showOverlay(restored, [{ x, y, width: w, height: h, label: '未知', recommended: true }],
-    { deadlineAtMs: performance.now() + 3000, guardRegions: practiceDiscardGuardRegions(initial.board, initial.slot.bounds) });
+  await command('practice-caption-on');
+  const captions = markSeats(initial.board);
+  const refusal = await source.showOverlay(restored, captions,
+    { deadlineAtMs: performance.now() + 3000, guardRegions: captionGuard(captions) });
   assert.equal(refusal.reason, 'overlay-frame-pixels-changed');
-  await command('restore-board');
+  await command('practice-caption-off');
   report.checks.protectedChange = { passed: true, refused: refusal.reason, oldLayerCleared: true };
 
   await show(await source.capture(), initial);
