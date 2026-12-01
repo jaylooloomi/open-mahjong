@@ -104,6 +104,17 @@ test('reads the tile next to native click focus, and preserves an unknown face b
 
   fill(image, [560, 718, 4, 25], [30, 31, 32]);
   assert.equal(readPracticeRack(image, board, { matchTile }).ready, false);
+
+  fill(image, [83, 706, 632, 45], [75, 75, 75]);
+  applyCrop(fixture.clean);
+  applyCrop(fixture.terminalFace);
+  const terminal = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(terminal.slots.map(slot => slot.tile), [...expected.slice(0, 14), 'N', 'F', '5m']);
+  assert.deepEqual(terminal.slots.at(-1).bounds, [606, 711, 28, 38]);
+  assert.equal(terminal.ready, true);
+
+  fill(image, [614, 716, 15, 28], [30, 31, 32]);
+  assert.equal(readPracticeRack(image, board, { matchTile }).ready, false);
 });
 
 test('visible tile flight is kept separate from a settled river', () => {

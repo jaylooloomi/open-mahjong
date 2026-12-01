@@ -110,11 +110,13 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
   }
 
   const gaps = [];
-  for (let at = 1; at < slots.length; at++) {
+  for (let at = 1; at <= slots.length; at++) {
     const [previous] = slots[at - 1].bounds;
-    const [next] = slots[at].bounds;
-    if (Math.abs(next - previous - 2 * pitch) > Math.max(2, Math.ceil(scale)) || !showsFocusedTile(previous)) continue;
-    const tile = readNeighbor(Math.round(next - pitch));
+    const next = slots[at]?.bounds[0];
+    if (next !== undefined && Math.abs(next - previous - 2 * pitch) > Math.max(2, Math.ceil(scale))) continue;
+    if (!showsFocusedTile(previous)) continue;
+    // A drawn tile bordering the focused slot can be the last physical tile.
+    const tile = readNeighbor(Math.round(next === undefined ? previous + pitch : next - pitch));
     if (tile) gaps.push({ at, slots: [tile] });
   }
   return gaps.length === 1 ? gaps[0] : null;
