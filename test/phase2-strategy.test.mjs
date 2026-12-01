@@ -113,13 +113,18 @@ test('different compiled named profiles preserve their preferences and can rank 
   assert.deepEqual(offense.candidates, alternate.candidates);
 });
 
-test('the built-in style compares effective draws from the same shanten on the recorded opening rack', () => {
+const openingHand = ['2s', '3s', '5s', '7s', '1m', '5m', '6m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '8m'];
+
+function recordedOpening(discardBySeat = {}) {
+  const seats = withReadyOpponent.map(({ position }) => ({ position, hand: position === 'bottom' ? openingHand : null,
+    discards: discardBySeat[position] ?? [], melds: [], flowers: [] }));
+  return inTurn('recorded-opening', { seats, tiles: openingHand });
+}
+
+test('the recorded rack recommends the three equal honors while preserving the primary choice', () => {
   // The recorded preview recommended 2s by comparing 99 draws to 4 shanten
   // against 76 draws to 3 shanten after discarding an isolated honor.
-  const hand = ['2s', '3s', '5s', '7s', '1m', '5m', '6m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '8m'];
-  const seats = withReadyOpponent.map(({ position }) => ({ position, hand: position === 'bottom' ? hand : null,
-    discards: [], melds: [], flowers: [] }));
-  const input = inTurn('recorded-opening', { seats, tiles: hand });
+  const input = recordedOpening();
   const live = createStrategyRuntime().recommend(input, 1600);
   const previousProfile = compileStrategyProfile(markdown('原版加權', { 均衡: {} }));
   const weighted = createStrategyRuntime(previousProfile).recommend(input, 1600);
@@ -134,6 +139,37 @@ test('the built-in style compares effective draws from the same shanten on the r
   assert.equal(discarded(live).offense.shanten, 4);
   assert.equal(discarded(live).offense.ukeire, 76);
   assert.notEqual(live.strategyVersion, weighted.strategyVersion);
+  const equal = live.candidates.filter(({ tile }) => ['F', 'C', 'P'].includes(tile));
+  assert.deepEqual(equal.map(({ offense }) => [offense.shanten, offense.ukeire, offense.tatsu.quality]),
+    [[4, 76, 13], [4, 76, 13], [4, 76, 13]]);
+  const tiedSlots = equal.map(({ slotId }) => slotId);
+  assert.deepEqual(live.recommendationGroups, { overall: tiedSlots, balanced: [], attack: tiedSlots, defense: [] });
+  assert.equal(live.recommendedSlotId, tiedSlots[0]);
+  assert.equal(live.recommendations.attack, tiedSlots[0]);
+  assert.deepEqual(weighted.recommendationGroups.attack, [weighted.recommendations.attack]);
+});
+
+test('equal efficiency and overall risk still distinguish reading evidence from different seats', () => {
+  const decision = createStrategyRuntime().recommend(recordedOpening({ left: ['C'], top: ['F'] }), 1600);
+  const found = tile => decision.candidates.find(candidate => candidate.tile === tile);
+  const [green, red] = ['F', 'C'].map(found);
+  assert.equal(green.offense.shanten, red.offense.shanten);
+  assert.equal(green.offense.ukeire, red.offense.ukeire);
+  assert.deepEqual(green.offense.tatsu, red.offense.tatsu);
+  assert.equal(green.dealInRisk.level, red.dealInRisk.level);
+  assert.deepEqual(green.nextSeatImpact, red.nextSeatImpact);
+  assert.notDeepEqual(green.dealInRisk.bySeat, red.dealInRisk.bySeat);
+  assert.equal(decision.recommendedSlotId, green.slotId);
+  assert.deepEqual(decision.recommendationGroups.overall, [green.slotId]);
+  assert.deepEqual(decision.recommendationGroups.attack, [green.slotId]);
+});
+
+test('insufficient hand evidence keeps only the defensive primary slot', () => {
+  const seats = withReadyOpponent.map(seat => seat.position === 'bottom' ? { ...seat, hand: null } : seat);
+  const decision = createStrategyRuntime().recommend(inTurn('unknown-hand', { seats, tiles: ['F', 'F'] }), 1600);
+  assert.ok(decision.candidates.every(candidate => candidate.legal === 'valid' && candidate.offense === null));
+  assert.equal(decision.recommendations.defense, '0');
+  assert.deepEqual(decision.recommendationGroups, { overall: ['0'], balanced: [], attack: [], defense: ['0'] });
 });
 
 test('a dead wait does not outrank a viable hand and defense still follows observed risk', () => {

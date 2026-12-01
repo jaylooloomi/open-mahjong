@@ -98,6 +98,25 @@ export function phaseTwoAdviceDeadline(table) {
   return Math.min(turn.eligibleSinceMs + 5000, turn.deadlineAtMs ?? Infinity);
 }
 
+function validRecommendationGroups(decision, slots) {
+  const groups = decision.recommendationGroups;
+  const primaries = {
+    overall: decision.recommendedSlotId,
+    balanced: decision.recommendations?.balanced ?? null,
+    attack: decision.recommendations?.attack ?? null,
+    defense: decision.recommendations?.defense ?? null,
+  };
+  const legalSlots = new Set(slots.filter((slot, index) =>
+    slot.tile !== null && decision.candidates[index].legal === 'valid').map(slot => slot.id));
+  return isObject(groups) && Object.keys(groups).length === Object.keys(primaries).length &&
+    Object.entries(primaries).every(([kind, primary]) => {
+      const ids = groups[kind];
+      return Object.hasOwn(groups, kind) && Array.isArray(ids) &&
+        (primary === null ? ids.length === 0 : ids[0] === primary) &&
+        new Set(ids).size === ids.length && [...ids].every(id => legalSlots.has(id));
+    });
+}
+
 export function readPhaseTwoDecision(decision, table) {
   const cutoff = phaseTwoAdviceDeadline(table);
   requireField(isObject(decision) && decision.schemaVersion === PHASE_TWO_SCHEMA_VERSION && cutoff !== null &&
@@ -119,5 +138,7 @@ export function readPhaseTwoDecision(decision, table) {
     nullable(decision.recommendedSlotId, value => slots.some((slot, index) => slot.id === value && slot.tile !== null &&
       !['invalid', 'unknown'].includes(decision.candidates[index].legal))),
   'Decision must describe every candidate slot and can recommend only a known face.');
+  requireField(decision.recommendationGroups === undefined || validRecommendationGroups(decision, slots),
+    'Recommendation groups must start with their primary slot and contain distinct legal slots.');
   return decision;
 }

@@ -5,7 +5,7 @@
   gap: 5px;
 }
 
-.layout-toolbar [hidden], .layout-drop[hidden], .layout-message:empty {
+.layout-toolbar [hidden], .layout-drop[hidden] {
   display: none !important;
 }
 
@@ -32,6 +32,15 @@
   max-width: 26rem;
   color: var(--muted, #bfccbd);
   font-size: .8rem;
+}
+
+.layout-message:not([data-layout-error]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 [data-layout-editing] [data-layout-panel] {

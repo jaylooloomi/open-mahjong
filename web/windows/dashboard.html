@@ -20,11 +20,13 @@
       <div id="dashboard-layout" class="phase2-workbench dashboard-workbench">
         <div data-layout-lane="main">
           <section data-layout-panel="board" data-layout-title="牌桌" aria-label="擷取牌桌">
-            <div id="stage" class="phase2-stage">
-              <canvas id="board" width="1150" height="720" aria-label="目前擷取的牌桌"></canvas>
-              <div id="opponent-seat-overlay" class="phase2-opponent-seat-overlay" hidden></div>
-              <div id="markers" class="phase2-markers" aria-hidden="true"></div>
-              <p id="empty-view">等待擷取畫面</p>
+            <div class="dashboard-preview">
+              <div id="stage" class="phase2-stage">
+                <canvas id="board" width="1150" height="720" aria-label="目前擷取的牌桌"></canvas>
+                <div id="opponent-seat-overlay" class="phase2-opponent-seat-overlay" hidden></div>
+                <div id="markers" class="phase2-markers" aria-hidden="true"></div>
+                <p id="empty-view">等待擷取畫面</p>
+              </div>
             </div>
             <dl class="native-evidence">
               <div><dt>來源</dt><dd id="source">等待影格</dd></div>
@@ -37,7 +39,11 @@
           <section class="phase2-hud native-hud" data-layout-panel="advice" data-layout-title="本巡出牌建議" aria-labelledby="advice-title">
             <h2 id="advice-title" class="dashboard-advice-heading">本巡出牌建議</h2>
             <div class="controls">
-              <label for="auto"><input id="auto" type="checkbox" disabled> 自動點擊</label>
+              <label class="auto-switch" for="auto" title="等待面板連線。">
+                <input id="auto" type="checkbox" role="switch" aria-describedby="control-status" disabled>
+                <span class="auto-switch-track" aria-hidden="true"></span>
+                <span>自動出牌</span>
+              </label>
               <label for="keep-cursor"><input id="keep-cursor" type="checkbox" disabled checked> 無障礙點擊（不移動游標）</label>
               <label for="target-overlay"><input id="target-overlay" type="checkbox" disabled> 標註原視窗</label>
               <button id="pause" type="button" disabled>暫停擷取</button>

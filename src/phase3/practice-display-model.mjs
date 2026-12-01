@@ -133,6 +133,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       frameIndex: currentFrame?.frameIndex ?? null, roundId: table?.roundId ?? null, turnId: table?.turnId ?? null,
       availableAt: new Date(performance.timeOrigin + at).toISOString(),
       width: currentFrame?.width ?? null, height: currentFrame?.height ?? null,
+      turnDirection: state?.turnDirection ?? null,
       board: currentFrame ? rectangle(view.board) : null, geometryVersion: currentFrame?.geometry.version ?? null,
       remainingMs: decision && cutoff !== Infinity ? Math.max(0, cutoff - at) : null,
       seats: positions.map(position => {
@@ -191,7 +192,11 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     if (currentDecision && !advisedTurns.has(table.turnId)) {
       advisedTurns.add(table.turnId);
       const recommended = currentDecision.candidates.find(candidate => candidate.slotId === decision.recommendedSlotId);
-      add('advice', decision.computedAtMs - sourceStart, frame.frameIndex, '總推薦 · ' + tileName(recommended?.tile),
+      const recommendedIds = decision.recommendationGroups?.overall ?? [];
+      const namedTiles = [...new Set(currentDecision.candidates.filter(candidate => recommendedIds.includes(candidate.slotId))
+        .map(candidate => tileName(candidate.tile)))];
+      const label = namedTiles.length > 1 ? '並列推薦 · ' + namedTiles.join('、') : '總推薦 · ' + tileName(recommended?.tile);
+      add('advice', decision.computedAtMs - sourceStart, frame.frameIndex, label,
         recommended?.reasons?.[0] ?? null, { slotId: decision.recommendedSlotId });
     }
     return projection();

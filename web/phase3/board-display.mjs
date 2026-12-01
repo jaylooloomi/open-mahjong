@@ -1,5 +1,6 @@
 const unknown = '未知';
 const seats = new Map([['left', '左家'], ['top', '對家'], ['right', '右家'], ['bottom', '我']]);
+const liveSeatOrder = ['top', 'left', 'right', 'bottom'];
 const honors = { E: '東風', S: '南風', W: '西風', N: '北風', C: '紅中', F: '發財', P: '白板' };
 const suits = { m: '萬', p: '筒', s: '條' };
 const riskLevels = { low: '低', medium: '中', high: '高', 'very-high': '極高' };
@@ -36,6 +37,17 @@ function tileGroup(tiles) {
   }
   return values.length ? values.map(tileLabel).join('、') : unknown;
 }
+
+function recommendations(decision, candidates, kind) {
+  const primary = kind === 'overall' ? decision?.recommendedSlotId : decision?.recommendations?.[kind];
+  const ids = decision?.recommendationGroups?.[kind] ?? [primary];
+  return array(ids).flatMap(id => {
+    const candidate = id != null && candidates.find(item => item.slotId === id);
+    return candidate ? [candidate] : [];
+  });
+}
+
+const distinctTiles = candidates => [...new Set(candidates.map(candidate => tileLabel(candidate.tile)))];
 
 function percent(value) {
   if (!Number.isFinite(value) || value < 0 || value > 1) return unknown;
@@ -109,7 +121,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
           <button type="button" class="display-mode" data-mode-choice="attached">貼牌桌</button>
           <button type="button" class="display-mode" data-mode-choice="side">側邊板</button>
         </div>
-        <label class="display-auto"><input type="checkbox" data-board-auto> 自動點牌</label>
+        <label class="display-auto"><input type="checkbox" ${readOnly ? '' : 'role="switch" '}data-board-auto> 自動點牌</label>
       </div>
     </header>
     <div class="display-status" aria-label="擷取狀態">
@@ -138,14 +150,16 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
         <section class="display-panel display-decision">
           <div class="display-heading"><h2>總推薦</h2><small data-board-deadline></small></div>
           <div class="display-hero">
-            <span class="display-tile"></span>
+            <div class="display-recommended-tiles"></div>
             <div><div class="display-choice"></div><small data-recommended-slot></small></div>
           </div>
           <p class="display-reason"></p>
           <div class="display-pills"></div>
         </section>
-        <details class="display-panel display-comparison" open>
-          <summary>全部候選牌位 <small data-candidate-count></small></summary>
+        ${readOnly ? `<details class="display-panel display-comparison" open>
+          <summary>全部候選牌位 <small data-candidate-count></small></summary>` :
+          `<section class="display-panel display-comparison" aria-labelledby="display-candidate-heading">
+          <div class="display-heading"><h2 id="display-candidate-heading">全部候選牌位</h2><small data-candidate-count></small></div>`}
           <div class="display-table-wrap" tabindex="0" role="region" aria-label="候選牌位比較">
             <table aria-label="全部實體候選牌位">
               <thead><tr>
@@ -155,10 +169,10 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
               <tbody></tbody>
             </table>
           </div>
-        </details>
+        ${readOnly ? '</details>' : '</section>'}
         <section class="display-panel display-analysis">
           <div class="display-heading"><h2>四家分析</h2><small>等牌組推估</small></div>
-          <div class="display-seats"></div>
+          <div class="display-seats"${readOnly ? '' : ' tabindex="0" role="region" aria-label="四家分析明細"'}></div>
         </section>
       </div>
     </div>`;
@@ -190,6 +204,12 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     return item;
   }
 
+  function seatHeading(position, direction) {
+    if (readOnly || position === 'top' || position === 'bottom') return seats.get(position);
+    const downstream = direction === 'clockwise' ? 'left' : 'right';
+    return position === downstream ? '下家' : '上家';
+  }
+
   for (const button of modeButtons) {
     button.disabled = readOnly || typeof onMode !== 'function';
     if (!button.disabled) button.addEventListener('click', () => {
@@ -204,13 +224,14 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     if (requested !== autoEnabled) onAuto(requested);
   });
 
-  function drawPreview(model, imageUrl, bySeat, selected) {
+  function drawPreview(model, imageUrl, bySeat, recommended) {
     const dimsKnown = Number.isFinite(model.width) && model.width > 0 && Number.isFinite(model.height) && model.height > 0;
     const board = dimsKnown && validBounds(model.board, model.width, model.height) ? model.board : null;
     const crop = board ?? (dimsKnown ? [0, 0, model.width, model.height] : [0, 0, 1, 1]);
     const hasImage = typeof imageUrl === 'string' && imageUrl.length > 0;
     const [x, y, w, h] = crop;
     preview.style.aspectRatio = w + ' / ' + h;
+    preview.style.setProperty('--preview-aspect', String(w / h));
     image.hidden = !hasImage;
     emptyPreview.hidden = hasImage;
     if (hasImage) {
@@ -224,7 +245,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
 
     const labels = [];
     if (hasImage && board && mode === 'attached') {
-      for (const [position, title] of seats) {
+      for (const position of seats.keys()) {
         if (position === 'bottom') continue;
         const seat = bySeat.get(position);
         const groups = array(seat?.groups);
@@ -233,52 +254,65 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
         anchor.dataset.seat = position;
         const count = groups.length > 1 ? ' · 共 ' + groups.length + ' 組' : '';
         const hint = group ? tileGroup(group.tiles) + count : statusLabel(seat?.status ?? seat?.basis);
-        anchor.append(node('strong', title), node('span', hint));
+        anchor.append(node('strong', seatHeading(position, model.turnDirection)), node('span', hint));
         labels.push(anchor);
       }
-      const bounds = markBounds(selected?.bounds, board);
-      if (bounds) {
+      let calloutBounds;
+      for (const candidate of recommended) {
+        const bounds = markBounds(candidate.bounds, board);
+        if (!bounds) continue;
         const [xPercent, yPercent, widthPercent, heightPercent] = bounds;
         const highlight = node('span', undefined, 'display-highlight');
+        highlight.dataset.slotId = candidate.slotId;
         Object.assign(highlight.style, {
           left: xPercent + '%', top: yPercent + '%', width: widthPercent + '%', height: heightPercent + '%',
         });
-        const callout = node('span', '推薦打 ' + tileLabel(selected.tile), 'display-anchor display-callout');
+        labels.push(highlight);
+        calloutBounds ??= bounds;
+      }
+      if (calloutBounds) {
+        const [xPercent, yPercent, widthPercent] = calloutBounds;
+        const text = recommended.length > 1 ? '並列推薦' : '推薦打 ' + tileLabel(recommended[0].tile);
+        const callout = node('span', text, 'display-anchor display-callout');
         Object.assign(callout.style, {
           left: Math.max(13, Math.min(87, xPercent + widthPercent / 2)) + '%', top: yPercent + '%',
         });
-        labels.push(highlight, callout);
+        labels.push(callout);
       }
     }
     annotations.replaceChildren(...labels);
   }
 
-  function showDecision(model, candidates, selected) {
+  function showDecision(model, candidates, recommended) {
     const decision = model.decision;
+    const selected = recommended[0];
     const remaining = model.remainingMs;
     query('[data-board-deadline]').textContent = Number.isFinite(remaining)
       ? '剩 ' + (Math.ceil(Math.max(0, remaining) / 100) / 10).toFixed(1) + ' 秒' : '出牌時限未知';
-    const tile = selected ? tileLabel(selected.tile) : unknown;
-    query('.display-tile').textContent = selected ? tile : '—';
-    query('.display-choice').textContent = selected ? '打 ' + tile : unknown;
-    query('[data-recommended-slot]').textContent = selected ? '牌位 ' + slotLabel(selected.slotId)
+    const names = selected ? distinctTiles(recommended) : ['—'];
+    query('.display-recommended-tiles').replaceChildren(...names.map(name => node('span', name, 'display-tile')));
+    query('.display-hero').toggleAttribute('data-tied', recommended.length > 1);
+    query('.display-choice').textContent = recommended.length > 1 ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
+    query('[data-recommended-slot]').textContent = selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
       : decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料';
     query('.display-reason').textContent = selected ? reasons(selected) || '推薦理由未知' : '';
     const tags = recommendationKinds.map(([kind, label]) => {
-      const id = decision?.recommendations?.[kind];
-      const candidate = candidates.find(item => id != null && item.slotId === id);
-      return node('span', label + '｜' + (candidate ? tileLabel(candidate.tile) + ' ' + slotLabel(id) : unknown), 'display-pill');
+      const choices = recommendations(decision, candidates, kind);
+      const faces = distinctTiles(choices).join('、');
+      const detail = choices.length === 1 ? faces + ' ' + slotLabel(choices[0].slotId) : faces || unknown;
+      return node('span', label + '｜' + detail, 'display-pill');
     });
     const action = model.action;
     if (action) tags.unshift(node('span', (nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status), 'display-pill'));
     pills.replaceChildren(...tags);
 
     query('[data-candidate-count]').textContent = Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown;
-    const orderedCandidates = selected ? [selected, ...candidates.filter(candidate => candidate !== selected)] : candidates;
+    const recommendedIds = new Set(recommended.map(candidate => candidate.slotId));
+    const orderedCandidates = [...recommended, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
     const rows = orderedCandidates.map(candidate => {
       const row = node('tr');
       if (candidate.slotId != null) row.dataset.slotId = String(candidate.slotId);
-      row.dataset.recommended = String(candidate === selected);
+      row.dataset.recommended = String(recommendedIds.has(candidate.slotId));
       const heading = node('th');
       heading.scope = 'row';
       const inspect = node('button', undefined, 'display-inspect-slot');
@@ -312,8 +346,10 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     ownWaitTiles.replaceChildren(...values);
   }
 
-  function showSeat(name, seat, publicView = false) {
+  function showSeat(name, seat, position = null) {
+    const publicView = position === null;
     const card = node('article', undefined, publicView ? 'display-seat display-public' : 'display-seat');
+    if (!publicView) card.dataset.seatPosition = position;
     card.append(node('h3', name), node('small', statusLabel(seat?.status ?? seat?.basis)));
     if (!publicView) {
       const hand = Array.isArray(seat?.hand) ? seat.hand.map(tileLabel).join('、') || '0 張' : unknown;
@@ -353,6 +389,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     mode = model.mode === 'side' ? 'side' : 'attached';
     autoEnabled = model.autoEnabled === true;
     auto.disabled = readOnly || typeof onAuto !== 'function' || model.autoAllowed === false;
+    if (!readOnly) auto.parentElement.title = nonempty(model.autoHint) ?? (auto.disabled ? '此工作階段未啟用自動點牌。' : '');
     root.dataset.mode = mode;
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;
@@ -367,14 +404,16 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
 
     const bySeat = new Map(array(model.seats).filter(Boolean).map(seat => [seat.position, seat]));
     const candidates = array(model.decision?.candidates).filter(Boolean);
-    const id = model.decision?.recommendedSlotId;
-    const selected = model.decision?.eligible === false || id == null ? null : candidates.find(item => item.slotId === id) ?? null;
+    const recommended = model.decision?.eligible === false ? [] : recommendations(model.decision, candidates, 'overall');
+    const selected = recommended[0];
     if (model.turnId !== lastTurn) { inspecting = null; lastTurn = model.turnId; }
-    drawPreview(model, imageUrl, bySeat, selected);
-    showDecision(model, candidates, selected);
+    drawPreview(model, imageUrl, bySeat, recommended);
+    showDecision(model, candidates, recommended);
     showOwnWaits(candidates.find(candidate => candidate.slotId === inspecting) ?? selected);
-    seatList.replaceChildren(...Array.from(seats, ([position, title]) => showSeat(title, bySeat.get(position))),
-      showSeat('別人怎麼讀我', model.publicView, true));
+    const seatOrder = readOnly ? seats.keys() : liveSeatOrder;
+    seatList.replaceChildren(...Array.from(seatOrder, position =>
+      showSeat(seatHeading(position, model.turnDirection), bySeat.get(position), position)),
+    showSeat('別人怎麼讀我', model.publicView));
     showEvents(model.events);
   }
 

@@ -59,6 +59,10 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
   const status = document.createElement('p');
   status.className = 'layout-message';
   status.setAttribute('role', 'status');
+  function announce(message, { error = false } = {}) {
+    status.toggleAttribute('data-layout-error', error);
+    status.textContent = message;
+  }
   actions.append(reset, cancel, apply);
   toolbar.classList.add('layout-toolbar');
   toolbar.append(edit, actions, status);
@@ -154,7 +158,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
     previous.splice(previous.indexOf(id), 1);
     const next = draft[lane];
     next.splice(beforeId ? next.indexOf(beforeId) : next.length, 0, id);
-    status.textContent = `${panels.get(id).dataset.layoutTitle}已移到${laneLabels[lane]}第 ${next.indexOf(id) + 1} 個`;
+    announce(`${panels.get(id).dataset.layoutTitle}已移到${laneLabels[lane]}第 ${next.indexOf(id) + 1} 個`);
     render();
   }
 
@@ -167,21 +171,22 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
 
   edit.addEventListener('click', () => {
     draft = copy(saved);
-    status.textContent = '直接拖曳虛線框內的元件，或聚焦後按方向鍵。';
+    announce('直接拖曳虛線框內的元件，或聚焦後按方向鍵。');
     render();
     apply.focus();
   });
   cancel.addEventListener('click', () => {
-    status.textContent = '已取消布局調整。';
+    announce('已取消布局調整。');
     finish();
   });
   reset.addEventListener('click', () => {
     draft = copy(defaults);
-    status.textContent = '已恢復預設布局，套用後會儲存。';
+    announce('已恢復預設布局，套用後會儲存。');
     render();
   });
   apply.addEventListener('click', async () => {
     if (!draft || pending) return;
+    announce('');
     if (onSave) {
       pending = true;
       clearDrag();
@@ -190,7 +195,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
         await onSave(copy(draft));
       } catch {
         pending = false;
-        status.textContent = '無法儲存布局，請再試一次。';
+        announce('無法儲存布局，請再試一次。', { error: true });
         render();
         apply.focus();
         return;
@@ -201,12 +206,12 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
         (storage ?? document.defaultView.localStorage).setItem(storageKey, JSON.stringify(draft));
       } catch {
         saved = copy(draft);
-        status.textContent = '已套用本次布局，瀏覽器無法保存。';
+        announce('已套用本次布局，瀏覽器無法保存。', { error: true });
         return finish();
       }
     }
     saved = copy(draft);
-    status.textContent = '已儲存布局。';
+    announce('已儲存布局。');
     finish();
   });
 

@@ -35,6 +35,12 @@ const riskText = risk => {
 const offenseText = offense => offense
   ? [Number.isFinite(offense.ukeire) && `受入 ${offense.ukeire}`,
     Number.isFinite(offense.shanten) && `${offense.shanten} 向聽`].filter(Boolean).join(' · ') || unknown : unknown;
+const recommendationSlots = (decision, kind) => {
+  const group = decision?.recommendationGroups?.[kind];
+  if (Array.isArray(group)) return group;
+  const slot = kind === 'overall' ? decision?.recommendedSlotId : decision?.recommendations?.[kind];
+  return slot ? [slot] : [];
+};
 const setText = (id, content) => { if ($(id).textContent !== content) $(id).textContent = content; };
 const node = (tag, content) => Object.assign(document.createElement(tag), { textContent: content });
 const canvas = globalThis.document?.getElementById('board');
@@ -132,10 +138,12 @@ export function describeBoardEvidence(evidence) {
 function renderMarkers(state) {
   const overlay = $('markers');
   const decision = state?.decision;
+  const recommendedSlots = new Set(recommendationSlots(decision, 'overall'));
   const slots = new Map(state?.turn?.candidateSlots?.map(slot => [slot.id, slot]) ?? []);
   const entries = decision?.candidates.flatMap(candidate => {
     const slot = slots.get(candidate.slotId);
-    return slot?.bounds ? [{ ...slot, risk: riskText(candidate.dealInRisk), primary: slot.id === decision.recommendedSlotId }] : [];
+    return slot?.bounds ? [{ ...slot, risk: riskText(candidate.dealInRisk), recommended: recommendedSlots.has(slot.id),
+      primary: slot.id === decision.recommendedSlotId }] : [];
   });
   const key = painted && entries?.length ? JSON.stringify([decision.geometryVersion, entries]) : null;
   if (key === previousMarkers) return;
@@ -145,13 +153,14 @@ function renderMarkers(state) {
     return;
   }
   previousMarkers = key;
-  overlay.replaceChildren(...entries.map(({ bounds, id, risk, primary }) => {
+  overlay.replaceChildren(...entries.map(({ bounds, id, risk, recommended, primary }) => {
     const [x, y, width, height] = bounds;
     const marker = document.createElement('div');
     marker.className = 'phase2-marker';
     marker.dataset.slotId = id;
+    if (recommended) marker.dataset.recommended = '';
     if (primary) {
-      marker.dataset.recommended = '';
+      marker.dataset.primary = '';
       const center = (x + width / 2) / painted.width;
       if (center < .07) marker.dataset.edge = 'left';
       if (center > .93) marker.dataset.edge = 'right';
@@ -160,7 +169,7 @@ function renderMarkers(state) {
     marker.style.top = y / painted.height * 100 + '%';
     marker.style.width = width / painted.width * 100 + '%';
     marker.style.height = height / painted.height * 100 + '%';
-    marker.append(node('span', (primary ? '推薦 · ' : '') + risk));
+    if (!recommended || primary) marker.append(node('span', (primary ? '推薦 · ' : '') + risk));
     return marker;
   }));
 }
@@ -171,9 +180,10 @@ function renderRows(decision, waiting) {
     currentTurn = turn;
     inspectedSlot = null;
   }
+  const recommendedSlots = new Set(recommendationSlots(decision, 'overall'));
   const key = turn + JSON.stringify(decision?.candidates.map(candidate => [candidate.slotId, candidate.tile,
     offenseText(candidate.offense), candidate.dealInRisk, candidate.nextSeatImpact]) ?? null) +
-    (decision ? decision.recommendedSlotId ?? '' : waiting);
+    (decision ? JSON.stringify([...recommendedSlots]) : waiting);
   if (key === previousRows) return;
   previousRows = key;
   if (!decision) {
@@ -188,7 +198,7 @@ function renderRows(decision, waiting) {
     const row = document.createElement('tr');
     row.dataset.slotId = candidate.slotId;
     row.title = candidate.reasons.join('\n');
-    if (candidate.slotId === decision.recommendedSlotId) row.className = 'first-choice';
+    if (recommendedSlots.has(candidate.slotId)) row.className = 'first-choice';
     const risk = node('td', riskText(candidate.dealInRisk));
     const inspect = node('button', '詳情');
     inspect.type = 'button';
@@ -235,12 +245,19 @@ function showDecision(state, { waiting } = describeCapture(state)) {
   renderCandidateDetail(decision);
   const find = id => decision?.candidates.find(candidate => candidate.slotId === id);
   const choice = find(decision?.recommendedSlotId);
-  setText('recommendation', `總推薦　${tileText(choice?.tile)}`);
-  const choices = decision?.recommendations;
-  setText('categories', choices ? [
-    `攻守兼顧 ${tileText(find(choices.balanced)?.tile)}`,
-    `進攻 ${tileText(find(choices.attack)?.tile)}`,
-    `防守 ${tileText(find(choices.defense)?.tile)}`,
+  const faces = kind => {
+    const tiles = new Set();
+    for (const id of recommendationSlots(decision, kind)) {
+      const candidate = find(id);
+      if (candidate) tiles.add(tileText(candidate.tile));
+    }
+    return [...tiles].join('、') || unknown;
+  };
+  setText('recommendation', `總推薦　${faces('overall')}`);
+  setText('categories', decision?.recommendations || decision?.recommendationGroups ? [
+    `攻守兼顧 ${faces('balanced')}`,
+    `進攻 ${faces('attack')}`,
+    `防守 ${faces('defense')}`,
   ].join('　') : '');
   setText('reasons', choice?.reasons.join('　') ?? '');
   renderMarkers(state);
@@ -271,7 +288,7 @@ async function paint() {
     if (canvas.width !== preview.width || canvas.height !== preview.height) {
       canvas.width = preview.width;
       canvas.height = preview.height;
-      $('stage').style.aspectRatio = `${preview.width} / ${preview.height}`;
+      $('stage').style.setProperty('--capture-ratio', preview.width / preview.height);
     }
     graphics.putImageData(new ImageData(rgba, preview.width, preview.height), 0, 0);
     painted = preview;
@@ -316,6 +333,15 @@ function render(state) {
   if (!pendingControl) control.checked = state?.armed === true;
   const observing = state?.controller && state.status === 'live' && !state.paused;
   control.disabled = pendingControl || !observing || state.journalFailed === true;
+  const autoSwitch = control.labels[0];
+  if (control.disabled) {
+    autoSwitch.title = pendingControl ? '正在套用控制設定。'
+      : state?.controller === false ? '另一個分頁正在控制。'
+      : state?.journalFailed ? '事件紀錄無法寫入，請重新啟動並使用可寫入的紀錄檔。'
+      : capture.label;
+  } else {
+    autoSwitch.removeAttribute('title');
+  }
   const targetOverlay = $('target-overlay');
   if (!pendingControl) targetOverlay.checked = state?.overlay?.enabled === true;
   targetOverlay.disabled = pendingControl || !observing;

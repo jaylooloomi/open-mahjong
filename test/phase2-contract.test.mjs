@@ -19,6 +19,30 @@ test('the shared table and decision preserve separate physical slots and hidden 
   assert.throws(() => readPhaseTwoObservation(input), /distinct/u);
 });
 
+test('optional recommendation groups preserve primary order and contain only distinct legal slots', () => {
+  const output = { ...decision, recommendedSlotId: 'slot-1',
+    candidates: decision.candidates.map((candidate, index) => ({ ...candidate, legal: index === 2 ? 'unknown' : 'valid' })),
+    recommendations: { attack: 'slot-2', balanced: null, defense: null },
+    recommendationGroups: { overall: ['slot-1', 'slot-2'], attack: ['slot-2', 'slot-1'], balanced: [], defense: [] },
+  };
+  assert.deepEqual(readPhaseTwoDecision(JSON.parse(JSON.stringify(output)), table), output);
+  const groups = output.recommendationGroups;
+  for (const invalid of [
+    { ...groups, overall: ['slot-2', 'slot-1'] },
+    { ...groups, attack: ['slot-2', 'slot-2'] },
+    { ...groups, attack: ['slot-2', ,] },
+    { ...groups, attack: ['slot-2', 'unknown-id'] },
+    { ...groups, attack: ['slot-2', 'slot-3'] },
+    { ...groups, attack: [] },
+    { ...groups, balanced: ['slot-2'] },
+    { overall: groups.overall, attack: groups.attack, balanced: [] },
+    { ...groups, anotherCategory: [] },
+  ]) assert.throws(() => readPhaseTwoDecision({ ...output, recommendationGroups: invalid }, table), /Recommendation groups/u);
+  const invalidSecondary = { ...output, candidates: output.candidates.map((candidate, index) =>
+    index === 1 ? { ...candidate, legal: 'invalid' } : candidate) };
+  assert.throws(() => readPhaseTwoDecision(invalidSecondary, table), /Recommendation groups/u);
+});
+
 test('availability, expiry and current-frame identity constrain decisions', () => {
   assert.equal(phaseTwoAdviceDeadline(table), 4000);
   for (const stale of [

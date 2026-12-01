@@ -58,6 +58,20 @@ test('live and replay data preserve separate physical duplicates, own waits and 
   assert.deepEqual(after.events, state.events);
 });
 
+test('the decision event names tied faces while identifying the single primary slot', () => {
+  const observation = sample();
+  observation.table.state.turnDirection = 'clockwise';
+  observation.table.turn.candidateSlots[0].tile = 'C';
+  observation.table.turn.candidateSlots[1].tile = 'F';
+  for (const candidate of observation.decision.candidates.slice(0, 2)) candidate.legal = 'valid';
+  observation.decision.recommendationGroups = { overall: ['slot-2', 'slot-1'], balanced: [], attack: [], defense: [] };
+  const state = createPracticeDisplayModel({ now: () => 1030 }).observe(observation);
+  assert.equal(state.turnDirection, 'clockwise');
+  assert.deepEqual(state.decision.recommendationGroups.overall, ['slot-2', 'slot-1']);
+  assert.equal(state.events[0].label, '並列推薦 · 中、發');
+  assert.equal(state.events[0].slotId, 'slot-2');
+});
+
 test('only a later observed discard can confirm sent input, and a gap removes previous advice', () => {
   let now = 1030;
   const display = createPracticeDisplayModel({ now: () => now });

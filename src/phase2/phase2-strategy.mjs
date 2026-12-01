@@ -95,6 +95,29 @@ export function rankCandidates(candidates, style) {
   return { attack, defense, balanced };
 }
 
+function groupRecommendations(candidates, leaders) {
+  const signatures = new Map();
+  for (const { slotId, legal, offense, dealInRisk, nextSeatImpact } of candidates) {
+    if (legal !== 'valid' || !offense) continue;
+    const { shanten, ukeire, tatsu, inventory } = offense;
+    if (![shanten, ukeire, tatsu?.quality].every(Number.isFinite)) continue;
+    // Equivalent efficiency can come from different improvement faces. Compare
+    // its evaluated metrics and the full safety evidence, not the weighted score.
+    signatures.set(slotId, keys([shanten, ukeire, tatsu.quality, tatsu.groups, inventory, dealInRisk, nextSeatImpact]));
+  }
+  return Object.fromEntries(Object.entries(leaders).map(([kind, leader]) => {
+    if (leader === null) return [kind, []];
+    const group = [leader];
+    const signature = signatures.get(leader);
+    if (signature !== undefined) {
+      for (const [slotId, candidate] of signatures) {
+        if (slotId !== leader && candidate === signature) group.push(slotId);
+      }
+    }
+    return [kind, group];
+  }));
+}
+
 function assessCandidates(table, style, calibration) {
   const analyzer = createHandAnalyzer();
   const visible = knownVisibleCounts(table.state.seats);
@@ -240,13 +263,15 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     let strategyReason = effective.reason;
     if (highRisk && recommendation === null) strategyReason = `${effective.reason}進攻首選達風險門檻，此手沒有已確認較安全的候選。`;
     else if (highRisk && effective.mode === 'offense') strategyReason = '進攻首選達風險門檻，此手優先防守。';
+    const recommendations = { balanced: balanced?.slotId ?? null, attack: attack?.slotId ?? null, defense: defense?.slotId ?? null };
+    const recommendedSlotId = recommendation?.slotId ?? null;
     return readPhaseTwoDecision({
       schemaVersion: 1, runId: table.runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId,
       mediaId: table.source.mediaId, sourceTimeMs: table.source.timeMs, sourceFrameIndex: table.source.frameIndex,
       geometryVersion: table.geometry?.version ?? null, basedOnAvailableAtMs: table.availableAtMs,
       computedAtMs, strategyVersion: version(), strategyMode: effective.mode, strategyReason, candidates,
-      recommendations: { balanced: balanced?.slotId ?? null, attack: attack?.slotId ?? null, defense: defense?.slotId ?? null },
-      recommendedSlotId: recommendation?.slotId ?? null,
+      recommendations, recommendedSlotId,
+      recommendationGroups: groupRecommendations(candidates, { overall: recommendedSlotId, ...recommendations }),
     }, table);
   }
 
