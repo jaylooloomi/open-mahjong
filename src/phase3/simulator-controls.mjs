@@ -290,6 +290,21 @@ function validMenu(boxes) {
     (!index || Math.abs(box.y - boxes[index - 1].y - (index === 2 ? 86 : 50)) <= 6));
 }
 
+function menuBoxes(buttons) {
+  const rows = [];
+  for (const box of buttons.filter(b => b.color === menuPrimary || b.color === menuSecondary)
+    .sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.at(-1);
+    const gap = row ? box.x - row.x - row.width : Infinity;
+    if (row?.color === menuSecondary && box.color === menuSecondary && row.y === box.y &&
+        row.height === box.height && gap >= 0 && gap <= 75 && box.x + box.width - row.x <= 340) {
+      row.width = box.x + box.width - row.x;
+      row.interrupted = true;
+    } else rows.push({ ...box });
+  }
+  return rows;
+}
+
 function stableClaimRow(boxes) {
   return boxes.length === 5 && boxes.every((box, index) => box.width >= 36 && box.width <= 46 &&
     box.height >= 29 && box.height <= 41 && Math.abs(box.y - boxes[0].y) <= 2 &&
@@ -308,10 +323,15 @@ export function locateSimulatorControls(frame, { board: selected } = {}) {
   if (!compatibleBounds(frame, board)) return { family: 'unknown', board: null, controls: [] };
   const pixels = localPixels(frame, rgb, board);
   const { buttons, covered } = extractButtons(pixels);
-  const menu = buttons.filter(b => b.color === menuPrimary || b.color === menuSecondary).sort((a, b) => a.y - b.y);
+  const menu = menuBoxes(buttons);
   if (validMenu(menu)) {
-    const controls = menu.map((bounds, i) => outputControl(pixels, board, bounds, classify(pixels, bounds, [mainMenu[i]])));
-    if (controls.every(control => control.state === 'enabled')) return { family: 'menu', board, controls };
+    const controls = menu.map((bounds, i) => outputControl(pixels, board, bounds,
+      bounds.interrupted ? null : classify(pixels, bounds, [mainMenu[i]])));
+    // A cursor can obscure a secondary label while all four button shapes
+    // still identify the lobby. Keep the obscured control unclickable.
+    if (controls.every(control => control.state === 'enabled') ||
+        covered && controls[0].state === 'enabled' && controls.filter(control => control.label).length >= 3)
+      return { family: 'menu', board, controls };
   }
   if (covered) return { family: 'obscured', board, controls: [] };
 

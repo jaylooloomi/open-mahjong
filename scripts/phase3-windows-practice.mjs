@@ -72,7 +72,8 @@ const observationGapReasons = new Set();
 let live;
 let panel;
 let displaySource;
-let displayRows = [];
+const displayRows = [];
+let latestOverlay = null;
 let captured = 0;
 let snapshots = 0;
 let advice = 0;
@@ -85,10 +86,11 @@ let failure;
 const stop = () => { stopped = true; };
 process.once('SIGINT', stop);
 
-function show(model, frame = null, visual = null) {
+function show(model, frame = null, visual = null, trigger = 'observation') {
   const current = { ...model, overlay: visual, autoAllowed };
+  latestOverlay = visual;
   panel.publish(current, frame);
-  displayRows.push({ type: 'display', model: current });
+  displayRows.push({ type: 'display', trigger, model: current });
   return current;
 }
 
@@ -123,13 +125,13 @@ try {
       if (stopped || !update || typeof update !== 'object' || Array.isArray(update) || Object.keys(update).length !== 1)
         throw new Error('Invalid board display command.');
       if (Object.hasOwn(update, 'mode')) {
-        const model = display.setMode(update.mode);
+        display.setMode(update.mode);
         const visual = update.mode === 'side' && displaySource ? await overlay.hide(displaySource) : null;
-        panel.publish({ ...model, overlay: visual, autoAllowed });
+        show(display.snapshot(), null, visual, 'mode');
       } else if (typeof update.autoEnabled === 'boolean' && (!update.autoEnabled || autoAllowed)) {
         automatic = update.autoEnabled;
         live.setAutoEnabled(automatic);
-        panel.publish({ ...display.setAutoEnabled(automatic), autoAllowed });
+        show(display.setAutoEnabled(automatic), null, latestOverlay, 'auto');
       } else throw new Error('Automatic input is unavailable in this session.');
       return { updated: true };
     } });
@@ -147,8 +149,7 @@ try {
       if (display) {
         if (displaySource) await overlay.hide(displaySource);
         show(display.block(error.message));
-        await displayJournal.record(displayRows);
-        displayRows = [];
+        await displayJournal.record(displayRows.splice(0));
       }
       if (automatic || !transientObservationFailures.has(error.message)) throw error;
       observationGapReasons.add(error.message);
@@ -158,8 +159,7 @@ try {
     const { frame, view, table, river, decision, intent, action, events } = result;
     if (!autoAllowed && frame.geometry.foreground !== true) {
       observationGapReasons.add('window-not-foreground');
-      if (displayRows.length) await displayJournal.record(displayRows);
-      displayRows = [];
+      if (displayRows.length) await displayJournal.record(displayRows.splice(0));
       await setTimeout(75);
       continue;
     }
@@ -197,11 +197,10 @@ try {
     }
     if (display) {
       if (action?.intentId) {
-        const visual = action.performed ? await overlay.hide(displaySource, 'operation-sent') : displayRows.at(-1)?.model.overlay;
-        show(display.recordAction(action), frame, visual);
+        const visual = action.performed ? await overlay.hide(displaySource, 'operation-sent') : latestOverlay;
+        show(display.recordAction(action), frame, visual, 'action');
       }
-      await displayJournal.record(displayRows, { durable: Boolean(action?.intentId) });
-      displayRows = [];
+      await displayJournal.record(displayRows.splice(0), { durable: Boolean(action?.intentId) });
     }
     if (action?.inputStatus === 'unconfirmed') throw new Error('Windows did not confirm the input transport; automatic input stopped.');
     for (const event of events) if (event.type === 'settlement') settlements.add(event.roundId);

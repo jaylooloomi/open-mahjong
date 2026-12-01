@@ -88,6 +88,29 @@ test('a near-identical rendered button with an obscured hit area has no usable c
   assert.equal(locateSimulatorControls(frame).controls.some(control => control.clickPoint), false);
 });
 
+test('the lobby still offers play when the cursor splits a secondary button', () => {
+  const frame = recoverFrame(cases.get('menu'));
+  const original = locateSimulatorControls(frame).controls;
+  const board = locateSimulatorBoard(frame);
+  for (let y = 104; y < 280; y += 8) {
+    for (let x = 240; x < 360; x += 8) frame.rgb.set([0x1b, 0x29, 0x2b], 3 * ((board.y + y) * frame.width + board.x + x));
+  }
+  const { bounds } = original.find(control => control.action === 'theme');
+  const left = bounds.x + Math.floor(bounds.width * 0.58);
+  for (let y = bounds.y; y < bounds.y + bounds.height; y++) {
+    const at = 3 * (y * frame.width + left);
+    frame.rgb.fill(0x62, at, at + 3 * 48);
+  }
+  const result = locateSimulatorControls(frame);
+  assert.equal(result.family, 'menu');
+  assert.deepEqual(result.controls.slice(0, 3), original.slice(0, 3));
+  assert.equal(result.controls[3].clickPoint, null);
+
+  const point = original[0].clickPoint;
+  frame.rgb.fill(0x62, 3 * (point.y * frame.width + point.x), 3 * (point.y * frame.width + point.x + 1));
+  assert.equal(locateSimulatorControls(frame).family, 'obscured');
+});
+
 test('color and bounds without the action label cannot become a usable click', () => {
   const frame = recoverFrame(cases.get('start'));
   const { bounds } = locateSimulatorControls(frame).controls[0];
