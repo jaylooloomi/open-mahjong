@@ -72,6 +72,7 @@ body { margin: 0; }
 
 .display-auto { display: inline-flex; min-height: 34px; align-items: center; gap: 5px; }
 .display-auto input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.display-inspect-slot { padding: 0; border: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
 
 .display-status {
   margin-bottom: 11px;
@@ -229,6 +230,7 @@ body { margin: 0; }
   .display-layout { grid-template-columns: minmax(0, 1fr); }
   .display-board-column, .display-side { display: contents; }
   .display-preview { order: 2; }
+  .display-our-waits { order: 2; }
   .display-decision { order: 1; }
   .display-stream { order: 3; }
   .display-comparison { order: 4; }

@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { table as base, decision as recommendation, confirmedDiscard } from '../fixtures/phase-two-contract.mjs';
+import { createPracticeDisplayModel } from '../src/phase3/practice-display-model.mjs';
+import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
+
+const box = { x: 0, y: 0, width: 784, height: 784 };
+
+function sample(index = 48, time = 1000, options = {}) {
+  const table = structuredClone(base);
+  Object.assign(table.source, { timeMs: time - 200, frameIndex: index });
+  Object.assign(table, { observedAtMs: time, availableAtMs: time + 20 });
+  Object.assign(table.geometry, box);
+  table.state.observation = 'table';
+  table.state.activeSeat = options.active ?? 'bottom';
+  table.turn.activeSeat = table.state.activeSeat;
+  table.turn.candidateSlots[0].bounds = [95, 710, 29, 38];
+  table.turn.candidateSlots[1].bounds = [127, 710, 29, 38];
+  table.turn.candidateSlots[2].bounds = [160, 710, 29, 38];
+
+  const decision = structuredClone(recommendation);
+  Object.assign(decision, { recommendedSlotId: 'slot-2', sourceTimeMs: table.source.timeMs, sourceFrameIndex: index,
+    computedAtMs: time + 25, basedOnAvailableAtMs: table.availableAtMs });
+  decision.candidates[1].offense = { shanten: 0, ukeire: 3, improvements: [{ tile: '3p', shanten: -1, remaining: 3 }] };
+  decision.candidates[1].reasons = ['可聽牌'];
+  if (options.turnId) table.turnId = decision.turnId = options.turnId;
+  if (options.waiting) {
+    Object.assign(table.turn, { canDiscard: false, candidateSlots: null, eligibleSinceMs: null, deadlineAtMs: null });
+  }
+  const frame = { frameIndex: index, observedAtMs: time, width: 784, height: 784,
+    geometry: { ...table.geometry, foreground: options.foreground !== false } };
+  return { frame, table, decision: options.waiting ? null : decision,
+    view: { family: options.family ?? 'table', board: options.board === null ? null : box, controls: [] },
+    events: [...(options.events ?? []), table] };
+}
+
+test('live and replay data preserve separate physical duplicates, own waits and unknown risk', () => {
+  const display = createPracticeDisplayModel({ now: () => 1030 });
+  const state = display.observe(sample());
+  assert.equal(state.frameTimeMs, 800);
+  assert.equal(state.sourceTimeMs, 830);
+  assert.equal(state.decision.recommendedSlotId, 'slot-2');
+  assert.deepEqual(state.decision.candidates.map(({ tile }) => tile), ['5m', '5m', null]);
+  assert.notDeepEqual(state.decision.candidates[0].bounds, state.decision.candidates[1].bounds);
+  assert.deepEqual(state.decision.candidates[1].waits, [{ tile: '3p', remaining: 3 }]);
+  assert.equal(state.decision.candidates[1].dealInRisk, null);
+  assert.equal(state.publicView.status, 'unknown');
+  assert.equal(state.seats.find(seat => seat.position === 'left').hand, null);
+  assert.equal(state.events[0].type, 'advice');
+  const after = display.setMode('side');
+  assert.equal(after.autoEnabled, false);
+  assert.deepEqual(after.decision, state.decision);
+  assert.deepEqual(after.events, state.events);
+});
+
+test('only a later observed discard can confirm sent input, and a gap removes previous advice', () => {
+  let now = 1030;
+  const display = createPracticeDisplayModel({ now: () => now });
+  display.observe(sample());
+  now = 1070;
+  const sent = display.recordAction({ intentId: 'native-input', performed: true, inputStatus: 'sent', tile: '5m' });
+  assert.equal(sent.decision, null);
+  assert.equal(sent.action.status, 'sent');
+
+  now = 1220;
+  const other = sample(49, 1190, { waiting: true, active: 'right' });
+  assert.equal(display.observe(other).action.status, 'sent');
+  const ownDiscard = { ...confirmedDiscard, source: { ...other.table.source, frameIndex: 50, timeMs: 1060 },
+    discard: { ...confirmedDiscard.discard, position: 'bottom', tile: '5m' } };
+  now = 1280;
+  const confirmed = display.observe(sample(50, 1260, { waiting: true, active: 'right', events: [ownDiscard] }));
+  assert.equal(confirmed.action.status, 'confirmed');
+  assert.equal(confirmed.events[0].actionId, 'native-input');
+  assert.equal(confirmed.events[0].frameIndex, 50);
+  const blocked = display.block('capture-region-occluded');
+  assert.equal(blocked.frameIndex, null);
+  assert.equal(blocked.decision, null);
+  assert.equal(blocked.seats.every(seat => seat.hand === null), true);
+});
+
+test('a stable seat marker is not refreshed when the compositor retained it, and side mode clears it', async () => {
+  const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
+  const display = createPracticeDisplayModel({ now: () => 1030 });
+  const obs = sample();
+  const state = display.observe(obs);
+  const calls = [];
+  const source = { showOverlay(_frame, marks, options) { calls.push({ marks, options }); return { visible: true }; },
+    hideOverlay() { calls.push('hidden'); } };
+  await overlay.update(source, obs, state);
+  assert.equal(calls[0].marks.filter(mark => mark.role === 'seat').length, 3);
+  assert.equal(calls[0].marks.find(mark => mark.recommended).x, 127);
+  assert.equal(calls[0].options.guardRegions.length, 4);
+  await overlay.update(source, { ...obs, frame: { ...obs.frame, overlayVisible: true } }, state);
+  assert.equal(calls.length, 1);
+  await overlay.update(source, obs, display.setMode('side'));
+  assert.equal(calls.at(-1), 'hidden');
+});
+
+test('click-through mode changes disarm an in-flight overlay and hold an expired decision', async () => {
+  const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
+  const display = createPracticeDisplayModel({ now: () => 1030 });
+  const obs = sample();
+  const state = display.observe(obs);
+  let resolve;
+  let clears = 0;
+  const source = { showOverlay: () => new Promise(complete => { resolve = complete; }),
+    hideOverlay() { clears++; } };
+  const update = overlay.update(source, obs, state);
+  await overlay.hide(source);
+  resolve({ visible: true });
+  assert.equal((await update).visible, false);
+  assert.equal(clears, 1);
+  assert.equal(display.snapshot(4001).decision, null);
+});

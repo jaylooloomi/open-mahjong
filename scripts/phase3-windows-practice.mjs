@@ -7,6 +7,9 @@ import { parseArgs } from 'node:util';
 import { openWindowsEventJournal } from '../src/phase2/windows-event-journal.mjs';
 import { isWindowsCaptureRegion, isWindowsWindowHandle } from '../src/phase2/windows-source.mjs';
 import { createPracticeControlExercise } from '../src/phase3/practice-control-exercise.mjs';
+import { createPracticeDisplayModel } from '../src/phase3/practice-display-model.mjs';
+import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
+import { servePracticeDisplay } from '../src/phase3/practice-display-server.mjs';
 import { createPracticeWindowLive, locateWindowsPracticeTarget } from '../src/phase3/practice-live.mjs';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
@@ -15,10 +18,14 @@ const { values } = parseArgs({ options: {
   handle: { type: 'string' }, region: { type: 'string' }, pid: { type: 'string' }, seconds: { type: 'string' },
   output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, rounds: { type: 'string' },
   'gate-report': { type: 'string' }, exercise: { type: 'string' },
+  'board-display': { type: 'boolean' }, 'display-port': { type: 'string' }, 'display-mode': { type: 'string' },
+  'allow-auto': { type: 'boolean' },
 } });
 if (values.help) {
   console.log('Usage: node scripts/phase3-windows-practice.mjs [--handle <HWND> --region <x,y,w,h> [--pid <PID>]] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> [--rounds <count> | --exercise <sequence.json>]]');
   console.log('Observes the selected Windows practice table by default. Automatic input requires passing the first six acceptance checks.');
+  console.log('--board-display starts the private local board-first panel and records display.ndjson. --display-mode side starts with the separate panel.');
+  console.log('--allow-auto permits the panel to arm input using the same prerequisites as --auto, with input initially disabled.');
   process.exit(0);
 }
 
@@ -27,18 +34,25 @@ const coordinates = values.region?.split(',').map(Number) ?? [];
 const [x, y, width, height] = coordinates;
 const region = { x, y, width, height };
 const processId = Number(values.pid ?? 0);
-const automatic = values.auto === true;
-const seconds = Number(values.seconds ?? (automatic ? 300 : 20));
+let automatic = values.auto === true;
+const autoAllowed = automatic || values['allow-auto'] === true;
+const boardDisplay = values['board-display'] === true;
+const displayPort = Number(values['display-port'] ?? 0);
+const displayMode = values['display-mode'] ?? 'attached';
+const seconds = Number(values.seconds ?? (boardDisplay ? 1200 : automatic ? 300 : 20));
 const roundLimit = Number(values.rounds ?? 1);
 assert.ok(values.exercise === undefined || automatic && values.rounds === undefined,
   'Use a control exercise with --auto and without a round limit.');
 const exercise = values.exercise === undefined ? null : createPracticeControlExercise(JSON.parse(await readFile(resolve(values.exercise), 'utf8')));
 const explicitTarget = values.handle !== undefined || values.region !== undefined || values.pid !== undefined;
-if (explicitTarget || automatic) assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
+if (explicitTarget || autoAllowed) assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
   'Specify the selected practice window and physical-pixel client capture region for this run.');
+assert.ok(Number.isInteger(displayPort) && displayPort >= 0 && displayPort <= 65535 && ['attached', 'side'].includes(displayMode) &&
+  (boardDisplay || values['display-port'] === undefined && values['display-mode'] === undefined && values['allow-auto'] === undefined),
+  'Display options require --board-display and a valid mode or port.');
 assert.ok(Number.isSafeInteger(processId) && processId >= 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 1200,
   'Invalid process identity or capture duration.');
-if (automatic) {
+if (autoAllowed) {
   assert.ok(Number.isSafeInteger(roundLimit) && roundLimit >= 1 && roundLimit <= 4, 'Specify a bounded number of practice rounds.');
   assert.ok(values['gate-report'], 'Automatic input needs the verified screenshot and advice checks.');
   const gate = JSON.parse(await readFile(resolve(values['gate-report']), 'utf8'));
@@ -50,9 +64,15 @@ const output = resolve(values.output ?? join('output', 'phase3-windows-practice'
 const frames = join(output, 'frames');
 await mkdir(frames, { recursive: true });
 const journal = await openWindowsEventJournal(join(output, 'frames.ndjson'));
+const displayJournal = boardDisplay ? await openWindowsEventJournal(join(output, 'display.ndjson')) : null;
+const display = boardDisplay ? createPracticeDisplayModel() : null;
+const overlay = boardDisplay ? createPracticeDisplayOverlay() : null;
 const transientObservationFailures = new Set(['capture-region-occluded', 'capture-geometry-changed']);
 const observationGapReasons = new Set();
 let live;
+let panel;
+let displaySource;
+let displayRows = [];
 let captured = 0;
 let snapshots = 0;
 let advice = 0;
@@ -65,6 +85,20 @@ let failure;
 const stop = () => { stopped = true; };
 process.once('SIGINT', stop);
 
+function show(model, frame = null, visual = null) {
+  const current = { ...model, overlay: visual, autoAllowed };
+  panel.publish(current, frame);
+  displayRows.push({ type: 'display', model: current });
+  return current;
+}
+
+async function displayObservation(observation, source) {
+  displaySource = source;
+  const model = display.observe(observation);
+  const visual = await overlay.update(source, observation, model);
+  show(display.snapshot(), observation.frame, visual);
+}
+
 async function closeObservationGap(until, at) {
   if (!observationGapReasons.size) return;
   await journal.record([{ type: 'capture-gap', from: lastEvidenceAt, until, at,
@@ -76,11 +110,33 @@ async function closeObservationGap(until, at) {
 try {
   const target = explicitTarget ? { handle, region, processId } : await locateWindowsPracticeTarget();
   lastEvidenceAt = new Date().toISOString();
-  await journal.record([{ type: 'native.start', source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation',
-    at: lastEvidenceAt, ...(automatic ? { practiceMode: exercise ? 'exercise' : 'autonomous' } : {}) }], { durable: true });
+  await journal.record([{ type: 'native.start', source: autoAllowed ? 'windows-physical-practice' : 'windows-physical-practice-observation',
+    at: lastEvidenceAt, ...(autoAllowed ? { practiceMode: exercise ? 'exercise' : 'autonomous' } : {}) }], { durable: true });
   live = createPracticeWindowLive({ ...target, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }), exercise,
+    ...(boardDisplay && { onObservation: displayObservation }),
     recordActionIntent: intent => journal.record([{ type: 'action-intent', at: new Date().toISOString(), intent }], { durable: true }) });
   live.setAutoEnabled(automatic);
+  if (display) {
+    display.setMode(displayMode);
+    const initial = { ...display.setAutoEnabled(automatic), autoAllowed };
+    panel = await servePracticeDisplay({ port: displayPort, initial, async command(update) {
+      if (stopped || !update || typeof update !== 'object' || Array.isArray(update) || Object.keys(update).length !== 1)
+        throw new Error('Invalid board display command.');
+      if (Object.hasOwn(update, 'mode')) {
+        const model = display.setMode(update.mode);
+        const visual = update.mode === 'side' && displaySource ? await overlay.hide(displaySource) : null;
+        panel.publish({ ...model, overlay: visual, autoAllowed });
+      } else if (typeof update.autoEnabled === 'boolean' && (!update.autoEnabled || autoAllowed)) {
+        automatic = update.autoEnabled;
+        live.setAutoEnabled(automatic);
+        panel.publish({ ...display.setAutoEnabled(automatic), autoAllowed });
+      } else throw new Error('Automatic input is unavailable in this session.');
+      return { updated: true };
+    } });
+    const prepared = await live.prepareOverlay();
+    if (!prepared.ready) console.warn(JSON.stringify({ overlay: prepared.reason ?? 'overlay-unavailable' }));
+    console.log(JSON.stringify({ boardDisplay: panel.url, output }));
+  }
   const end = performance.now() + seconds * 1000;
   const observedTurns = new Set();
   let previous = null;
@@ -88,14 +144,22 @@ try {
     let result;
     try { result = await live.tick(); }
     catch (error) {
+      if (display) {
+        if (displaySource) await overlay.hide(displaySource);
+        show(display.block(error.message));
+        await displayJournal.record(displayRows);
+        displayRows = [];
+      }
       if (automatic || !transientObservationFailures.has(error.message)) throw error;
       observationGapReasons.add(error.message);
       await setTimeout(75);
       continue;
     }
     const { frame, view, table, river, decision, intent, action, events } = result;
-    if (!automatic && frame.geometry.foreground !== true) {
+    if (!autoAllowed && frame.geometry.foreground !== true) {
       observationGapReasons.add('window-not-foreground');
+      if (displayRows.length) await displayJournal.record(displayRows);
+      displayRows = [];
       await setTimeout(75);
       continue;
     }
@@ -116,7 +180,7 @@ try {
     const inputBlock = automatic && action?.performed === false && !action.intentId ? action.reason ?? null : null;
     const key = JSON.stringify([view.family, view.controls, table.state.activeSeat, table.state.remainingTiles,
       table.state.seats.map(seat => [seat.hand, seat.melds]), river, table.turn.canDiscard, inputBlock]);
-    if (key !== previous || firstAdvice || events.some(event => event.type !== 'table') || action?.intentId) {
+    if (boardDisplay || key !== previous || firstAdvice || events.some(event => event.type !== 'table') || action?.intentId) {
       const image = `frames/${String(frame.frameIndex).padStart(6, '0')}.ppm`;
       const data = Buffer.concat([Buffer.from(`P6\n${frame.width} ${frame.height}\n255\n`), frame.data]);
       await writeFile(join(output, image), data, { flag: 'wx' });
@@ -131,6 +195,14 @@ try {
       lastEvidenceAt = observedAt;
       snapshots++;
     }
+    if (display) {
+      if (action?.intentId) {
+        const visual = action.performed ? await overlay.hide(displaySource, 'operation-sent') : displayRows.at(-1)?.model.overlay;
+        show(display.recordAction(action), frame, visual);
+      }
+      await displayJournal.record(displayRows, { durable: Boolean(action?.intentId) });
+      displayRows = [];
+    }
     if (action?.inputStatus === 'unconfirmed') throw new Error('Windows did not confirm the input transport; automatic input stopped.');
     for (const event of events) if (event.type === 'settlement') settlements.add(event.roundId);
     if (exercise ? exercise.progress().complete : automatic && settlements.size >= roundLimit) break;
@@ -144,12 +216,16 @@ try {
   process.exitCode = 1;
 } finally {
   process.removeListener('SIGINT', stop);
+  stopped = true;
+  if (overlay && displaySource) await overlay.hide(displaySource);
   live?.close();
   const finishedAt = new Date().toISOString();
   await closeObservationGap(finishedAt, finishedAt);
   await journal.record([{ type: 'native.end', at: finishedAt, failure: failure ?? null }], { durable: true });
   await journal.close();
-  const summary = { source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
+  if (displayJournal) await displayJournal.close();
+  if (panel) await panel.close();
+  const summary = { source: autoAllowed ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
     completedRounds: settlements.size, ...(exercise ? { exercise: exercise.progress() } : {}),
     ...(!automatic && { captureGaps }),
     failure: failure ?? null };

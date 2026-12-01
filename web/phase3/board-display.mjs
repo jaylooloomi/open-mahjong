@@ -11,6 +11,7 @@ const statuses = {
   'not-tenpai': '尚未聽牌', 'equal-candidates': '分組均分', 'observed-waits': '牌型可證',
   sent: '已送出', confirmed: '已確認', refused: '已拒絕', unconfirmed: '未確認', pending: '等待確認',
   performed: '已送出', simulated: '模擬', observed: '已觀察', unknown,
+  table: '牌桌已辨識', settlement: '結算',
 };
 const callNames = { chi: '吃', pon: '碰', peng: '碰', kong: '槓', hu: '胡' };
 
@@ -64,7 +65,7 @@ function slotLabel(id) {
 
 function riskLabel(value) {
   const level = Object.hasOwn(riskLevels, value?.level) ? riskLevels[value.level] : null;
-  const chance = percent(value?.probability);
+  const chance = value?.calibrated === true ? percent(value.probability) : unknown;
   return [level, chance === unknown ? null : chance].filter(Boolean).join(' · ') || unknown;
 }
 
@@ -124,6 +125,10 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
           <div class="display-preview-empty">等待牌桌畫面</div>
           <div class="display-annotations" aria-hidden="true"></div>
         </section>
+        <section class="display-panel display-our-waits" aria-label="出牌後的聽張">
+          <div class="display-heading"><h2>出牌後的聽張</h2><small data-board-own-waits></small></div>
+          <div class="display-pills" data-board-own-tiles></div>
+        </section>
         <section class="display-panel display-stream">
           <div class="display-heading"><h2>即時事件流</h2><small>最新在上</small></div>
           <ol class="display-events" tabindex="0" aria-label="牌局事件"></ol>
@@ -170,8 +175,12 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
   const seatList = query('.display-seats');
   const events = query('.display-events');
   const pills = query('.display-pills');
+  const ownWaitTitle = query('[data-board-own-waits]');
+  const ownWaitTiles = query('[data-board-own-tiles]');
   let mode = 'attached';
   let autoEnabled = false;
+  let inspecting = null;
+  let lastTurn = null;
   if (readOnly) query('h1').textContent = '牌局回放';
 
   function node(tag, text, className) {
@@ -272,7 +281,13 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       row.dataset.recommended = String(candidate === selected);
       const heading = node('th');
       heading.scope = 'row';
-      heading.append(node('span', tileLabel(candidate.tile) + ' '), node('small', slotLabel(candidate.slotId)));
+      const inspect = node('button', undefined, 'display-inspect-slot');
+      inspect.type = 'button';
+      inspect.append(node('span', tileLabel(candidate.tile) + ' '), node('small', slotLabel(candidate.slotId)));
+      inspect.addEventListener('click', () => { inspecting = candidate.slotId; showOwnWaits(candidate); });
+      row.addEventListener('pointerenter', () => { if (!inspecting) showOwnWaits(candidate); });
+      row.addEventListener('pointerleave', () => { if (!inspecting) showOwnWaits(selected); });
+      heading.append(inspect);
       row.append(heading, node('td', numberLabel(candidate.offense?.shanten)), node('td', numberLabel(candidate.offense?.ukeire)),
         node('td', riskLabel(candidate.dealInRisk)), node('td', impactLabel(candidate.nextSeatImpact)),
         node('td', reasons(candidate) || unknown, 'display-candidate-detail'));
@@ -286,6 +301,15 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       rows.push(row);
     }
     comparison.replaceChildren(...rows);
+  }
+
+  function showOwnWaits(candidate) {
+    ownWaitTitle.textContent = candidate ? '打 ' + tileLabel(candidate.tile) + ' ' + slotLabel(candidate.slotId) : '等待候選牌';
+    const waits = candidate?.waits;
+    const values = Array.isArray(waits) ? waits.map(({ tile, remaining }) =>
+      node('span', tileLabel(tile) + (Number.isSafeInteger(remaining) ? ' ×' + remaining : ''), 'display-pill')) : [];
+    if (!values.length) values.push(node('span', Array.isArray(waits) ? '尚未聽牌' : unknown, 'display-pill'));
+    ownWaitTiles.replaceChildren(...values);
   }
 
   function showSeat(name, seat, publicView = false) {
@@ -328,6 +352,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     model ??= {};
     mode = model.mode === 'side' ? 'side' : 'attached';
     autoEnabled = model.autoEnabled === true;
+    auto.disabled = readOnly || typeof onAuto !== 'function' || model.autoAllowed === false;
     root.dataset.mode = mode;
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;
@@ -344,8 +369,10 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     const candidates = array(model.decision?.candidates).filter(Boolean);
     const id = model.decision?.recommendedSlotId;
     const selected = model.decision?.eligible === false || id == null ? null : candidates.find(item => item.slotId === id) ?? null;
+    if (model.turnId !== lastTurn) { inspecting = null; lastTurn = model.turnId; }
     drawPreview(model, imageUrl, bySeat, selected);
     showDecision(model, candidates, selected);
+    showOwnWaits(candidates.find(candidate => candidate.slotId === inspecting) ?? selected);
     seatList.replaceChildren(...Array.from(seats, ([position, title]) => showSeat(title, bySeat.get(position))),
       showSeat('別人怎麼讀我', model.publicView, true));
     showEvents(model.events);

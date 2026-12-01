@@ -65,7 +65,7 @@ export async function locateWindowsPracticeTarget() {
 
 export function createPracticeWindowLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   observe = createPracticeObservationReader(), selectControl = defaultControl, exercise,
-  now = () => performance.now(), worker, recordActionIntent } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, onObservation } = {}) {
   const source = createWindowsWindowSource({ handle, region, processId, layout, now, worker,
     recordActionIntent, practiceControls: true });
   const runId = randomUUID();
@@ -80,6 +80,7 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
 
   return {
     setAutoEnabled: input.setEnabled,
+    prepareOverlay: () => source.prepareOverlay(),
     async tick() {
       if (busy) throw new Error('A practice frame is already being processed.');
       busy = true;
@@ -111,6 +112,7 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
           deadlineAtMs: screenState.seenAtMs + 5000, guardRegions: controlGuard ?? undefined }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
             deadlineAtMs: deadline, guardRegions: practiceDiscardGuardRegions(view.board, slot.bounds) ?? undefined } : null;
+        await onObservation?.({ frame, view, river, events, table, decision, intent }, source);
         const action = await input.tick(frame, screen, intent);
         if (plan) exercise.recordDispatch({ plan, frame, intent, action });
         return { frame, view, river, events, table, decision, intent, action };

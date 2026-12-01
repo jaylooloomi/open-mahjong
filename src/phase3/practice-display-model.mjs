@@ -1,0 +1,217 @@
+import { phaseTwoAdviceDeadline, readPhaseTwoDecision } from '../phase2/phase2-contract.mjs';
+import { createOpponentWaitTracker } from '../phase2/phase2-opponent-waits.mjs';
+import { createWindowsEventTimeline } from '../phase2/windows-event-timeline.mjs';
+
+const positions = ['bottom', 'left', 'top', 'right'];
+const seats = { bottom: '我', left: '左家', top: '對家', right: '右家' };
+const winds = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
+const controls = {
+  'open-table': '開桌', start: '開始', pass: '過', chi: '吃', peng: '碰', kong: '槓',
+  hu: '胡', ting: '聽牌', 'cancel-ting': '取消聽牌', 'chi-option': '選擇吃牌組合', back: '返回', 'next-round': '打下一局',
+};
+const rectangle = box => {
+  const { x, y, width, height } = box ?? {};
+  return [x, y, width, height].every(Number.isSafeInteger) ? [x, y, width, height] : null;
+};
+const tileName = tile => tile ? winds[tile] ?? tile[0] + ({ m: '萬', p: '筒', s: '條' }[tile[1]] ?? '') : '未知牌';
+const actionName = action => action.control ? controls[action.control] ?? action.control : '打出' + tileName(action.tile);
+
+function timelineLabel(event) {
+  const name = seats[event.position] ?? '未知座位';
+  switch (event.type) {
+    case 'capture': return [event.status === 'live' ? '牌桌已辨識' : '暫停辨識', event.reason];
+    case 'round-start': return ['讀到新局', event.roundId];
+    case 'active-seat': return ['輪到' + name, null];
+    case 'countdown': return [name + '倒數 ' + event.countdownSeconds + ' 秒', null];
+    case 'wall-count': return ['牌牆剩餘 ' + event.remainingTiles + ' 張', null];
+    case 'river-evidence': return [name + '牌河 ' + event.knownCount + ' 張', event.tiles.map(tileName).join('、')];
+    case 'meld': return [name + '副露 ' + event.count + ' 組', null];
+    case 'discard': return [name + (event.refinement ? '捨牌補讀 ' : '捨牌 ') + tileName(event.tile), event.evidence];
+    case 'gap': return [event.status === 'open' ? '畫面證據中斷' : '畫面證據恢復', null];
+    case 'settlement': return [event.outcome === 'draw' ? '流局結算' : '胡牌結算', null];
+    default: return [event.type, null];
+  }
+}
+
+function groupsFor(report) {
+  const basis = report?.waitGroups?.basis ?? 'unknown';
+  const groups = (report?.waitGroups?.groups ?? []).map(({ id, tiles, share }) => ({ id, tiles, probability: share }));
+  return { groups, status: basis, basis, evidenceCount: report?.evidenceCount ?? 0 };
+}
+
+function normalizedDecision(table, decision) {
+  if (!decision) return null;
+  readPhaseTwoDecision(decision, table);
+  const slots = new Map(table.turn.candidateSlots.map(slot => [slot.id, slot]));
+  return { ...decision, eligible: table.turn.canDiscard === true,
+    candidates: decision.candidates.map(candidate => ({ ...candidate, tile: slots.get(candidate.slotId).tile,
+      bounds: slots.get(candidate.slotId).bounds,
+      waits: candidate.offense?.shanten === 0
+        ? candidate.offense.improvements.filter(item => item.shanten === -1).map(({ tile, remaining }) => ({ tile, remaining }))
+        : candidate.offense?.shanten == null ? null : [] })),
+  };
+}
+
+function hasVisibleEffect(pending, observation) {
+  const { action, family, meldCount, roundId, frameIndex } = pending;
+  const { view, table, events, frame } = observation;
+  if (frame.frameIndex <= frameIndex) return false;
+  if (!action.control) return events.some(event => event.type === 'discard' && event.source.frameIndex > frameIndex &&
+    event.roundId === roundId && event.discard?.position === 'bottom' && event.discard.tile === action.tile);
+  switch (action.control) {
+    case 'open-table': case 'next-round': return family !== view.family && view.family === 'start';
+    case 'start': return family !== view.family && view.family === 'table';
+    case 'back': return family === 'variants' && view.family === 'claim';
+    case 'pass': return ['claim', 'win-choice', 'variants'].includes(family) && view.family === 'table';
+    case 'chi': return view.family === 'variants' || increasedMeldCount(table, meldCount);
+    case 'peng': case 'kong': case 'chi-option': return increasedMeldCount(table, meldCount);
+    case 'hu': return table.state.settlement?.outcome === 'win' && table.state.settlement?.winner === 'bottom';
+    case 'ting': return view.controls?.some(control => control.action === 'cancel-ting' && control.state === 'enabled') === true;
+    case 'cancel-ting': return view.family === 'table' && !view.controls?.some(control => control.action === 'cancel-ting');
+    default: return false;
+  }
+}
+
+function increasedMeldCount(table, before) {
+  const current = table.state.seats.find(seat => seat.position === 'bottom')?.melds?.length;
+  return Number.isInteger(before) && Number.isInteger(current) && current > before;
+}
+
+export function createPracticeDisplayModel({ now = () => performance.now(), calibrationModel } = {}) {
+  const waits = createOpponentWaitTracker({ calibrationModel });
+  const tableTimeline = createWindowsEventTimeline();
+  const history = [];
+  let cursor = 0;
+  let sourceStart = null;
+  let latestObservation = null;
+  let lastSourceTime = -1;
+  let forecast = null;
+  let priorTurn = null;
+  const advisedTurns = new Set();
+  let currentDecision = null;
+  let actionState = null;
+  let pending = null;
+  let blockedReason = null;
+  let mode = 'attached';
+  let autoEnabled = false;
+
+  function add(type, timeMs, frameIndex, label, detail = null, evidence = {}) {
+    history.push({ id: history.length + 1, type, timeMs, frameIndex, label, detail,
+      roundId: latestObservation?.table.roundId ?? null, turnId: latestObservation?.table.turnId ?? null, ...evidence });
+  }
+
+  function projection(at = now()) {
+    const { frame, table, view } = latestObservation ?? {};
+    const currentFrame = !blockedReason && frame?.geometry?.foreground ? frame : null;
+    const state = currentFrame ? table.state : null;
+    const time = Math.max(0, sourceStart === null ? 0 : at - sourceStart, lastSourceTime);
+    lastSourceTime = time;
+    const cutoff = currentDecision ? phaseTwoAdviceDeadline(table) : null;
+    const awaitingSameWindow = pending && pending.roundId === table?.roundId && pending.turnId === table?.turnId;
+    const decision = currentFrame && cutoff !== null && at < cutoff && !awaitingSameWindow
+      ? currentDecision : null;
+    return {
+      mode, autoEnabled, status: blockedReason ? 'paused' : state?.observation ?? 'waiting', blockedReason,
+      runId: table?.runId ?? null, matchId: table?.matchId ?? null,
+      sourceTimeMs: time, frameTimeMs: currentFrame ? table.source.timeMs : null,
+      frameIndex: currentFrame?.frameIndex ?? null, roundId: table?.roundId ?? null, turnId: table?.turnId ?? null,
+      availableAt: new Date(performance.timeOrigin + at).toISOString(),
+      width: currentFrame?.width ?? null, height: currentFrame?.height ?? null,
+      board: currentFrame ? rectangle(view.board) : null, geometryVersion: currentFrame?.geometry.version ?? null,
+      remainingMs: decision && cutoff !== Infinity ? Math.max(0, cutoff - at) : null,
+      seats: positions.map(position => {
+        const seat = state?.seats.find(item => item.position === position);
+        const assessed = state?.observation === 'table' && forecast?.roundId === table.roundId
+          ? forecast.seats.find(item => item.position === position) : null;
+        return { position, hand: seat?.hand ?? null, melds: seat?.melds ?? null,
+          discardCount: seat?.discards?.length ?? null, ...groupsFor(assessed) };
+      }),
+      publicView: groupsFor(state?.observation === 'table' && forecast?.roundId === table.roundId ? forecast.selfRead : null),
+      decision, action: actionState, events: [...history].reverse(),
+    };
+  }
+
+  function observe(observation) {
+    latestObservation = observation;
+    const { frame, events, table, decision } = observation;
+    sourceStart ??= frame.observedAtMs - table.source.timeMs;
+    blockedReason = frame.geometry.foreground ? null : 'window-not-foreground';
+    tableTimeline.observe(events, blockedReason);
+    while (cursor < tableTimeline.latest()) {
+      const change = tableTimeline.read(cursor);
+      for (const event of change.events) {
+        const [label, detail] = timelineLabel(event);
+        add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail);
+      }
+      cursor += change.events.length;
+    }
+
+    for (const event of events) {
+      const updated = waits.observe(event);
+      if (updated) forecast = updated;
+    }
+
+    if (pending) {
+      if (hasVisibleEffect(pending, observation)) {
+        actionState = { ...actionState, status: 'confirmed' };
+        add('action-confirmed', table.source.timeMs, frame.frameIndex, '畫面確認 · ' + actionState.label, null,
+          { actionId: pending.action.intentId });
+        pending = null;
+      } else if (table.source.timeMs > pending.timeMs + 5000) {
+        actionState = { ...actionState, status: 'unknown' };
+        add('action-unknown', table.source.timeMs, frame.frameIndex, '未取得操作的後續畫面', null,
+          { actionId: pending.action.intentId });
+        pending = null;
+      }
+    }
+    if (table.turnId !== priorTurn) {
+      priorTurn = table.turnId;
+      if (!pending) actionState = null;
+    }
+    currentDecision = normalizedDecision(table, decision);
+    if (currentDecision && !advisedTurns.has(table.turnId)) {
+      advisedTurns.add(table.turnId);
+      const recommended = currentDecision.candidates.find(candidate => candidate.slotId === decision.recommendedSlotId);
+      add('advice', decision.computedAtMs - sourceStart, frame.frameIndex, '總推薦 · ' + tileName(recommended?.tile),
+        recommended?.reasons?.[0] ?? null, { slotId: decision.recommendedSlotId });
+    }
+    return projection();
+  }
+
+  function recordAction(action) {
+    if (!action?.intentId || !latestObservation) return projection();
+    const { frame, table, view } = latestObservation;
+    const label = actionName(action);
+    const status = action.performed === true ? 'sent' : action.inputStatus ?? 'unknown';
+    actionState = { label, status, id: action.intentId, reason: action.reason ?? null };
+    const timeMs = now() - sourceStart;
+    add(status === 'sent' ? 'action-sent' : 'action-held', timeMs, frame.frameIndex,
+      (status === 'sent' ? 'Windows 已送出 · ' : 'Windows 操作暫停 · ') + label, action.reason ?? null,
+      { actionId: action.intentId });
+    currentDecision = status === 'sent' ? null : currentDecision;
+    if (status === 'sent') {
+      pending = { action, frameIndex: frame.frameIndex, timeMs, family: view.family, roundId: table.roundId, turnId: table.turnId,
+        meldCount: table.state.seats.find(seat => seat.position === 'bottom')?.melds?.length };
+    }
+    return projection();
+  }
+
+  function block(reason) {
+    if (reason !== blockedReason) add('capture-gap', Math.max(0, now() - (sourceStart ?? now())), null, '畫面暫停', reason);
+    blockedReason = reason;
+    currentDecision = null;
+    return projection();
+  }
+
+  return { observe, recordAction, block, snapshot: projection,
+    setMode(value) {
+      if (!['attached', 'side'].includes(value)) throw new Error('Unknown display mode.');
+      mode = value;
+      return projection();
+    },
+    setAutoEnabled(value) {
+      autoEnabled = value === true;
+      return projection();
+    },
+  };
+}
