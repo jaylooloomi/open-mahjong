@@ -207,7 +207,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     const targetX = x + Math.floor(w / 2);
     const targetY = y + Math.floor(h / 2);
     const regions = guardRegions === undefined ? null : guardRegionsAt(guardRegions, frame, targetX, targetY);
-    if (guardRegions !== undefined && (controlClick || !stepScoped || !regions))
+    if (guardRegions !== undefined && (!stepScoped || !regions))
       return unavailable('invalid-click-pixel-guard');
     const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
     if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
@@ -228,7 +228,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     const actionEvidence = { runId, matchId, roundId, turnId, ...windowMode,
       ...(stepScoped && { stepId }), ...(controlClick ? { control } : { tile }) };
     try {
-      const pixelGuard = regions ? { kind: 'practice-discard-rectangles', regions,
+      const pixelGuard = regions ? { kind: controlClick ? 'practice-control-rectangles' : 'practice-discard-rectangles', regions,
         rgbSha256Base64: regionDigest(selection.pixels, frame.width, regions) } : null;
       const command = {
         op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
@@ -236,7 +236,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         x: targetX, y: targetY,
         digest: frameDigest(selection),
         until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
-        ...(pixelGuard && { pixelGuard }),
+        ...(pixelGuard && { pixelGuard, ...(controlClick && { practiceControl: control }) }),
       };
       if (recordActionIntent) {
         const correlation = randomUUID();

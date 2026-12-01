@@ -285,7 +285,8 @@ test('disarming a pending practice control stops the native click before input',
 });
 
 const orderedGuardRegions = [[0, 0, 10, 2], [2, 5, 3, 3]];
-const guardKind = 'practice-discard-rectangles';
+const discardGuardKind = 'practice-discard-rectangles';
+const controlGuardKind = 'practice-control-rectangles';
 const pattern = Buffer.from(rgb.map((_, index) => index % 251));
 const expectedGuardDigest = createHash('sha256').update(pattern.subarray(0, 60))
   .update(pattern.subarray(156, 165)).update(pattern.subarray(186, 195)).update(pattern.subarray(216, 225)).digest('base64');
@@ -306,23 +307,59 @@ test('practice-only discard guards hash ordered immutable RGB ranges and keep th
   assert.equal(result.pixelGuardRgbSha256Base64, expectedGuardDigest);
   assert.equal(saved.rgbSha256Base64, createHash('sha256').update(pattern).digest('base64'));
   assert.equal(saved.rgbSha256Base64, sent[0].digest);
-  assert.deepEqual(saved.pixelGuard, { kind: guardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest });
+  assert.deepEqual(saved.pixelGuard, { kind: discardGuardKind, regions: orderedGuardRegions,
+    rgbSha256Base64: expectedGuardDigest });
   assert.deepEqual(saved.pixelGuard, sent[0].pixelGuard);
+  assert.equal(sent[0].practiceControl, undefined);
 });
 
-test('guard rectangles may not be supplied by legacy calls, controls, or a crop missing the target point', async t => {
+test('guarded practice controls retain the full hash and require a matching worker receipt', async t => {
+  const intents = [];
+  const { source, sent } = setup(t, { practiceControls: true, pixels: pattern,
+    recordActionIntent: intent => intents.push(intent),
+    finishClick: command => ({ x: -77, y: 106, tickMs: 9050,
+      pixelGuardRgbSha256Base64: command.practiceControl === 'peng' ? command.pixelGuard.rgbSha256Base64 : 'wrong' }) });
+  const action = { ...controlEvidence, guardRegions: orderedGuardRegions };
+  const clicked = await source.clickControl(await source.capture(), action);
+  assert.equal(clicked.inputStatus, 'sent');
+  assert.equal(clicked.pixelGuardRgbSha256Base64, expectedGuardDigest);
+  assert.equal(clicked.intentId, intents[0].intentId);
+  assert.equal(intents[0].control, 'peng');
+  assert.equal(intents[0].rgbSha256Base64, createHash('sha256').update(pattern).digest('base64'));
+  assert.equal(intents[0].rgbSha256Base64, sent[0].digest);
+  assert.deepEqual(intents[0].pixelGuard, { kind: controlGuardKind, regions: orderedGuardRegions,
+    rgbSha256Base64: expectedGuardDigest });
+  assert.deepEqual(intents[0].pixelGuard, sent[0].pixelGuard);
+  assert.equal(sent[0].practiceControl, 'peng');
+  assert.equal(sent[0].clickMode, 'window');
+
+  const nextAction = { ...action, control: 'hu', stepId: 'next' };
+  const unconfirmed = await source.clickControl(await source.capture(), nextAction);
+  assert.equal(unconfirmed.reason, 'window-click-unconfirmed');
+  assert.equal(unconfirmed.inputStatus, 'unconfirmed');
+  assert.equal((await source.clickControl(await source.capture(), nextAction)).reason, 'already-clicked');
+  assert.equal(sent.length, 2);
+});
+
+test('guard rectangles require practice step scope, window delivery and coverage of the target point', async t => {
   const legacy = setup(t);
   const ordinary = await legacy.source.capture();
   assert.deepEqual(await legacy.source.click(ordinary, { ...clickEvidence, stepId: 'fake', guardRegions: orderedGuardRegions }),
     { performed: false, reason: 'invalid-click-pixel-guard' });
+  assert.deepEqual(await legacy.source.clickControl(ordinary, { ...controlEvidence, guardRegions: orderedGuardRegions }),
+    { performed: false, reason: 'practice-controls-disabled' });
   assert.deepEqual(legacy.sent, []);
   const practice = setup(t, { practiceControls: true });
   const frame = await practice.source.capture();
-  assert.equal((await practice.source.clickControl(frame, { ...controlEvidence, guardRegions: orderedGuardRegions })).reason,
+  assert.equal((await practice.source.click(frame, { ...clickEvidence, guardRegions: orderedGuardRegions })).reason,
     'invalid-click-pixel-guard');
+  assert.equal((await practice.source.clickControl(frame, { ...controlEvidence, guardRegions: orderedGuardRegions,
+    clickMode: 'pointer' })).reason, 'invalid-click-mode');
   for (const guardRegions of [[], [[0, 0, 10, 1]], [[-1, 0, 10, 12]], [[0, 0, 11, 12]],
     [[0, 0, 10, 12], [2, 4, 1, 1]], Array.from({ length: 33 }, () => [3, 6, 1, 1])]) {
     assert.equal((await practice.source.click(frame, { ...clickEvidence, stepId: 'discard', guardRegions })).reason,
+      'invalid-click-pixel-guard');
+    assert.equal((await practice.source.clickControl(frame, { ...controlEvidence, guardRegions })).reason,
       'invalid-click-pixel-guard');
   }
   assert.deepEqual(practice.sent, []);
@@ -354,23 +391,31 @@ test('the actual PowerShell region verifier rejects target changes and ignores u
     . ([scriptblock]::Create($definition.Extent.Text))
     $data = ConvertFrom-Json -InputObject ([Console]::ReadLine())
     $pixels = [Convert]::FromBase64String($data.rgb)
-    $atFirst = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
+    $atFirst = Get-ClickRegionDigest $pixels 10 12 $data.discardGuard 3 6
+    $control = Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 3 6 'hu'
     $pixels[64] = 250
-    $outside = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
+    $outside = Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 3 6 'hu'
     $pixels[189] = 100
-    $target = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
-    $errorName = try { Get-ClickRegionDigest $pixels 10 12 $data.guard 0 10 } catch { $_.Exception.Message }
-    @{ atFirst = $atFirst; outside = $outside; target = $target; invalid = $errorName } | ConvertTo-Json -Compress
+    $target = Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 3 6 'hu'
+    $invalidCoverage = try { Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 0 10 'hu' } catch { $_.Exception.Message }
+    $unknownControl = try { Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 3 6 'settings' } catch { $_.Exception.Message }
+    $missingControl = try { Get-ClickRegionDigest $pixels 10 12 $data.controlGuard 3 6 } catch { $_.Exception.Message }
+    $wrongKind = try { Get-ClickRegionDigest $pixels 10 12 $data.discardGuard 3 6 'hu' } catch { $_.Exception.Message }
+    @{ atFirst = $atFirst; control = $control; outside = $outside; target = $target; invalidCoverage = $invalidCoverage;
+        unknownControl = $unknownControl; missingControl = $missingControl; wrongKind = $wrongKind } | ConvertTo-Json -Compress
   `;
   const proc = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', program], {
     cwd: new URL('../', import.meta.url), encoding: 'utf8', windowsHide: true, timeout: 10000,
     input: JSON.stringify({ rgb: pattern.toString('base64'),
-      guard: { kind: guardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest } }),
+      discardGuard: { kind: discardGuardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest },
+      controlGuard: { kind: controlGuardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest } }),
   });
   assert.equal(proc.status, 0, proc.stderr);
   const result = JSON.parse(proc.stdout);
   assert.equal(result.atFirst, expectedGuardDigest);
+  assert.equal(result.control, expectedGuardDigest);
   assert.equal(result.outside, expectedGuardDigest);
   assert.notEqual(result.target, expectedGuardDigest);
-  assert.equal(result.invalid, 'invalid-click-pixel-guard');
+  for (const field of ['invalidCoverage', 'unknownControl', 'missingControl', 'wrongKind'])
+    assert.equal(result[field], 'invalid-click-pixel-guard', field);
 });
