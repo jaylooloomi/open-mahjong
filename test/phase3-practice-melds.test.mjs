@@ -130,6 +130,30 @@ test('keeps visible flowers when badges interrupt the rack scan, but rejects an 
   assert.equal(covered.flowerCountReliable, false);
 });
 
+test('uses the opposite rim to recognize an ink-heavy tile between two other meld faces', () => {
+  const fixture = rackFixture();
+  for (const x of [169, 192, 215]) fixture.draw('right', x, '9s');
+  fixture.fill('right', 193, 709, 20, 25, [80, 140, 207]);
+  fixture.fill('right', 196, 724, 14, 2, [247, 247, 245]);
+  const { right } = fixture.read();
+  assert.deepEqual(right.melds, [['9s', '9s', '9s']]);
+  assert.equal(right.meldSlots[0][1].source, 'atlas');
+});
+
+test('keeps flowers across a wide badge and ignores an edge over a taller concealed tile', () => {
+  const fixture = rackFixture();
+  fixture.draw('bottom', 99, 'flower-5', { flower: true });
+  fixture.draw('bottom', 122, 'flower-7', { flower: true });
+  fixture.draw('bottom', 145, 'flower-8', { flower: true });
+  fixture.fill('bottom', 184, 704, 64, 6, [100, 145, 182]);
+  fixture.fill('bottom', 269, 705, 42, 1, [100, 145, 182]);
+  fixture.fill('bottom', 265, 706, 21, 2, [20, 22, 30]);
+  fixture.draw('bottom', 262, '2p', { full: true });
+  const { bottom } = fixture.read();
+  assert.deepEqual(bottom.flowers, ['flower-5', 'flower-7', 'flower-8']);
+  assert.deepEqual(bottom.melds, []);
+});
+
 test('records unique meld-shape deductions separately from raw matches and never completes a backed tile', () => {
   const fixture = rackFixture();
   fixture.draw('bottom', 168, '1m');
