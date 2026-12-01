@@ -5,7 +5,8 @@ import { gunzipSync } from 'node:zlib';
 import { locateSimulatorBoard, locateSimulatorControls } from '../../src/phase3/simulator-controls.mjs';
 
 const evidence = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-crops.json', import.meta.url)));
-const cases = new Map(evidence.cases.map(row => [row.name, row]));
+const windowsClaim = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-windows-claim.json', import.meta.url)));
+const cases = new Map([...evidence.cases, windowsClaim].map(row => [row.name, row]));
 
 function recoverFrame({ width, height, regions }) {
   const rgb = Buffer.alloc(width * height * 3, 0xaa);
@@ -53,7 +54,7 @@ function reposition(frame, scale, dx, dy) {
   return { width, height, rgb };
 }
 
-for (const row of evidence.cases) {
+for (const row of cases.values()) {
   test('the genuine marker-free simulator screenshot provides only visible actions · ' + row.name, () => {
     const frame = recoverFrame(row);
     assert.deepEqual(locateSimulatorBoard(frame), row.board);
@@ -114,6 +115,35 @@ test('a misplaced glyph on a correctly positioned claim rectangle cannot produce
   assert.equal(result.family, 'claim');
   assert.equal(result.controls[1].clickPoint, null);
   assert.equal(result.controls.filter(control => control.action === 'pass').length, 1);
+});
+
+test('native glyph agreement still requires an unobscured fill at the click point', () => {
+  const frame = recoverFrame(windowsClaim);
+  const { controls } = locateSimulatorControls(frame);
+  const win = controls.find(control => control.action === 'hu');
+  assert.ok(win.clickPoint);
+  const { x, y } = win.clickPoint;
+  frame.rgb[3 * (y * frame.width + x)]--;
+  const result = locateSimulatorControls(frame);
+  assert.equal(result.family, 'claim');
+  assert.equal(result.controls.find(control => control.action === 'hu').clickPoint, null);
+});
+
+test('a native glyph matches its text rather than the expected slot', () => {
+  const frame = recoverFrame(windowsClaim);
+  const { controls } = locateSimulatorControls(frame);
+  const hu = controls.find(control => control.action === 'hu').bounds;
+  const peng = controls.find(control => control.action === 'peng').bounds;
+  for (let row = 5; row < hu.height - 5; row++) {
+    const from = 3 * ((hu.y + row) * frame.width + hu.x + 5);
+    const to = 3 * ((peng.y + row) * frame.width + peng.x + 5);
+    frame.rgb.copy(frame.rgb, to, from, from + 3 * (hu.width - 10));
+  }
+  const result = locateSimulatorControls(frame);
+  assert.equal(result.family, 'claim');
+  assert.equal(result.controls[1].action, 'unknown');
+  assert.equal(result.controls[1].clickPoint, null);
+  assert.equal(result.controls.filter(control => control.action === 'hu').length, 1);
 });
 
 test('refuses arbitrary frames and supplied bounds outside the capture', () => {
