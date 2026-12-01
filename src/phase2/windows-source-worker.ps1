@@ -15,10 +15,14 @@ function Get-FrameDigest([byte[]]$Pixels) {
     finally { $hash.Dispose() }
 }
 
-function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, [int]$TargetX, [int]$TargetY) {
-    if ($Guard.kind -cne 'practice-discard-rectangles' -or $Guard.regions -isnot [array] -or
+function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, [int]$TargetX, [int]$TargetY, $PracticeControl) {
+    $discardGuard = $Guard.kind -ceq 'practice-discard-rectangles' -and $null -eq $PracticeControl
+    $practiceControls = @('open-table', 'start', 'pass', 'chi', 'peng', 'kong', 'hu', 'ting', 'cancel-ting', 'chi-option', 'back', 'next-round')
+    $controlGuard = $Guard.kind -ceq 'practice-control-rectangles' -and $PracticeControl -is [string] -and
+        $practiceControls -ccontains $PracticeControl
+    if ($Guard.kind -isnot [string] -or (!$discardGuard -and !$controlGuard) -or $Guard.regions -isnot [array] -or
         $Guard.regions.Count -lt 1 -or $Guard.regions.Count -gt 32 -or
-        $Guard.rgbSha256Base64 -cnotmatch '^[A-Za-z0-9+/]{43}=$') {
+        $Guard.rgbSha256Base64 -isnot [string] -or $Guard.rgbSha256Base64 -cnotmatch '^[A-Za-z0-9+/]{43}=$') {
         throw 'invalid-click-pixel-guard'
     }
     $hash = [Security.Cryptography.SHA256]::Create()
@@ -121,8 +125,11 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $guardDigest = $null
             if ($null -ne $command.pixelGuard) {
                 if ($command.clickMode -cne 'window') { throw 'invalid-click-pixel-guard' }
-                $guardDigest = Get-ClickRegionDigest $pixels $before.width $before.height $command.pixelGuard $command.x $command.y
+                $guardDigest = Get-ClickRegionDigest $pixels $before.width $before.height `
+                    $command.pixelGuard $command.x $command.y $command.practiceControl
                 if ($guardDigest -cne $command.pixelGuard.rgbSha256Base64) { throw 'click-frame-pixels-changed' }
+            } elseif ($null -ne $command.practiceControl) {
+                throw 'invalid-click-pixel-guard'
             } elseif ((Get-FrameDigest $pixels) -cne $command.digest) {
                 throw 'click-frame-pixels-changed'
             }
