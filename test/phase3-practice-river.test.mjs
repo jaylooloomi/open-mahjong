@@ -34,17 +34,22 @@ test('a 43-tile river follows the simulator flex layout with 21, 20 and 2 cards'
   assert.deepEqual(read.settled, Array(43).fill('2m'));
 });
 
-test('a clear upper edge three pixels above its final row keeps an arriving tail out of settled crops', () => {
+test('a shifted tail needs the actual edge crop to corroborate its face at the final position', () => {
   const row = practiceRiverSlots(board, 8);
   const tail = row.at(-1);
-  const match = (_frame, bounds) => Math.abs(bounds.x - tail.x) < 2 ? { tile: 'W' } : { tile: 'E' };
-  function readWithOffset(offset) {
+  function readWithOffset(offset, wrongAtGrid = false) {
     const frame = { ...board, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
     row.slice(0, -1).forEach(slot => tile(frame, slot));
-    tile(frame, { ...tail, y: tail.y + offset }, [248, 246, 240]);
+    const shifted = { ...tail, y: tail.y + offset };
+    tile(frame, shifted, [248, 246, 240]);
+    // The top border lies between the rounded corners, one row above the side edges.
+    for (const x of [shifted.x, Math.round(shifted.x + shifted.width) - 1]) paint(frame, x, shifted.y, 1, 1, [60, 60, 60]);
+    const match = (_frame, bounds) => Math.abs(bounds.x - tail.x) >= 2 ? { tile: 'E' } :
+      { tile: wrongAtGrid && Math.abs(bounds.y - tail.y) < 1 ? 'S' : 'W' };
     return readPracticeRiver(frame, board, match);
   }
-  assert.equal(readWithOffset(-3).settled, null);
+  assert.equal(readWithOffset(-3, true).settled, null);
+  assert.deepEqual(readWithOffset(-3).settled, [...Array(7).fill('E'), 'W']);
   assert.deepEqual(readWithOffset(0).settled, [...Array(7).fill('E'), 'W']);
 });
 

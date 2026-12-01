@@ -327,7 +327,7 @@ function callCoversRiverTile(frame, bounds) {
   return riverTileSurface(frame, bounds, [0.075]) && showsCallPlaque(frame, bounds);
 }
 
-function tailApproachingGrid(frame, bounds, scale) {
+function approachingTailBounds(frame, bounds, scale) {
   const left = Math.ceil(bounds.x + 0.09 * bounds.width);
   const right = Math.floor(bounds.x + 0.91 * bounds.width);
   const light = (r, g, b) => Math.min(r, g, b) > 210;
@@ -340,12 +340,12 @@ function tailApproachingGrid(frame, bounds, scale) {
     }
     return count / (right - left + 1);
   }
-  if (ratio(Math.round(bounds.y), light) < 0.85) return false;
+  if (ratio(Math.round(bounds.y), light) < 0.85) return null;
   const lowest = Math.round(bounds.y - 2.5 * scale);
-  for (let y = Math.round(bounds.y - 4.25 * scale); y <= lowest; y++) {
-    if (ratio(y, dark) >= 0.9 && ratio(y + Math.ceil(1.4 * scale), light) >= 0.8) return true;
+  for (let y = lowest; y >= Math.round(bounds.y - 4.25 * scale); y--) {
+    if (ratio(y, dark) >= 0.9 && ratio(y + Math.ceil(1.4 * scale), light) >= 0.8) return { ...bounds, y };
   }
-  return false;
+  return null;
 }
 
 export function createPracticeRiverUpperFaceMatcher(atlas) {
@@ -531,15 +531,18 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
     }
   }
   const grid = locateRiverGrid(frame, board, leftEdges, matchTile);
-  // A flying tail can clear the grid's loose body checks a few pixels before it
-  // lands. Its visibly displaced upper edge keeps the face crop out of history.
-  if (!grid || tailApproachingGrid(frame, grid.at(-1), scale)) {
+  const tail = grid?.at(-1);
+  const offsetTail = tail && approachingTailBounds(frame, tail, scale);
+  // A flying tail can clear the grid's loose body checks just before landing.
+  // Require the actual contour's crop to corroborate the grid's face.
+  const tailFace = offsetTail ? riverFace(frame, tail, matchTile, true) : null;
+  if (!grid || offsetTail && (!tailFace || riverFace(frame, offsetTail, matchTile, true) !== tailFace)) {
     const tiles = leftEdges.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile) }));
     return { tiles, settled: tiles.length ? null : [],
       findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
   }
   const tiles = grid.map(bounds => {
-    const tile = riverFace(frame, bounds, matchTile, true);
+    const tile = bounds === tail && offsetTail ? tailFace : riverFace(frame, bounds, matchTile, true);
     return { bounds, tile, ...(tile === null && callCoversRiverTile(frame, bounds) && { covered: true }) };
   });
   return { tiles, settled: tiles.every(entry => entry.tile !== null) ? tiles.map(entry => entry.tile) : null,
