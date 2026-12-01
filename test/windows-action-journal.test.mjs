@@ -404,9 +404,9 @@ test('the actual PowerShell region verifier rejects target changes and ignores u
     $path = Join-Path (Get-Location) 'src/phase2/windows-source-worker.ps1'
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$issues)
     if ($issues) { throw ($issues | Out-String) }
-    $definition = $ast.Find({ param($node); $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-        $node.Name -eq 'Get-ClickRegionDigest' }, $true)
-    . ([scriptblock]::Create($definition.Extent.Text))
+    $definitions = $ast.FindAll({ param($node); $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -in 'Get-RegionDigest','Get-ClickRegionDigest' }, $true)
+    foreach ($definition in $definitions) { . ([scriptblock]::Create($definition.Extent.Text)) }
     $data = ConvertFrom-Json -InputObject ([Console]::ReadLine())
     $pixels = [Convert]::FromBase64String($data.rgb)
     $atFirst = Get-ClickRegionDigest $pixels 10 12 $data.discardGuard 3 6
