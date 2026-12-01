@@ -21,7 +21,7 @@ function fixture({ draw = false } = {}) {
     tableRows.push(row);
     return row;
   }
-  function input(control, label, details = {}) {
+  function input(control, label, details = {}, settlement = null) {
     timestamp += 1000;
     frameIndex += 2;
     const bounds = [6, 12, 6, 8];
@@ -29,7 +29,9 @@ function fixture({ draw = false } = {}) {
     const screenPoint = { x: -91, y: 116 };
     const region = { x: 7, y: 9, width: 64, height: 64 };
     const source = { width: 64, height: 64, version: 'fixture-client', foreground: true, processId: 12, left: -100, top: 100 };
-    const identity = { runId: 'fixture', matchId: 'test-match', roundId: String(round ?? 'opening'), turnId: String(turn ?? 'control'),
+    const roundId = round === null ? 'opening' : `round-${round}`;
+    const turnId = !control ? `${roundId}/turn-1` : 'control';
+    const identity = { runId: 'fixture', matchId: 'test-match', roundId, turnId,
       stepId: `step-${frameIndex}`, intentId: `intent-${frameIndex}`, frameIndex, clickMode: 'window',
       ...(control ? { control } : { tile: '2m' }) };
     const rgb = Buffer.alloc(64 * 64 * 3, frameIndex);
@@ -41,9 +43,19 @@ function fixture({ draw = false } = {}) {
       untilTickMs: 78500, rgbSha256Base64: sha(rgb, 'base64'),
     } });
     const click = table('ui.click', { label, trusted: true, boardPoint: [2.5, 4], boardSize: [20, 20], ...details });
-    nativeRows.push({ type: 'action-outcome', at: iso(timestamp + 3), frame: {
-      index: frameIndex, source, board: [4, 8, 40, 40], image, sha256: sha(ppm, 'hex'),
-    }, action: { ...identity, performed: true, inputStatus: 'sent', tickMs: 78450,
+    const frame = { index: frameIndex, source, board: [4, 8, 40, 40], image, sha256: sha(ppm, 'hex') };
+    const events = [];
+    let decision = null;
+    if (settlement) events.push({ type: 'table', roundId, state: { observation: 'settlement', settlement: { outcome: settlement } } });
+    if (!control) {
+      const slot = `web-tile-${details.slot + 1}`;
+      events.push({ type: 'table', roundId, turnId, source: { frameIndex },
+        turn: { activeSeat: 'bottom', canDiscard: true, candidateSlots: [{ id: slot, tile: identity.tile, bounds }] } });
+      decision = { roundId, turnId, runId: identity.runId, matchId: identity.matchId, sourceFrameIndex: frameIndex,
+        geometryVersion: source.version, recommendedSlotId: slot, candidates: [{ slotId: slot, tile: identity.tile, legal: 'valid' }] };
+    }
+    nativeRows.push({ type: 'frame', at: iso(timestamp + 2), frame, events, decision });
+    nativeRows.push({ type: 'action-outcome', at: iso(timestamp + 3), frame, action: { ...identity, performed: true, inputStatus: 'sent', tickMs: 78450,
       geometryVersion: source.version, screenPoint } });
     return click;
   }
@@ -68,9 +80,17 @@ function fixture({ draw = false } = {}) {
     table('round.win', { winner: 1, from: null, result: { winningTile: 5 } });
     table('round.score', { adjustments: [-100, 300, -100, -100] });
   }
-  input('next-round', '打下一局');
+  input('next-round', '打下一局', {}, draw ? 'draw' : 'win');
   round = 2;
+  turn = null;
   table('round.start', { dealerWind: 1 });
+  input('start', '開始');
+  turn = 1;
+  table('turn.start', { seat: 0 });
+  table('discard.wait', { seat: 0 });
+  input(null, undefined, { face: '10', slot: 3, selectable: true, wait: 'your-discard' });
+  table('discard', { seat: 0, face: 10 });
+  table('round.draw', { remaining: 0 });
   nativeRows.push({ type: 'native.end', at: iso(timestamp + 100) });
   const cursorSamples = Array.from({ length: Math.ceil((timestamp - wallTime) / 50) + 10 },
     (_, index) => ({ t: wallTime + index * 50, m: false }));
@@ -81,20 +101,19 @@ for (const draw of [false, true]) test(`verifies native opening, play, cursor, $
   const result = verifyNativePractice(fixture({ draw }));
   assert.equal(result.passed, true, JSON.stringify(result.errors));
   assert.equal(result.seed, 11427);
-  assert.deepEqual(result.steps.map(row => row.kind), ['open-table', 'start', 'discard', 'pass', 'next-round']);
-  assert.deepEqual(result.rounds.map(row => row.kind), [draw ? 'draw' : 'win']);
+  assert.deepEqual(result.steps.map(row => row.kind), ['open-table', 'start', 'discard', 'pass', 'next-round', 'start', 'discard']);
+  assert.deepEqual(result.rounds.map(row => row.kind), [draw ? 'draw' : 'win', 'draw']);
+  assert.deepEqual(result.transitions.map(({ from, to, firstTurn }) => [from, to, firstTurn]),
+    [['round-1', 'round-2', 'round-2/turn-1']]);
   assert.ok(result.cursor.every(row => row.status === 'stationary'));
 });
 
 test('verifies the interleaved capture and action records from the Windows practice runner', () => {
   const evidence = fixture();
-  evidence.nativeRows = evidence.nativeRows.flatMap(row => row.type === 'action-outcome'
-    ? [{ type: 'frame', at: row.at, frame: structuredClone(row.frame), events: [] }, row]
-    : [row]);
   const result = verifyNativePractice(evidence);
   assert.equal(result.passed, true, JSON.stringify(result.errors));
   const capture = evidence.nativeRows.find(row => row.type === 'frame');
-  capture.frame.image = 'frames/000001.ppm';
+  capture.frame = { ...capture.frame, image: 'frames/000001.ppm' };
   assert.match(verifyNativePractice(evidence).errors.join('\n'), /unverified frame/u);
 });
 
@@ -199,7 +218,7 @@ test('declines headless, observation-only, and unreconciled native evidence', ()
     assert.equal(verifyNativePractice(evidence).passed, false);
   }
   const evidence = fixture();
-  delete evidence.nativeRows[2].action.intentId;
+  delete evidence.nativeRows.find(row => row.type === 'action-outcome').action.intentId;
   const result = verifyNativePractice(evidence);
   assert.equal(result.passed, false);
   assert.match(result.errors.join('\n'), /outcome without a unique intent/u);
@@ -232,19 +251,43 @@ test('declines altered pixels, cursor movement, missing cursor coverage, and unc
   noCursor.cursorSamples = [];
   assert.match(verifyNativePractice(noCursor).errors.join('\n'), /Independent cursor samples/u);
   const uncertain = fixture();
-  uncertain.nativeRows[2].action = { intentId: uncertain.nativeRows[1].intent.intentId,
+  uncertain.nativeRows.find(row => row.type === 'action-outcome').action = { intentId: uncertain.nativeRows[1].intent.intentId,
     performed: false, inputStatus: 'unconfirmed', reason: 'window-click-unconfirmed' };
   assert.match(verifyNativePractice(uncertain).errors.join('\n'), /input delivery is unconfirmed/u);
 });
 
 test('declines duplicate native steps and a trusted click with the wrong engine result', () => {
   const duplicate = fixture();
-  duplicate.nativeRows[3].intent.stepId = duplicate.nativeRows[1].intent.stepId;
-  duplicate.nativeRows[4].action.stepId = duplicate.nativeRows[1].intent.stepId;
+  duplicate.nativeRows.find(row => row.intent?.control === 'start').intent.stepId = duplicate.nativeRows[1].intent.stepId;
+  duplicate.nativeRows.find(row => row.action?.control === 'start').action.stepId = duplicate.nativeRows[1].intent.stepId;
   assert.match(verifyNativePractice(duplicate).errors.join('\n'), /invalid, duplicate, expired/u);
   const badEngine = fixture();
   badEngine.tableRows.find(row => row.type === 'discard' && row.details.seat === 0).details.face = 12;
   const result = verifyNativePractice(badEngine);
   assert.equal(result.passed, false);
   assert.match(result.errors.join('\n'), /expected table or engine effect/u);
+});
+
+test('requires visible settlement and fresh first-turn native advice for a cross-round gate', () => {
+  const captureForNewRound = evidence => evidence.nativeRows.find(row => row.decision?.roundId === 'round-2');
+  const staleRound = fixture();
+  captureForNewRound(staleRound).events[0].roundId = 'round-1';
+  assert.match(verifyNativePractice(staleRound).errors.join('\n'), /fresh, eligible advice/u);
+  assert.equal(verifyNativePractice({ ...staleRound, requireNextRound: false }).passed, true);
+
+  const staleFrame = fixture();
+  captureForNewRound(staleFrame).decision.sourceFrameIndex--;
+  assert.match(verifyNativePractice(staleFrame).errors.join('\n'), /fresh, eligible advice/u);
+
+  const wrongTile = fixture();
+  captureForNewRound(wrongTile).decision.recommendedSlotId = 'web-tile-2';
+  assert.match(verifyNativePractice(wrongTile).errors.join('\n'), /fresh, eligible advice/u);
+
+  const blocked = fixture();
+  captureForNewRound(blocked).events[0].turn.canDiscard = false;
+  assert.match(verifyNativePractice(blocked).errors.join('\n'), /fresh, eligible advice/u);
+
+  const hiddenSettlement = fixture();
+  hiddenSettlement.nativeRows.find(row => row.events?.[0]?.state?.settlement).events = [];
+  assert.match(verifyNativePractice(hiddenSettlement).errors.join('\n'), /matching visible settlement/u);
 });

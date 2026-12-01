@@ -99,7 +99,7 @@ function inspectNativeRows(rows, images, errors) {
   const matchIds = new Set();
   let previousTime = -Infinity;
   let previousFrame = -1;
-  let lastCapturedFrame = null;
+  let lastCapture = null;
   let windowHandle;
   let windowProcess;
   let refused = 0;
@@ -128,12 +128,12 @@ function inspectNativeRows(rows, images, errors) {
     }
     if (row.type === 'frame') {
       const frame = row.frame;
-      if (!integer(frame?.index) || frame.index < 0 || frame.index <= (lastCapturedFrame?.index ?? -1) ||
+      if (!integer(frame?.index) || frame.index < 0 || frame.index <= (lastCapture?.frame.index ?? -1) ||
           !isImagePath(frame.image) || typeof frame.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(frame.sha256) ||
-          row.action != null) {
+          row.action != null || (row.events !== undefined && !Array.isArray(row.events))) {
         errors.push(`Native row ${index + 1}: invalid capture frame record.`);
       } else {
-        lastCapturedFrame = frame;
+        lastCapture = row;
       }
       continue;
     }
@@ -160,7 +160,7 @@ function inspectNativeRows(rows, images, errors) {
       .every(field => intent[field] === action[field]);
     if (!validAction || !identity || steps.has(key) || action.frameIndex <= previousFrame ||
         action.clickMode !== 'window' || !integer(action.tickMs) || action.tickMs > intent.untilTickMs ||
-        lastCapturedFrame !== null && !isDeepStrictEqual(lastCapturedFrame, row.frame) ||
+        lastCapture !== null && !isDeepStrictEqual(lastCapture.frame, row.frame) ||
         !validFrame(row, intent, action, images)) {
       errors.push(`Native step ${intent.stepId}: invalid, duplicate, expired, or unverified frame/input evidence.`);
       continue;
@@ -173,7 +173,8 @@ function inspectNativeRows(rows, images, errors) {
     runIds.add(intent.runId);
     matchIds.add(intent.matchId);
     previousFrame = action.frameIndex;
-    sent.push({ intent, action, frame: row.frame, started: atMs(request.at), finished: milliseconds });
+    sent.push({ intent, action, frame: row.frame, capture: lastCapture,
+      started: atMs(request.at), finished: milliseconds });
   }
   if (active.size) errors.push('Native input intents without outcomes remain.');
   if (runIds.size !== 1 || matchIds.size !== 1) errors.push('Expected input evidence from exactly one native run and one practice match.');
@@ -365,6 +366,56 @@ function inspectRounds(rows, proofs, minimumRounds, requireNextRound, errors) {
   return completed.map(round => ({ round: round.round, startSeq: round.first, ...round.settlement }));
 }
 
+function verifyRoundTransitions(tableRows, proofs, sent, completed, errors) {
+  const tableOpenings = tableRows.filter(row => row.type === 'round.start');
+  const nativeSteps = new Map(sent.map(step => [step.intent.intentId, step]));
+  const transitions = [];
+  for (const advance of proofs.filter(proof => proof.kind === 'next-round')) {
+    const finished = completed.find(round => round.round === advance.round && round.seq < advance.clickSeq);
+    if (!finished) continue;
+    const nextOrdinal = tableOpenings.findIndex(row => row.seq === advance.effectSeq) + 1;
+    const previousId = `round-${nextOrdinal - 1}`;
+    const nextId = `round-${nextOrdinal}`;
+    const newRound = tableOpenings[nextOrdinal - 1]?.round;
+    const advanceStep = nativeSteps.get(advance.intentId);
+    const settlement = advanceStep.capture?.events?.find(event => event?.type === 'table');
+    if (advanceStep.intent.roundId !== previousId || settlement?.roundId !== previousId ||
+        settlement.state?.observation !== 'settlement' || settlement.state.settlement?.outcome !== finished.kind) {
+      errors.push(`Round ${advance.round}: native advance frame lacks matching visible settlement.`);
+      continue;
+    }
+
+    const start = proofs.find(proof => proof.kind === 'start' && proof.round === newRound);
+    const firstDiscard = proofs.find(proof => proof.kind === 'discard' && proof.round === newRound);
+    if (nextOrdinal < 2 || !start || start.frameIndex <= advance.frameIndex || !firstDiscard || firstDiscard.frameIndex <= start.frameIndex) {
+      errors.push(`Round ${advance.round}: no verified start and first native discard after advance.`);
+      continue;
+    }
+
+    const { intent, frame, capture } = nativeSteps.get(firstDiscard.intentId);
+    const current = capture?.events?.find(event => event?.type === 'table');
+    const advice = capture?.decision;
+    const expectedTurn = `${nextId}/turn-1`;
+    const slot = `web-tile-${tableRows[firstDiscard.clickSeq - 1].details.slot + 1}`;
+    if (intent.roundId !== nextId || intent.turnId !== expectedTurn || current?.roundId !== nextId ||
+        current.turnId !== expectedTurn || current.source?.frameIndex !== frame.index ||
+        current.turn?.activeSeat !== 'bottom' || current.turn.canDiscard !== true ||
+        !Array.isArray(current.turn.candidateSlots) ||
+        !current.turn.candidateSlots.some(candidate => candidate?.id === slot && candidate.tile === intent.tile &&
+          isDeepStrictEqual(candidate.bounds, intent.bounds)) ||
+        advice?.roundId !== nextId || advice.turnId !== expectedTurn || advice.sourceFrameIndex !== frame.index ||
+        advice.runId !== intent.runId || advice.matchId !== intent.matchId || advice.geometryVersion !== frame.source.version ||
+        advice.recommendedSlotId !== slot || !Array.isArray(advice.candidates) ||
+        !advice.candidates.some(candidate => candidate?.slotId === slot && candidate.tile === intent.tile && candidate.legal === 'valid')) {
+      errors.push(`Round ${newRound}: first native discard lacks fresh, eligible advice under the new round ID.`);
+      continue;
+    }
+    transitions.push({ from: previousId, to: nextId, firstTurn: expectedTurn, frameIndex: frame.index,
+      advanceStep: advance.stepId, discardStep: firstDiscard.stepId });
+  }
+  return transitions;
+}
+
 function verifyCursor(samples, windows, errors) {
   if (!Array.isArray(samples) || samples.length < 2 || samples.some((sample, index) =>
     !integer(sample?.t) || typeof sample.m !== 'boolean' || index > 0 && sample.t <= samples[index - 1].t)) {
@@ -441,8 +492,10 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
   if (!proofs.length) errors.push('No verified native practice action.');
   if (minimumRounds > 0 && !proofs.some(proof => proof.kind === 'discard')) errors.push('No verified native discard.');
   const rounds = inspectRounds(tableRows, proofs, minimumRounds, requireNextRound, errors);
+  const transitions = requireNextRound ? verifyRoundTransitions(tableRows, proofs, sent, rounds, errors) : [];
   const cursor = verifyCursor(cursorSamples, cursorWindows, errors);
-  return { passed: errors.length === 0, session, seed, practiceMode, sent: sent.length, refused, steps: proofs, rounds, cursor, errors };
+  return { passed: errors.length === 0, session, seed, practiceMode, sent: sent.length, refused,
+    steps: proofs, rounds, transitions, cursor, errors };
 }
 
 async function main() {
