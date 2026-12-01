@@ -1,4 +1,4 @@
-param([string]$ImagePath)
+param([string]$ImagePath, [switch]$PracticeOverlay)
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -48,7 +48,7 @@ public static class NativeCaptureFixture
         return GetScaleFactorForMonitor(MonitorFromPoint(point, 0), out scale) == 0 ? scale : 0;
     }
 
-    public static void Run(string imagePath)
+    public static void Run(string imagePath, bool practiceOverlay)
     {
         SetThreadDpiAwarenessContext(new IntPtr(-4));
         var area = Screen.PrimaryScreen.WorkingArea;
@@ -56,7 +56,8 @@ public static class NativeCaptureFixture
         using (var cover = new Form())
         using (var image = String.IsNullOrWhiteSpace(imagePath) ? null : new Bitmap(imagePath))
         {
-            board.Text = "Open Mahjong capture fixture";
+            board.Text = practiceOverlay ? "Open Mahjong practice overlay fixture" : "Open Mahjong capture fixture";
+            if (practiceOverlay) board.AutoScaleMode = AutoScaleMode.None;
             board.StartPosition = FormStartPosition.Manual;
             board.FormBorderStyle = FormBorderStyle.None;
             board.Bounds = new Rectangle(area.Left + 80, area.Top + 80, image == null ? 320 : image.Width, image == null ? 220 : image.Height);
@@ -66,12 +67,22 @@ public static class NativeCaptureFixture
             var originalTile = Color.FromArgb(250, 229, 177);
             var tileColor = originalTile;
             var imageChanged = false;
+            var pulse = false;
+            var scaleImage = false;
             var imagePatch = new Rectangle(10, 10, 8, 8);
+            var pulsePatch = new Rectangle(27, 685, 9, 9);
             board.Paint += (sender, args) => {
                 if (image != null) {
-                    args.Graphics.DrawImageUnscaled(image, 0, 0);
+                    if (scaleImage) {
+                        args.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                        args.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        var scaled = new Rectangle(4, 4, board.ClientSize.Width - 8, board.ClientSize.Height - 8);
+                        args.Graphics.DrawImage(image, scaled, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+                    } else args.Graphics.DrawImageUnscaled(image, 0, 0);
                     if (imageChanged) using (var brush = new SolidBrush(Color.FromArgb(129, 41, 166)))
                         args.Graphics.FillRectangle(brush, imagePatch);
+                    if (pulse) using (var brush = new SolidBrush(Color.FromArgb(211, 59, 130)))
+                        args.Graphics.FillRectangle(brush, pulsePatch);
                 }
                 else using (var brush = new SolidBrush(tileColor)) args.Graphics.FillRectangle(brush, tile);
             };
@@ -106,6 +117,18 @@ public static class NativeCaptureFixture
                                 case "move": board.Left += 47; board.Top += 26; break;
                                 case "resize-client": board.ClientSize = new Size(board.ClientSize.Width + 29, board.ClientSize.Height + 19); break;
                                 case "restore-client": board.ClientSize = new Size(board.ClientSize.Width - 29, board.ClientSize.Height - 19); break;
+                                case "practice-pulse-on": if (practiceOverlay) pulse = true; break;
+                                case "practice-pulse-off": if (practiceOverlay) pulse = false; break;
+                                case "practice-scale-125":
+                                    if (practiceOverlay && image != null) {
+                                        scaleImage = true;
+                                        var width = image.Width * 5 / 4 + 8;
+                                        var height = image.Height * 5 / 4 + 8;
+                                        var space = Screen.FromHandle(board.Handle).WorkingArea;
+                                        board.Bounds = new Rectangle(space.Left + (space.Width - width) / 2,
+                                            space.Top + (space.Height - height) / 2, width, height);
+                                    }
+                                    break;
                                 case "other-monitor":
                                     var current = Screen.FromHandle(board.Handle);
                                     var currentScale = Scale(current);
@@ -144,4 +167,4 @@ public static class NativeCaptureFixture
     }
 }
 '@
-[NativeCaptureFixture]::Run($ImagePath)
+[NativeCaptureFixture]::Run($ImagePath, [bool]$PracticeOverlay)
