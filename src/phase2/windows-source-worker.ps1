@@ -15,6 +15,50 @@ function Get-FrameDigest([byte[]]$Pixels) {
     finally { $hash.Dispose() }
 }
 
+function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, [int]$TargetX, [int]$TargetY) {
+    if ($Guard.kind -cne 'practice-discard-rectangles' -or $Guard.regions -isnot [array] -or
+        $Guard.regions.Count -lt 1 -or $Guard.regions.Count -gt 48 -or
+        $Guard.rgbSha256Base64 -cnotmatch '^[A-Za-z0-9+/]{43}=$') {
+        throw 'invalid-click-pixel-guard'
+    }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $checkedArea = 0
+        $targetCovered = $false
+        foreach ($box in $Guard.regions) {
+            if ($box -isnot [array] -or $box.Count -ne 4) { throw 'invalid-click-pixel-guard' }
+            foreach ($value in $box) {
+                if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
+                    throw 'invalid-click-pixel-guard'
+                }
+            }
+            $x, $y, $w, $h = $box
+            if (!$w -or !$h -or $x -gt $Width -or $w -gt $Width - $x -or $y -gt $Height -or $h -gt $Height - $y) {
+                throw 'invalid-click-pixel-guard'
+            }
+            $checkedArea += $w * $h
+            if ($checkedArea -gt $Width * $Height) { throw 'invalid-click-pixel-guard' }
+            if ($TargetX -ge $x -and $TargetX -lt $x + $w -and $TargetY -ge $y -and $TargetY -lt $y + $h) {
+                $targetCovered = $true
+            }
+            if ($w -eq $Width) {
+                [void]$hash.TransformBlock($Pixels, $y * $Width * 3, $h * $Width * 3, $null, 0)
+                continue
+            }
+            $lineBytes = $w * 3
+            for ($row = $y; $row -lt $y + $h; $row++) {
+                $offset = ($row * $Width + $x) * 3
+                [void]$hash.TransformBlock($Pixels, $offset, $lineBytes, $null, 0)
+            }
+        }
+        if (!$targetCovered) { throw 'invalid-click-pixel-guard' }
+        [void]$hash.TransformFinalBlock([byte[]]::new(0), 0, 0)
+        [Convert]::ToBase64String($hash.Hash)
+    } finally {
+        $hash.Dispose()
+    }
+}
+
 try { while ($null -ne ($line = [Console]::ReadLine())) {
     $command = $null
     $resume = $false
@@ -74,7 +118,14 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             if ([MahjongWindowsCapture]::GetTickCount64() -ge $until) { throw 'click-deadline-passed' }
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
             if ($overlayWindow) { $overlayWindow.AssertClean($before, $pixels) }
-            if ((Get-FrameDigest $pixels) -cne $command.digest) { throw 'click-frame-pixels-changed' }
+            $guardDigest = $null
+            if ($null -ne $command.pixelGuard) {
+                if ($command.clickMode -cne 'window') { throw 'invalid-click-pixel-guard' }
+                $guardDigest = Get-ClickRegionDigest $pixels $before.width $before.height $command.pixelGuard $command.x $command.y
+                if ($guardDigest -cne $command.pixelGuard.rgbSha256Base64) { throw 'click-frame-pixels-changed' }
+            } elseif ((Get-FrameDigest $pixels) -cne $command.digest) {
+                throw 'click-frame-pixels-changed'
+            }
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
                 $region.width, $region.height, $selectedLayout)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'click-target-not-current' }
@@ -87,6 +138,7 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             }
             $result = @{ tickMs = [MahjongWindowsCapture]::GetTickCount64()
                 x = $after.left + $command.x; y = $after.top + $command.y }
+            if ($null -ne $guardDigest) { $result.pixelGuardRgbSha256Base64 = $guardDigest }
         } elseif ($command.op -eq 'overlay-show') {
             if (!$before.foreground -or $before.version -ne $command.version) { throw 'overlay-target-not-current' }
             if (!$command.marks -or $command.marks.Count -gt 17) { throw 'invalid-overlay-labels' }
