@@ -8,7 +8,7 @@ import { evaluateHandShape } from '../src/shared/rules-tw16.mjs';
 import { createHandAnalyzer, knownVisibleCounts, tileCounts } from '../src/phase2/phase2-hand-efficiency.mjs';
 import {
   compileStrategyProfile, createStrategyRuntime, DEFAULT_STRATEGY_PROFILE,
-  loadStrategySelection, saveStrategySelection,
+  loadStrategySelection, rankCandidates, saveStrategySelection,
 } from '../src/phase2/phase2-strategy.mjs';
 import { evaluatePhaseTwoCall, evaluatePhaseTwoDiscard, evaluatePhaseTwoWin, needsFlowerReplacement, TEACHING_RULES } from '../src/phase2/phase2-strategy-rules.mjs';
 
@@ -111,6 +111,42 @@ test('different compiled named profiles preserve their preferences and can rank 
   assert.equal(alternate.recommendedSlotId, '0');
   assert.notEqual(offense.strategyVersion, alternate.strategyVersion);
   assert.deepEqual(offense.candidates, alternate.candidates);
+});
+
+test('the built-in style compares effective draws from the same shanten on the recorded opening rack', () => {
+  // The recorded preview recommended 2s by comparing 99 draws to 4 shanten
+  // against 76 draws to 3 shanten after discarding an isolated honor.
+  const hand = ['2s', '3s', '5s', '7s', '1m', '5m', '6m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '8m'];
+  const seats = withReadyOpponent.map(({ position }) => ({ position, hand: position === 'bottom' ? hand : null,
+    discards: [], melds: [], flowers: [] }));
+  const input = inTurn('recorded-opening', { seats, tiles: hand });
+  const live = createStrategyRuntime().recommend(input, 1600);
+  const previousProfile = compileStrategyProfile(markdown('原版加權', { 均衡: {} }));
+  const weighted = createStrategyRuntime(previousProfile).recommend(input, 1600);
+  const discarded = decision => decision.candidates.find(candidate => candidate.slotId === decision.recommendedSlotId);
+
+  assert.deepEqual(live.candidates, weighted.candidates);
+  assert.deepEqual(live.candidates.map(({ dealInRisk }) => dealInRisk.level), Array(17).fill(null));
+  assert.equal(discarded(weighted).tile, '2s');
+  assert.equal(discarded(weighted).offense.shanten, 5);
+  assert.equal(discarded(weighted).offense.ukeire, 99);
+  assert.equal(discarded(live).tile, 'F');
+  assert.equal(discarded(live).offense.shanten, 4);
+  assert.equal(discarded(live).offense.ukeire, 76);
+  assert.notEqual(live.strategyVersion, weighted.strategyVersion);
+});
+
+test('a dead wait does not outrank a viable hand and defense still follows observed risk', () => {
+  const style = DEFAULT_STRATEGY_PROFILE.styles[DEFAULT_STRATEGY_PROFILE.defaultStyle];
+  const candidate = (slotId, shanten, ukeire, level) => ({ slotId, legal: 'valid',
+    offense: { shanten, ukeire, tatsu: { quality: 0 } }, dealInRisk: { level }, nextSeatImpact: null });
+  const deadWait = candidate('dead-wait', 0, 0, 'low');
+  const closer = candidate('closer', 1, 4, 'high');
+  const safer = candidate('safer', 2, 40, 'low');
+  const choices = rankCandidates([deadWait, closer, safer], style);
+  assert.equal(choices.attack.slotId, 'closer');
+  assert.equal(choices.balanced.slotId, 'safer');
+  assert.equal(choices.defense.dealInRisk.level, 'low');
 });
 
 test('five group analysis checks tenpai, exact shanten, draw improvements and same face slot evidence', () => {

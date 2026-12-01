@@ -60,6 +60,8 @@
 {"name":"本機打法","defaultStyle":"均衡","styles":{"均衡":{},"保守":{"weights":{"risk":6}}}}
 ```
 
+內建「均衡」使用 `offenseOrder: "shanten-first"`。有有效受入時先比較向聽數，在同一向聽數內再比受入與搭子。可見的放槍風險仍可使總推薦轉守。個人設定檔沿用原有加權排序，也可加入同一設定改用向聽優先。
+
 用 `npm run accept:phase2 -- --video <round.mp4> --manifest <clip-validation.json> --profile-source <原片.mp4> --output <新報告.json>` 自動開啟並操作測試瀏覽器。使用本機 Playwright 與 Chrome，可用 `OPEN_MAHJONG_PLAYWRIGHT` 和 `OPEN_MAHJONG_BROWSER` 指定位置。報告記錄影片來源、可查回原片的出牌證據、模擬動作與實際量測。
 
 教材索引覆蓋 12 份 PDF。牌效率可使用其中的搭子規則，捨牌教材提供可見證據的說明，其餘條目標出執行前所需的可見訊號。當資料不足以估計對手手牌或驗證機率時，介面顯示可證的等級或未知。實際牌桌與不同版面使用各自的辨識與校準驗收。

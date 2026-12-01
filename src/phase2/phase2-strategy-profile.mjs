@@ -29,9 +29,13 @@ function fingerprint(markdown) {
 }
 
 function compileStyle(style, path) {
-  checkKeys(style, ['weights', 'autoDefense', 'rules'], path);
+  checkKeys(style, ['weights', 'autoDefense', 'rules', 'offenseOrder'], path);
   const weightInput = Object.hasOwn(style, 'weights') ? style.weights : {};
   const defenseInput = Object.hasOwn(style, 'autoDefense') ? style.autoDefense : {};
+  const offenseOrder = Object.hasOwn(style, 'offenseOrder') ? style.offenseOrder : 'weighted';
+  if (offenseOrder !== 'weighted' && offenseOrder !== 'shanten-first') {
+    throw new Error(`${path}.offenseOrder 須為 weighted 或 shanten-first。`);
+  }
   checkKeys(weightInput, Object.keys(defaultWeights), `${path}.weights`);
   checkKeys(defenseInput, Object.keys(defaultAutoDefense), `${path}.autoDefense`);
   const weights = { ...defaultWeights, ...weightInput };
@@ -59,7 +63,7 @@ function compileStyle(style, path) {
   if (weights.ukeire === 0 && weights.shanten === 0 && (weights.tatsu === 0 || !rules.includes('shape-tatsu'))) {
     throw new Error(`${path}.weights 至少要保留一項可執行的進攻依據。`);
   }
-  return Object.freeze({ weights: Object.freeze(weights), autoDefense: Object.freeze(autoDefense), rules: Object.freeze([...rules]) });
+  return Object.freeze({ weights: Object.freeze(weights), autoDefense: Object.freeze(autoDefense), rules: Object.freeze([...rules]), offenseOrder });
 }
 
 export function compileStrategyProfile(markdown) {
@@ -91,7 +95,7 @@ export function compileStrategyProfile(markdown) {
 
 export const DEFAULT_STRATEGY_PROFILE = compileStrategyProfile([
   '# 預設台麻打法', '', '```mahjong-strategy',
-  '{"name":"預設台麻打法","defaultStyle":"均衡","styles":{"均衡":{}}}', '```', '',
+  '{"name":"預設台麻打法","defaultStyle":"均衡","styles":{"均衡":{"offenseOrder":"shanten-first"}}}', '```', '',
 ].join('\n'));
 
 const preferenceKey = profile => `open-mahjong.phase2.style.${profile.version}`;

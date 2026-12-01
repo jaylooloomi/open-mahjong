@@ -76,14 +76,22 @@ export function rankCandidates(candidates, style) {
   }));
   const offensives = scored.filter(candidate => Number.isFinite(candidate.attack));
   const defenses = scored.filter(candidate => candidate.level >= 0 || useDealIn);
-  const attack = offensives.toSorted((left, right) => compareNumber(right.attack, left.attack) || left.risk - right.risk)[0];
+  // Ukeire counts the next improvement from each candidate's own starting shanten.
+  // For the progress-first profile, compare it within the same remaining distance.
+  const byProgress = style.offenseOrder === 'shanten-first'
+    ? (left, right) => Number(right.offense.ukeire > 0) - Number(left.offense.ukeire > 0) ||
+      left.offense.shanten - right.offense.shanten
+    : () => 0;
+  const attack = offensives.toSorted((left, right) => byProgress(left, right) ||
+    compareNumber(right.attack, left.attack) || left.risk - right.risk)[0];
   const dealInOrder = (left, right) => useDealIn
     ? estimate(left.dealInRisk) - estimate(right.dealInRisk) : left.level - right.level;
   const defense = defenses.toSorted((left, right) => dealInOrder(left, right) || left.risk - right.risk ||
     compareNumber(right.attack, left.attack))[0];
   const balanced = offensives.filter(candidate => candidate.offense.ukeire > 0 &&
     (useDealIn ? dealInOrder(candidate, attack) < 0 : candidate.level >= 0 && candidate.level < 2))
-    .toSorted((left, right) => compareNumber(right.attack - right.risk, left.attack - left.risk))[0];
+    .toSorted((left, right) => byProgress(left, right) ||
+      compareNumber(right.attack - right.risk, left.attack - left.risk))[0];
   return { attack, defense, balanced };
 }
 
