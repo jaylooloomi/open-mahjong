@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { readPracticeActiveSeat, readPracticeRiver, readPracticeSettlement } from '../src/phase3/practice-board.mjs';
+import { inflateSync } from 'node:zlib';
+import { createMajiangTaiwanTileMatcher } from '../src/phase1/majiang-taiwan-tiles.mjs';
+import { readPracticeActiveSeat, readPracticeRack, readPracticeRiver, readPracticeSettlement } from '../src/phase3/practice-board.mjs';
 import { createPracticeRiverTracker } from '../src/phase3/practice-river.mjs';
 
 const board = { x: 0, y: 0, width: 784, height: 784 };
@@ -24,6 +27,36 @@ test('the normal blue seat nameplate identifies a single physical seat', () => {
   assert.equal(readPracticeActiveSeat(image, board), 'right');
   fill(image, [40, 711, 30, 25], [20, 50, 180]);
   assert.equal(readPracticeActiveSeat(image, board), null);
+});
+
+test('reads the tile next to native click focus, and preserves an unknown face behind a pointer', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../fixtures/phase3/rack-focus-crops.json', import.meta.url)));
+  const image = frame();
+  const matchTile = createMajiangTaiwanTileMatcher(fixture.atlas);
+  const expected = ['3s', '5s', '7s', '1m', '5m', '6m', '8m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '4p'];
+  function applyCrop({ rect: [x, y, width, height], rgb }) {
+    const pixels = inflateSync(Buffer.from(rgb, 'base64'));
+    const stride = width * 3;
+    for (let row = 0; row < height; row++) {
+      image.rgb.set(pixels.subarray(row * stride, (row + 1) * stride), ((y + row) * image.width + x) * 3);
+    }
+  }
+  fill(image, [40, 711, 30, 25], [20, 50, 180]);
+  fill(image, [264, 602, 256, 7], [48, 35, 43]);
+  applyCrop(fixture.clean);
+  const clear = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(clear.slots.map(slot => slot.tile), expected);
+  assert.equal(clear.ready, true);
+
+  applyCrop(fixture.focus);
+  const focused = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(focused, clear);
+  assert.deepEqual(focused.slots[1].bounds, [177, 711, 28, 38]);
+
+  applyCrop(fixture.pointer);
+  const covered = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(covered.slots.map(slot => slot.tile), [null, ...expected.slice(1)]);
+  assert.equal(covered.ready, false);
 });
 
 test('visible tile flight is kept separate from a settled river', () => {
