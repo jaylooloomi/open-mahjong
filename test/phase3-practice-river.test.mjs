@@ -18,7 +18,7 @@ function tile(frame, { x, y, width, height }, shade = [30, 48, 125]) {
   paint(frame, x + 4, y + 6, width - 8, height - 12, shade);
 }
 
-test('a 43-tile river follows the simulator flex layout with 21, 20 and 2 cards', () => {
+test('a 43-tile archived river follows the stretched 21, 20 and 2 card layout', () => {
   const row = practiceRiverSlots(board, 43);
   assert.deepEqual(row.filter(slot => slot.y === row[0].y).length, 21);
   assert.deepEqual(row.filter(slot => slot.y === row[21].y).length, 20);
@@ -32,6 +32,28 @@ test('a 43-tile river follows the simulator flex layout with 21, 20 and 2 cards'
     Math.abs(slot.x - bounds.x) < 1 && Math.abs(slot.y - bounds.y) < 1) ? { tile: '2m' } : null);
   assert.equal(read.aligned, true);
   assert.deepEqual(read.settled, Array(43).fill('2m'));
+});
+
+test('the compact river preserves discard order across row wraps at normal and 125% scale', () => {
+  for (const scale of [1, 1.25]) {
+    const scaledBoard = { ...board, width: board.width * scale, height: board.height * scale };
+    for (const lengths of [[21], [21, 1], [21, 20], [21, 20, 2], [21, 20, 20, 4]]) {
+      const count = lengths.reduce((sum, length) => sum + length, 0);
+      const slots = practiceRiverSlots(scaledBoard, count, 'compact');
+      const faces = slots.map((_, index) => ['2m', '3s', '7p'][index % 3]);
+      const rows = [...new Set(slots.map(slot => slot.y))];
+      assert.deepEqual(rows.map(y => slots.filter(slot => slot.y === y).length), lengths);
+      assert.ok(rows.slice(1).every((y, index) => Math.abs((y - rows[index]) / scale - 45.828125) < 0.02));
+      const frame = { ...scaledBoard, rgb: Buffer.alloc(scaledBoard.width * scaledBoard.height * 3, 60) };
+      slots.forEach(slot => tile(frame, slot));
+      const read = readPracticeRiver(frame, scaledBoard, (_frame, bounds) => {
+        const index = slots.findIndex(slot => Math.abs(slot.x - bounds.x) < 1 && Math.abs(slot.y - bounds.y) < 1);
+        return index >= 0 ? { tile: faces[index] } : null;
+      });
+      assert.equal(read.aligned, true);
+      assert.deepEqual(read.settled, faces);
+    }
+  }
 });
 
 test('a shifted tail needs the actual edge crop to corroborate its face at the final position', () => {

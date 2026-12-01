@@ -1,5 +1,5 @@
 import { nextSeatOf } from '../phase2/phase2-strategy-rules.mjs';
-import { practiceRiverSlots, readPracticeRiver, restorePracticeDrawRiver } from './practice-board.mjs';
+import { practiceRiverLayouts, practiceRiverSlots, readPracticeRiver, restorePracticeDrawRiver } from './practice-board.mjs';
 
 const samePrefix = (known, seen) => known.every((entry, index) => entry.tile === seen[index]);
 
@@ -7,8 +7,14 @@ function movingDiscard(tiles, board, previous, position) {
   if (!position) return null;
   const scale = board.width / 784;
   const close = (a, b) => Math.abs(a.x - b.x) < 4 * scale && Math.abs(a.y - b.y) < 5 * scale;
-  const candidates = [previous.length + 1, previous.length].filter(count => count > 0).flatMap(count => {
-    const slots = practiceRiverSlots(board, count);
+  const candidates = [previous.length + 1, previous.length].filter(count => count > 0).flatMap(count =>
+    practiceRiverLayouts(count).flatMap(layout => candidatesAt(count, layout)))
+    .sort((a, b) => b.aligned - a.aligned);
+  if (!candidates.length || candidates[1]?.aligned === candidates[0].aligned) return null;
+  return candidates[0];
+
+  function candidatesAt(count, layout) {
+    const slots = practiceRiverSlots(board, count, layout);
     const target = slots.pop();
     const aligned = slots.filter(bounds => tiles.some(tile => close(tile.bounds, bounds))).length;
     if (slots.length && aligned < Math.ceil(slots.length * 0.62)) return [];
@@ -20,18 +26,17 @@ function movingDiscard(tiles, board, previous, position) {
       const dy = (bounds.y - target.y) / scale;
       const vertical = Math.abs(dx) < 5 && (position === 'bottom' && dy > 7 || position === 'top' && dy < -7);
       const horizontal = Math.abs(dy) < 5 && (position === 'right' && dx > 7 || position === 'left' && dx < -7);
-      return vertical || horizontal ? [{ tile, bounds, position, count, aligned, tailAnchored }] : [];
+      return vertical || horizontal ? [{ tile, bounds, position, count, aligned, tailAnchored, layout }] : [];
     });
-  }).sort((a, b) => b.aligned - a.aligned);
-  if (!candidates.length || candidates[1]?.aligned === candidates[0].aligned) return null;
-  return candidates[0];
+  }
 }
 
 function hasIndependentFlight(flight, board, previousCount) {
   if (!flight.bounds) return false;
   const { x, y, width, height } = flight.bounds;
   const scale = board.width / 784;
-  const possibleSlots = [...practiceRiverSlots(board, previousCount), ...practiceRiverSlots(board, flight.count)];
+  const possibleSlots = [...practiceRiverSlots(board, previousCount, flight.layout),
+    ...practiceRiverSlots(board, flight.count, flight.layout)];
   // A top or bottom tile can visibly cross a whole earlier row. Its contour
   // is separate as long as its own upper edge is displaced from every row.
   if (flight.position === 'top' || flight.position === 'bottom') {

@@ -216,6 +216,9 @@ const riverPitch = riverWidth + 1;
 const riverFirstColumns = 21;
 const riverOtherColumns = 20;
 const riverRowArea = 599.59375;
+// In the compact layout each flex line adds the tile's 2 px bottom margin
+// and the 6 px row gap. Archived captures still use the stretched layout.
+const compactRiverRowPitch = riverHeight + 2 + 6;
 const riverMiddleX = 391.984375;
 const riverMiddleY = 372.0625;
 
@@ -239,9 +242,14 @@ export function restorePracticeDrawRiver(frame, board) {
   return { ...frame, rgb };
 }
 
-export function practiceRiverSlots(board, count) {
+export function practiceRiverLayouts(count) {
+  return count > riverFirstColumns ? ['compact', 'legacy'] : ['legacy'];
+}
+
+export function practiceRiverSlots(board, count, layout = 'legacy') {
   const scale = board.width / tableSize;
   const rows = 1 + Math.ceil(Math.max(0, count - riverFirstColumns) / riverOtherColumns);
+  const rowPitch = layout === 'compact' ? compactRiverRowPitch : riverRowArea / rows;
   return Array.from({ length: count }, (_, index) => {
     const row = index < riverFirstColumns ? 0 : 1 + Math.floor((index - riverFirstColumns) / riverOtherColumns);
     const offset = row ? riverFirstColumns + (row - 1) * riverOtherColumns : 0;
@@ -252,7 +260,7 @@ export function practiceRiverSlots(board, count) {
     const firstX = riverMiddleX + (row ? 0.5 : 0) - (riverWidth + (length - 1) * riverPitch) / 2;
     return {
       x: board.x + (firstX + column * riverPitch) * scale,
-      y: board.y + (riverMiddleY + (row - (rows - 1) / 2) * riverRowArea / rows) * scale,
+      y: board.y + (riverMiddleY + (row - (rows - 1) / 2) * rowPitch) * scale,
       width: riverWidth * scale,
       height: riverHeight * scale,
     };
@@ -429,11 +437,18 @@ function locateRiverGrid(frame, board, detections, matchTile) {
   // A visually valid river includes every slot. A centered subset of an
   // overlapping flight cannot be promoted to a newly settled grid.
   for (let count = 75; count > 0; count--) {
-    const slots = practiceRiverSlots(board, count);
-    if (!bodyAt(slots[0]) || !bodyAt(slots.at(-1)) || !slots.every(bodyAt)) continue;
+    for (const layout of practiceRiverLayouts(count)) {
+      const slots = practiceRiverSlots(board, count, layout);
+      if (isGrid(slots)) return slots;
+    }
+  }
+  return null;
+
+  function isGrid(slots) {
+    if (!bodyAt(slots[0]) || !bodyAt(slots.at(-1)) || !slots.every(bodyAt)) return false;
     if (detections.some(detection => !slots.some(bounds =>
       Math.abs(bounds.x - detection.x) < 3 * scale && Math.abs(bounds.y - detection.y) < 4 * scale) &&
-      riverFace(frame, detection, matchTile))) continue;
+      riverFace(frame, detection, matchTile))) return false;
     const hasExtra = slots.some((slot, index) => {
       const before = index === 0 || slot.y !== slots[index - 1].y;
       const after = index === slots.length - 1 || slot.y !== slots[index + 1].y;
@@ -445,10 +460,8 @@ function locateRiverGrid(frame, board, detections, matchTile) {
           riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile);
       });
     });
-    if (hasExtra) continue;
-    return slots;
+    return !hasExtra;
   }
-  return null;
 }
 
 function findRiverFlight(frame, board, position, counts, prior, detections, matchTile) {
@@ -457,11 +470,20 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
   const sign = position === 'top' || position === 'left' ? -1 : 1;
   const all = [];
   for (const count of counts) {
-    const preceding = practiceRiverSlots(board, count);
+    for (const layout of practiceRiverLayouts(count)) {
+      const candidate = findForLayout(count, layout);
+      if (candidate) all.push(candidate);
+    }
+  }
+  all.sort((a, b) => b.aligned - a.aligned);
+  return all.length && all[0].aligned !== all[1]?.aligned ? all[0] : null;
+
+  function findForLayout(count, layout) {
+    const preceding = practiceRiverSlots(board, count, layout);
     const last = preceding.pop();
     const aligned = preceding.filter((slot, index) => riverTileBody(frame, slot) ||
       prior[index]?.tile && riverTileSurface(frame, slot) && riverFace(frame, slot, matchTile, true) === prior[index].tile).length;
-    if (preceding.length && aligned < Math.ceil(preceding.length * (position === 'left' ? 0.62 : 0.80))) continue;
+    if (preceding.length && aligned < Math.ceil(preceding.length * (position === 'left' ? 0.62 : 0.80))) return null;
     const previousTail = prior[preceding.length - 1]?.tile;
     const tailAnchored = Boolean(previousTail && riverFace(frame, preceding.at(-1), matchTile, true) === previousTail);
     const alreadyPlaced = bounds => preceding.some(slot =>
@@ -472,10 +494,9 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
       return tile && along > 7 * scale && Math.abs(across) < 5 * scale && !alreadyPlaced(bounds);
     });
     if (contours.length === 1) {
-      all.push({ tile: contours[0].tile, bounds: contours[0].bounds, position, count, aligned, tailAnchored });
-      continue;
+      return { tile: contours[0].tile, bounds: contours[0].bounds, position, count, aligned, tailAnchored, layout };
     }
-    if (contours.length > 1) continue;
+    if (contours.length > 1) return null;
     const fits = [];
     for (let distance = 7; distance < 321; distance += 0.75) {
       const delta = distance * sign * scale;
@@ -492,12 +513,11 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
       // A nearby readable contour takes precedence over that synthetic crop.
       if (detections.some(({ tile, bounds }) => tile && tile !== match.tile &&
           Math.abs(bounds.x - match.bounds.x) <= 3.5 * scale &&
-          Math.abs(bounds.y - match.bounds.y) <= 3.5 * scale)) continue;
-      all.push({ tile: match.tile, bounds: match.bounds, position, count, aligned, tailAnchored });
+          Math.abs(bounds.y - match.bounds.y) <= 3.5 * scale)) return null;
+      return { tile: match.tile, bounds: match.bounds, position, count, aligned, tailAnchored, layout };
     }
+    return null;
   }
-  all.sort((a, b) => b.aligned - a.aligned);
-  return all.length && all[0].aligned !== all[1]?.aligned ? all[0] : null;
 }
 
 export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTile) {
