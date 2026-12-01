@@ -101,6 +101,31 @@ test('a confirmed practice history emits each discard only once, including equal
   assert.deepEqual(engine.push(draw).map(event => event.type), ['discard', 'settlement', 'table']);
 });
 
+test('a complete practice history emits the opening discard when the first interactive frame already contains it', () => {
+  const firstDiscard = { position: 'bottom', tile: 'W' };
+  const acrossOpening = (engine, base, discardHistoryComplete) => {
+    const start = sample(base, { observation: 'unknown' });
+    start.observation.signals = { roundStartVisible: true };
+    engine.push(start);
+    const first = sample(base + 100, { rows: [null, null, null, null], remainingTiles: null });
+    first.observation.signals = { confirmedVisibleDiscards: [firstDiscard], discardHistoryComplete };
+    return engine.push(first);
+  };
+  const complete = createPhaseTwoVision(context);
+  const first = acrossOpening(complete, 100, true);
+  assert.deepEqual(first.find(event => event.type === 'discard').discard, {
+    ...firstDiscard, id: 'round-1/discard-1', evidence: 'river', ordering: 'observed',
+  });
+  assert.equal(first.at(-1).state.discardHistoryComplete, true);
+  complete.push(sample(500, { observation: 'settlement', settlement: { outcome: 'draw' } }));
+  const next = acrossOpening(complete, 700, true);
+  assert.equal(next.find(event => event.type === 'discard').discard.id, 'round-2/discard-1');
+
+  const partial = acrossOpening(createPhaseTwoVision(context), 100, false);
+  assert.equal(partial.some(event => event.type === 'discard'), false);
+  assert.equal(partial.at(-1).state.discardHistoryComplete, false);
+});
+
 test('a desktop river emits only a witnessed append, with unknown history and no native turn inferred from the wind badge', () => {
   const engine = createPhaseTwoVision(context);
   const empty = { empty: true, tile: null };

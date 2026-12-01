@@ -407,6 +407,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     previous = current;
     const board = state.observation === 'table' && observation.signals?.gap !== true;
     const resultVisible = state.observation === 'settlement' && ['win', 'draw'].includes(state.settlement?.outcome);
+    const confirmedHistory = observation.signals?.confirmedVisibleDiscards;
+    const completeHistory = board && Array.isArray(confirmedHistory) && observation.signals.discardHistoryComplete === true;
     const wall = state.remainingTiles;
     const rows = state.seats.map((_, index) => riverAt(state, index));
     const empty = board && rows.every(row => row !== null && row.length === 0);
@@ -419,8 +421,12 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       (wall === null && round.sawRoundStart));
     if (fresh) round.resetSinceMs ??= source.timeMs;
     else if (round) round.resetSinceMs = null;
-    if ((!round && (board || resultVisible)) || fresh && source.timeMs - round.resetSinceMs >= 120) {
-      round = createRound(++roundNumber, empty);
+    const firstFrameAlreadyHasDiscard = completeHistory && confirmedHistory.length > 0 && round?.settled && round.sawRoundStart;
+    if ((!round && (board || resultVisible)) || firstFrameAlreadyHasDiscard || fresh && source.timeMs - round.resetSinceMs >= 120) {
+      round = createRound(++roundNumber, empty || completeHistory);
+      // The practice reader can witness an empty starting table and the
+      // first flight even when no empty interactive frame was captured.
+      if (completeHistory) round.orderedRiver.last = [];
     }
     if (round && board && landed >= 6 && Number.isSafeInteger(wall)) round.wallAfterPlay = wall;
 
@@ -447,7 +453,6 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       round.ownMeldCount = null;
       round.ownCall = null;
     }
-    const confirmedHistory = observation.signals?.confirmedVisibleDiscards;
     if (round && resultVisible) {
       if (!round.settled && Array.isArray(confirmedHistory)) {
         if (observation.signals.discardHistoryComplete === false) round.discardHistoryComplete = false;
