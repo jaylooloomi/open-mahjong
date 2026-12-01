@@ -80,7 +80,7 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
     // The lime glow can cover one dark edge, but the tile's unoccluded face
     // must still give two independently positioned, agreeing matches.
     const faces = nearby(left).map(x => matchTile(frame, { x, y: top, width, height }))
-      .filter(match => match?.tile && match.error <= 20 && match.margin >= 5);
+      .filter(match => match?.tile && match.error <= 20 && match.margin >= 2.6);
     if (faces.length < 2 || !faces.every(match => match.tile === faces[0].tile) ||
         faces[0].tile.startsWith('flower-')) return null;
     return { tile: faces[0].tile, bounds: [left, top, Math.round(width), height] };
