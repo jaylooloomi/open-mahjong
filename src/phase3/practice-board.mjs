@@ -75,12 +75,12 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
       tileRightEdges(left).some(right => columnShows(right + fringe, rackLime));
   }
   function readNeighbor(left) {
-    const shoulderShows = offsets => offsets.some(offset => columnShows(left + Math.round(offset * scale), rackLight));
+    const shoulderShows = (edge, offsets) => offsets.some(offset => columnShows(edge + Math.round(offset * scale), rackLight));
     const right = tileRightEdges(left)[0];
     // A wide glyph can cover one column of a shoulder while both sides of
     // the physical tile remain visible.
-    if (!nearby(left).some(x => columnShows(x, rackLime)) || !shoulderShows([4, 5, 6]) ||
-        !shoulderShows([23, 24, 25]) || right === undefined) return null;
+    if (right === undefined || !nearby(left).some(x => columnShows(x, rackLime)) || !shoulderShows(left, [4, 5, 6]) ||
+        !shoulderShows(right, [-4, -3, -2, -1])) return null;
     // The lime glow can cover one dark edge, but the tile's unoccluded face
     // must still give two independently positioned, agreeing matches.
     const readFaces = (cropWidth, maximumError) => nearby(left)
