@@ -52,7 +52,7 @@ export async function servePracticeDisplay({ port = 0, command, initial }) {
   function subscription(res) {
     if (subscribers.size >= 8) return res.writeHead(503, headers).end();
     res.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8' });
-    const peer = { res, pending: false };
+    const peer = { res, pending: false, last: null };
     subscribers.add(peer);
     res.once('close', () => subscribers.delete(peer));
     res.on('drain', () => {
@@ -63,7 +63,9 @@ export async function servePracticeDisplay({ port = 0, command, initial }) {
   }
 
   function flush(peer) {
-    if (!peer.pending && latest) peer.pending = !peer.res.write('data: ' + JSON.stringify(latest) + '\n\n');
+    if (peer.pending || !latest || peer.last === latest) return;
+    peer.last = latest;
+    peer.pending = !peer.res.write('data: ' + JSON.stringify(latest) + '\n\n');
   }
 
   function publish(model, frame = null) {

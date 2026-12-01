@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { table as base, decision as recommendation, confirmedDiscard } from '../fixtures/phase-two-contract.mjs';
 import { createPracticeDisplayModel } from '../src/phase3/practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
+import { servePracticeDisplay } from '../src/phase3/practice-display-server.mjs';
 
 const box = { x: 0, y: 0, width: 784, height: 784 };
 
@@ -136,4 +137,34 @@ test('click-through mode changes disarm an in-flight overlay and hold an expired
   assert.equal((await update).visible, false);
   assert.equal(clears, 1);
   assert.equal(display.snapshot(4001).decision, null);
+});
+
+test('a large panel update is sent once per subscriber despite socket backpressure', async () => {
+  const text = '畫面事件'.repeat(10000);
+  const panel = await servePracticeDisplay({ initial: { text, mode: 'attached' } });
+  const controller = new AbortController();
+  try {
+    const response = await fetch(panel.url + 'events', { signal: controller.signal });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    async function receive() {
+      while (!pending.includes('\n\n')) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        pending += decoder.decode(chunk.value, { stream: true });
+      }
+      const juncture = pending.indexOf('\n\n');
+      const message = JSON.parse(pending.slice(6, juncture));
+      pending = pending.slice(juncture + 2);
+      return message;
+    }
+    assert.deepEqual(await receive(), { text, mode: 'attached' });
+    await new Promise(resolve => setImmediate(resolve));
+    panel.publish({ text, mode: 'side' });
+    assert.deepEqual(await receive(), { text, mode: 'side' });
+  } finally {
+    controller.abort();
+    await panel.close();
+  }
 });
