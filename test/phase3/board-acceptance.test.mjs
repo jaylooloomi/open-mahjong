@@ -75,3 +75,14 @@ test('replays a real mode transition across fresh guarded restoration and checks
   display[4].model.decision.candidates[0].tile = 'P';
   assert.deepEqual(verifyModeExercise(frames, display, table).switches, []);
 });
+
+test('accepts one in-flight capture during a mode change only when it still witnessed the same overlay', () => {
+  const frames = [frame(1), frame(2), frame(3)];
+  const display = [model(1, 75, 'attached', true), model(2, 110, 'side', false, 'mode'),
+    model(2, 120, 'attached', false, 'mode'), model(3, 165, 'attached', true)];
+  assert.equal(verifyModeExercise(frames, display, []).switches.length, 0);
+  frames[1].frame.overlayVisible = true;
+  assert.equal(verifyModeExercise(frames, display, []).switches.length, 1);
+  display[1].model.decision.candidates[0].tile = 'P';
+  assert.equal(verifyModeExercise(frames, display, []).switches.length, 0);
+});

@@ -252,8 +252,13 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
   const modes = records.map((record, index) => record.trigger === 'mode' ? index : null).filter(index => index !== null);
   const found = modes.flatMap((modeIndex, index) => {
     const side = models[modeIndex];
-    const before = models.slice(0, modeIndex).findLast(model => model.frameIndex === side.frameIndex && model.mode === 'attached' &&
-      model.decision && visible(model) && checked(model));
+    // A queued frame can be captured with the attached overlay still on
+    // screen while the mode command clears it. Require capture-side proof
+    // for that one adjacent frame and compare the entire unchanged decision.
+    const capturedWithOverlay = frames.get(side.frameIndex)?.overlayVisible === true;
+    const before = models.slice(0, modeIndex).findLast(model => model.mode === 'attached' &&
+      model.decision && visible(model) && checked(model) && model.geometryVersion === side.geometryVersion &&
+      (model.frameIndex === side.frameIndex || capturedWithOverlay && model.frameIndex + 1 === side.frameIndex));
     const backIndex = modes[index + 1];
     const back = models[backIndex];
     if (!before || side.mode !== 'side' || side.overlay?.visible !== false || !checked(side) ||
@@ -264,7 +269,7 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
     if (![side, back, restored].every(model => model?.decision && keepsEventIds(model) &&
       isDeepStrictEqual(comparable(before), comparable(model)))) return [];
     return [{
-      frameIndex: before.frameIndex, restoredFrame: restored.frameIndex, turnId: before.turnId,
+      frameIndex: side.frameIndex, beforeFrame: before.frameIndex, restoredFrame: restored.frameIndex, turnId: before.turnId,
       times: [before, side, back, restored].map(item => Date.parse(item.availableAt)),
     }];
   });
