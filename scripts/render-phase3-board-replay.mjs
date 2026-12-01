@@ -17,6 +17,7 @@ const framePath = /^frames\/\d{6,}\.ppm$/u;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const gapText = '擷取有缺口，等待下一張有效畫面';
 const pendingText = '等待此影格的顯示資料';
+const analysisViews = new Set(['table', 'claim', 'variants', 'win-choice']);
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -129,15 +130,22 @@ export function buildBoardReplayTimeline(frameRows, displayRows, { gapAfterMs = 
   const activeGaps = new Set();
   let capture;
   let display;
+  let analysisAfter = -Infinity;
   for (let index = 0; index < changes.length;) {
     const time = changes[index].time;
     // All observations with exactly the same timestamp share a presentation
     // point. Their relative append order is preserved within each journal.
     while (changes[index]?.time === time) {
       const change = changes[index++];
-      if (change.type === 'capture') capture = change.capture;
+      if (change.type === 'capture') {
+        capture = change.capture;
+        if (!analysisViews.has(capture.view?.family)) analysisAfter = time;
+      }
       if (change.type === 'display') display = change.display;
-      if (change.type === 'gap-start') activeGaps.add(change.gap);
+      if (change.type === 'gap-start') {
+        activeGaps.add(change.gap);
+        analysisAfter = time;
+      }
       if (change.type === 'gap-end') activeGaps.delete(change.gap);
     }
     if (time < 0) continue;
@@ -151,11 +159,18 @@ export function buildBoardReplayTimeline(frameRows, displayRows, { gapAfterMs = 
     // so distinct original images are retained.
     const videoPtsMs = Math.max(Math.ceil(time), (samples.at(-1)?.videoPtsMs ?? -1) + 1);
     const model = display?.model;
+    // The latest published public analysis remains readable while a new
+    // screenshot waits for its own decision. Never hold a previous turn's
+    // tile recommendation or carry analysis through a capture interruption.
+    const holdAnalysis = status === 'display-pending' && model?.status === 'table' &&
+      display.capture && display.capture.time >= analysisAfter && analysisViews.has(capture?.view?.family) &&
+      display.capture.frame.source?.version === capture.frame.source?.version;
     samples.push({
       time, videoPtsMs, originalCapture: capture, capture: gap?.kind === 'capture-gap' || unavailable ? null : capture,
       model: status === 'display' || !model ? model ?? null : {
         mode: model.mode, autoEnabled: model.autoEnabled, status: model.status,
         events: model.events, availableAt: model.availableAt,
+        ...(holdAnalysis && { seats: model.seats, publicView: model.publicView }),
       },
       recordIndex: display?.recordIndex ?? null, status,
     });
@@ -238,7 +253,8 @@ function modelToRender(sample, image) {
     status: sample.status === 'display-status' ? sample.model.status : pendingText,
     sourceTimeMs: sample.time, frameIndex: sample.capture?.frame.index ?? null,
     board: image?.board ?? null, width: image?.width ?? null, height: image?.height ?? null,
-    seats: {}, publicView: null, decision: null, events: sample.model?.events ?? [], action: null,
+    seats: sample.model?.seats ?? [], publicView: sample.model?.publicView ?? null,
+    decision: null, events: sample.model?.events ?? [], action: null,
   };
 }
 
@@ -265,12 +281,14 @@ const playbackDocument = `<!doctype html>
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     column-gap: 12px;
+    block-size: 116px;
   }
   .replay-portrait .display-decision .display-heading, .replay-portrait .display-decision .display-pills { grid-column: 1 / -1; }
   .replay-portrait .display-hero { margin: 0 0 4px; }
   .replay-portrait .display-tile { width: 34px; height: 40px; font-size: 13px; }
   .replay-portrait .display-choice { font-size: 19px; }
-  .replay-portrait .display-reason { align-self: center; padding-block: 0 4px; }
+  .replay-portrait .display-reason { align-self: center; padding-block: 0 4px;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .replay-portrait .display-preview { grid-area: 2 / 1 / 3 / 2; }
   .replay-portrait .display-our-waits { grid-area: 3 / 1 / 4 / 2; }
   .replay-portrait .display-analysis { grid-area: 2 / 2 / 4 / 3; }
@@ -297,11 +315,11 @@ const playbackDocument = `<!doctype html>
   .replay-candidate-reason { margin-top: 1px; font-size: 12px; color: var(--muted);
     overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .replay-candidate-empty { grid-column: 1 / -1; color: var(--muted); }
-  .replay-portrait .display-stream { grid-area: 5 / 1 / 6 / 3; }
+  .replay-portrait .display-stream { position: fixed; inset: auto 14px 14px; block-size: 190px; }
   .replay-portrait .display-events { max-height: none; overflow: visible; padding-right: 0; }
-  .replay-portrait .display-events li { padding-block: 3px; }
+  .replay-portrait .display-events li { block-size: 38px; padding-block: 3px; }
   .replay-portrait .display-events li:nth-child(n+5) { display: none; }
-  .replay-portrait .display-events li small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .replay-portrait .display-events li :is(strong, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>
 <p id="replay-source"></p>
 <main id="board-display"></main>
@@ -390,6 +408,8 @@ const playbackDocument = `<!doctype html>
     const stream = (model.events ?? []).filter(Boolean).slice().sort((a, b) =>
       (Number.isFinite(b.timeMs) ? b.timeMs : -1) - (Number.isFinite(a.timeMs) ? a.timeMs : -1));
     const preview = root.querySelector('.display-preview');
+    const analysis = root.querySelector('.display-analysis');
+    const events = root.querySelector('.display-stream');
     const eventIds = [...root.querySelectorAll('.display-events li[data-event-id]')]
       .filter(inView).map(item => item.dataset.eventId);
     return {
@@ -399,6 +419,8 @@ const playbackDocument = `<!doctype html>
       eventIds, expectedEvents: stream.slice(0, 4).map(event => String(event.id)),
       ownWaitsVisible: inView(root.querySelector('.display-our-waits')),
       boardVisible: inView(preview), boardWidth: preview.getBoundingClientRect().width,
+      eventTop: events.getBoundingClientRect().top, analysisTop: analysis.getBoundingClientRect().top,
+      comparisonBottom: comparison.getBoundingClientRect().bottom, eventsVisible: inView(events),
     };
   };
 </script>`;
@@ -415,16 +437,21 @@ function noteFor(sample) {
   return parts.join(' · ');
 }
 
-export function verifyReplayPortrait(layout, frameIndex) {
+export function verifyReplayPortrait(layout, frameIndex, firstLayout) {
   const { candidateSlots, expectedSlots, seatCards, eventIds, expectedEvents, ownWaitsVisible, boardVisible, boardWidth } = layout;
+  const { eventTop, analysisTop, comparisonBottom, eventsVisible } = layout;
   const seatLabels = ['左家', '對家', '右家', '我', '別人怎麼讀我'];
   check(candidateSlots.length === expectedSlots.length && new Set(candidateSlots).size === candidateSlots.length &&
     expectedSlots.every(slot => candidateSlots.includes(slot)) &&
     seatCards.length === seatLabels.length && seatLabels.every(label => seatCards.includes(label)) &&
     eventIds.length === expectedEvents.length && eventIds.every((id, index) => id === expectedEvents[index]) &&
-    ownWaitsVisible && boardVisible,
+    ownWaitsVisible && boardVisible && eventsVisible &&
+    [eventTop, analysisTop, comparisonBottom].every(Number.isFinite) && comparisonBottom <= eventTop + 0.5,
   `回放畫面裁切了候選牌、四家資料、聽張或最新事件（影格 ${frameIndex ?? '未知'}）。`);
-  return { candidateSlots, seatCards, eventIds, ownWaitsVisible, boardWidth };
+  check(!firstLayout || Math.abs(firstLayout.eventTop - eventTop) <= 0.5 &&
+    Math.abs(firstLayout.analysisTop - analysisTop) <= 0.5,
+  `回放事件流或四家分析位置移動（影格 ${frameIndex ?? '未知'}）。`);
+  return { candidateSlots, seatCards, eventIds, ownWaitsVisible, boardWidth, eventTop, analysisTop };
 }
 
 export async function renderReplayImages({ timeline, runDirectory, screenDirectory, renderer, width, height }) {
@@ -451,6 +478,7 @@ export async function renderReplayImages({ timeline, runDirectory, screenDirecto
     await page.waitForFunction(() => typeof window.renderRecordedState === 'function');
     let previous;
     let image;
+    let firstLayout;
     const screenshots = [];
     for (const sample of timeline.samples) {
       if (sample.originalCapture !== previous) {
@@ -462,7 +490,10 @@ export async function renderReplayImages({ timeline, runDirectory, screenDirecto
       const layout = await page.evaluate(properties => window.renderRecordedState(properties), {
         model, imageUrl: visibleImage?.url ?? '', sourceLabel: noteFor(sample),
       });
-      if (layout) sample.portrait = verifyReplayPortrait(layout, sample.capture?.frame.index);
+      if (layout) {
+        sample.portrait = verifyReplayPortrait(layout, sample.capture?.frame.index, firstLayout);
+        firstLayout ??= sample.portrait;
+      }
       const filename = `state-${String(screenshots.length).padStart(6, '0')}.png`;
       await page.screenshot({ path: join(screenDirectory, filename), animations: 'disabled', caret: 'hide' });
       screenshots.push(filename);

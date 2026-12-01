@@ -326,7 +326,9 @@ async function verifyExperience({ uiRun, uiTable, uiReceipt }) {
 
 function replayEvidenceIsCurrent(replay, captures, displays) {
   const timeline = buildBoardReplayTimeline(captures, displays);
-  if (replay.portrait?.checkedFrames !== timeline.samples.length) return false;
+  const anchor = replay.samples?.[0]?.portrait;
+  if (replay.portrait?.checkedFrames !== timeline.samples.length ||
+      !Number.isFinite(anchor?.eventTop) || !Number.isFinite(anchor?.analysisTop)) return false;
   return replay.samples?.length === timeline.samples.length && replay.displayRecords === timeline.displays.length &&
     replay.sourceImages === timeline.captures.length && replay.sourceGapCount === timeline.gaps.length &&
     timeline.samples.every((sample, index) => {
@@ -340,6 +342,7 @@ function replayEvidenceIsCurrent(replay, captures, displays) {
         exported.displayRecord === (sample.recordIndex === null ? null : sample.recordIndex + 1) &&
         exported.latestVisibleEventId === (sample.model?.events?.[0]?.id ?? null) &&
         portrait?.ownWaitsVisible === true && portrait.seatCards?.length === 5 &&
+        Math.abs(portrait.eventTop - anchor.eventTop) <= 0.5 && Math.abs(portrait.analysisTop - anchor.analysisTop) <= 0.5 &&
         Array.isArray(portrait.candidateSlots) && isDeepStrictEqual(portrait.candidateSlots.toSorted(), candidateSlots.toSorted());
     });
 }

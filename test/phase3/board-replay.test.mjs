@@ -102,6 +102,28 @@ test('marks missing capture time without inventing intervening source pictures',
   ]);
 });
 
+test('holds only prior round analysis while a new playable image awaits its own result', () => {
+  const seats = [{ position: 'left', groups: [{ tiles: ['1m', '4m'], probability: 1 }] }];
+  const publicView = { groups: [{ tiles: ['3s', '6s'], probability: 1 }] };
+  const rows = [
+    capture(1, 0), capture(2, 100), capture(3, 200, 'settlement'), capture(4, 300),
+    { type: 'capture-gap', from: wall(300), until: wall(500) }, capture(5, 500),
+  ];
+  const decision = { tile: 'P' };
+  const stream = [{ id: 1, timeMs: 10 }];
+  const displays = [display(1, 0, 20, { status: 'table', seats, publicView, events: stream, decision }),
+    display(4, 300, 320, { status: 'table', seats, publicView })];
+  const { samples } = buildBoardReplayTimeline(rows, displays);
+  const pending = samples.find(sample => sample.time === 100).model;
+  assert.deepEqual(pending.seats, seats);
+  assert.deepEqual(pending.publicView, publicView);
+  assert.deepEqual(pending.events, stream);
+  assert.equal(pending.decision, undefined);
+  for (const boundary of [200, 300, 500]) {
+    assert.equal(samples.find(sample => sample.time === boundary).model.seats, undefined);
+  }
+});
+
 test('keeps distinct original frames across a millisecond collision without moving observations earlier', () => {
   const timeline = buildBoardReplayTimeline([capture(0, 0), capture(1, 14.10), capture(2, 14.40)], [
     display(0, 0, 0), display(2, 14.40, 14.70),
@@ -150,6 +172,7 @@ test('a portrait frame must contain every distinct physical slot, all seat cards
     seatCards: ['左家', '對家', '右家', '我', '別人怎麼讀我'],
     eventIds: ['41', '40', '39', '38'], expectedEvents: ['41', '40', '39', '38'],
     ownWaitsVisible: true, boardVisible: true, boardWidth: 414,
+    eventTop: 1236, analysisTop: 250, comparisonBottom: 1185, eventsVisible: true,
   };
   assert.equal(verifyReplayPortrait(layout, 29).candidateSlots.length, 17);
   for (const change of [
@@ -159,7 +182,12 @@ test('a portrait frame must contain every distinct physical slot, all seat cards
     { eventIds: ['40', '41', '39', '38'] },
     { ownWaitsVisible: false },
     { boardVisible: false },
+    { comparisonBottom: 1250 },
   ]) {
     assert.throws(() => verifyReplayPortrait({ ...layout, ...change }, 29), /影格 29/u);
   }
+  for (const change of [{ eventTop: 1225 }, { analysisTop: 235 }]) {
+    assert.throws(() => verifyReplayPortrait({ ...layout, ...change }, 29, layout), /位置移動/u);
+  }
+  assert.doesNotThrow(() => verifyReplayPortrait({ ...layout, comparisonBottom: 780 }, 29, layout));
 });
