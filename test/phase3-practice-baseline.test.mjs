@@ -37,6 +37,9 @@ test('the independent practice baseline repeats complete win and draw cases, inc
     assert.equal(repetitions, 2);
     assert.equal(digest, createHash('sha256').update(JSON.stringify(trace)).digest('hex'));
     assert.equal(trace.initial.ownRack.length, 16);
+    const dealtFaces = trace.initial.ownRack.map(tile => tile.face);
+    assert.deepEqual(dealtFaces, dealtFaces.toSorted((a, b) => a - b));
+    assert.ok(trace.initial.ownRack.every(tile => !tile.latest && !tile.drawn));
     assert.equal(trace.events[0].type, 'round.start');
     assert.equal(stats.engineEvents, trace.events.length);
     assert.equal(stats.decisionWindows, trace.steps.length);
@@ -73,6 +76,12 @@ test('the independent practice baseline repeats complete win and draw cases, inc
       hasDifferentSlotsWithSameFace ||= new Set(duplicates.map(action => action.slot)).size > 1;
     }
   }
+  const { initial, steps } = oracle.cases.find(value => value.seed === 11427);
+  const openingDiscard = steps.find(step => step.kind === 'discard');
+  const openingRack = openingDiscard.state.ownRack;
+  assert.deepEqual(openingRack.slice(0, -1), initial.ownRack);
+  assert.equal(openingRack.at(-1).latest, true);
+  assert.equal(openingRack.at(-1).drawn, true);
   assert.equal(hasDifferentSlotsWithSameFace, true);
   assert.equal(hasExplicitPass, true);
 });

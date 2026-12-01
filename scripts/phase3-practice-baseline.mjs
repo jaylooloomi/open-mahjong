@@ -82,7 +82,9 @@ async function runEngineCase(seed) {
   const steps = [];
   const tileIds = new WeakMap();
   const choiceCounts = new Map();
+  const visibleRack = [];
   let nextTileId = 1;
+  let handDealt = false;
   let visibleLatest;
   let activeSeat = null;
   let initial;
@@ -96,10 +98,11 @@ async function runEngineCase(seed) {
   function publicState() {
     const locked = new Set(players.flatMap(player => player.locked.flat()));
     const drawn = game.latestOwnDraw.get(own)?.tile;
-    const rack = [...own.getAvailableTiles()].sort((a, b) =>
-      Number(a === visibleLatest) - Number(b === visibleLatest) || faceOf(a) - faceOf(b));
+    const engineRack = new Set(own.getAvailableTiles());
+    assert.ok(visibleRack.length === engineRack.size && visibleRack.every(tile => engineRack.has(tile)),
+      `seed ${seed}: rack disagrees with the engine hand`);
     return {
-      ownRack: rack.map((tile, slot) => ({ ...tileRecord(tile), slot, latest: tile === visibleLatest, drawn: tile === drawn })),
+      ownRack: visibleRack.map((tile, slot) => ({ ...tileRecord(tile), slot, latest: tile === visibleLatest, drawn: tile === drawn })),
       seats: players.map(player => ({
         seat: player.id, wind: player.wind, bonus: [...player.bonus],
         river: player.discards.filter(tile => tile && !tile.exception && !locked.has(tile)).map(tile => tileRecord(tile)),
@@ -138,16 +141,42 @@ async function runEngineCase(seed) {
   const claimKinds = { [CLAIM.IGNORE]: 'pass', [CLAIM.CHOW1]: 'chow', [CLAIM.CHOW2]: 'chow', [CLAIM.CHOW3]: 'chow',
     [CLAIM.PUNG]: 'pong', [CLAIM.KONG]: 'kong', [CLAIM.WIN]: 'ron' };
   const pass = { kind: 'pass', label: '過', claim: CLAIM.IGNORE };
+  const sortRack = () => visibleRack.sort((a, b) =>
+    Number(a === visibleLatest) - Number(b === visibleLatest) || faceOf(a) - faceOf(b));
   const ui = {
-    append(tile) { visibleLatest = tile.isBonus() || tile.isLocked() ? undefined : tile; },
-    remove(tile) { if (tile === visibleLatest) visibleLatest = undefined; },
+    reset() {
+      visibleRack.length = 0;
+      handDealt = false;
+      visibleLatest = undefined;
+    },
+    append(tile) {
+      const inRack = !tile.isBonus() && !tile.isLocked();
+      visibleLatest = handDealt && inRack ? tile : undefined;
+      if (inRack) visibleRack.push(tile);
+      if (!visibleLatest) sortRack();
+    },
+    remove(tile) {
+      const slot = visibleRack.indexOf(tile);
+      if (slot !== -1) visibleRack.splice(slot, 1);
+      if (tile === visibleLatest) visibleLatest = undefined;
+    },
+    lockClaim() {
+      visibleLatest = undefined;
+      sortRack();
+    },
+    meldKong() { sortRack(); },
     activate(seat) {
       activeSeat = seat;
       if (seat !== own.id) visibleLatest = undefined;
     },
-    playerDiscarded(player) { if (player === own) visibleLatest = undefined; },
+    playerDiscarded(player) {
+      if (player !== own) return;
+      visibleLatest = undefined;
+      sortRack();
+    },
     handWillStart(_redraw, choose) {
-      // Match the post-deal hand after all players finish their initial flowers.
+      // Initial deal tiles are sorted together. Live draws append at the right.
+      handDealt = true;
       initial = publicState();
       const ready = { kind: 'start-hand', label: '開始' };
       decision('start-hand', [ready], ready);
