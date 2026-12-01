@@ -65,11 +65,20 @@ function restoreCoveredPrefix(tiles, river, heldSeat) {
   return tiles.map(({ tile }, index) => tile ?? river[index].tile);
 }
 
+function corroboratesPendingLanding(painted, river, pending, provisional) {
+  if (!painted || !pending.bounds || painted.length < pending.count ||
+      painted[pending.count - 1] !== pending.tile ||
+      (!provisional && painted.length !== pending.count) ||
+      pending.aligned < pending.count - (pending.tailAnchored ? 2 : 1)) return false;
+  return samePrefix(river.slice(0, pending.count - 1), painted);
+}
+
 export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDirection) {
   let river = null;
   let pending = null;
   let provisional = false;
   let priorFrame = null;
+  let consumedRackDiscard = null;
   let history = [];
   let historyComplete = false;
 
@@ -83,27 +92,41 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
   }
 
   return {
-    reset() {
-      river = null;
+    reset({ visibleEmptyRiver = false } = {}) {
+      river = visibleEmptyRiver ? [] : null;
       pending = null;
       provisional = false;
       priorFrame = null;
+      consumedRackDiscard = null;
       history = [];
       historyComplete = true;
     },
-    observe(frame, board, activeSeat, { drawOverlay = false, observedWall = null } = {}) {
+    observe(frame, board, activeSeat, {
+      drawOverlay = false, observedWall = null, ownRackChange = null, sameVisiblePublicGroups = false,
+    } = {}) {
       const { tiles, settled: rawPainted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
       const historyBefore = history.length;
       const time = frame.observedAtMs;
       const geometry = [board.x, board.y, board.width, board.height].join(',');
-      const recent = Number.isFinite(time) && Number.isFinite(priorFrame?.time) && time >= priorFrame.time &&
-        time - priorFrame.time <= 550 && priorFrame.geometry === geometry;
-      const heldSeat = activeSeat && recent && activeSeat === priorFrame.activeSeat && priorFrame.riverWasVisible ? activeSeat : null;
-      if (pending && (pending.geometry !== geometry || Number.isFinite(time) && Number.isFinite(pending.time) &&
-          (time < pending.time || time - pending.time > 800))) {
-        if (provisional) river.pop();
-        pending = null;
-        provisional = false;
+      const interval = time - priorFrame?.time;
+      const sameCapture = Number.isFinite(interval) && interval >= 0 && priorFrame.geometry === geometry;
+      const adjacent = sameCapture && interval <= 650;
+      const recent = adjacent && interval <= 550;
+      const heldSeat = activeSeat && adjacent && activeSeat === priorFrame.activeSeat && priorFrame.riverWasVisible ? activeSeat : null;
+      const rackAge = time - ownRackChange?.observedAtMs;
+      const rackDiscard = ownRackChange?.kind === 'discard' && Number.isFinite(rackAge) && rackAge >= 0 && rackAge <= 1000 &&
+        consumedRackDiscard !== ownRackChange.observedAtMs && (!activeSeat || activeSeat === 'bottom') ? ownRackChange : null;
+      if (pending) {
+        const age = time - pending.time;
+        const invalid = pending.geometry !== geometry || age < 0;
+        const corroborated = age > 800 && age <= 1250 && corroboratesPendingLanding(rawPainted, river, pending, provisional);
+        if (invalid || age > 800 && !corroborated) {
+          // A separated contour was already confirmed and cannot become
+          // unknown because an intervening frame failed to show its landing.
+          if (provisional && (invalid || !pending.recorded)) river.pop();
+          pending = null;
+          provisional = false;
+        }
       }
       // A call plaque can hide old faces while leaving the new tail readable.
       // A crossing can also look like a shorter centered row. Only accept a
@@ -182,12 +205,21 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
           // actor even if the flight starts outside the visible felt.
           // A fast new turn can skip the flight entirely. Require the old
           // actor's independently observed discard during this activation,
-          // a fully visible append, and the next seat's visible wall draw.
-          const nextDrawSeat = append && rawPainted && recent && time - priorFrame.time <= 125 &&
+          // a fully visible append and a wall draw or unchanged public groups
+          // that independently rule out an intervening claim.
+          const wallDraw = Number.isInteger(observedWall) && Number.isInteger(priorFrame?.observedWall);
+          const expectedNextTurn = wallDraw ? interval <= 125 && observedWall + 1 === priorFrame.observedWall :
+            interval <= 475 && sameVisiblePublicGroups;
+          const nextDrawSeat = append && rawPainted && recent && expectedNextTurn &&
             priorFrame.fullySettled && priorFrame.turnDiscard && priorFrame.turnDiscard === river.at(-1) &&
-            activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection) &&
-            Number.isInteger(observedWall) && observedWall + 1 === priorFrame.observedWall ? activeSeat : null;
-          const entry = { tile, position: flightSeat ?? heldSeat ?? nextDrawSeat };
+            activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection) ? activeSeat : null;
+          // A verified local rack change can identify either the local
+          // discard or the previous seat's tail immediately before a draw.
+          const previousBeforeDraw = append && rawPainted && sameCapture && interval <= 1250 && priorFrame.riverWasVisible &&
+            ownRackChange?.kind === 'draw' && activeSeat === 'bottom' && priorFrame.activeSeat !== 'bottom' &&
+            !priorFrame.turnDiscard && nextSeatOf(priorFrame.activeSeat, turnDirection) === 'bottom' ? priorFrame.activeSeat : null;
+          const localDiscardSeat = rawPainted && adjacent && priorFrame.riverWasVisible && rackDiscard?.tile === tile ? 'bottom' : null;
+          const entry = { tile, position: flightSeat ?? heldSeat ?? previousBeforeDraw ?? localDiscardSeat ?? nextDrawSeat };
           if (replacement) river[river.length - 1] = entry;
           else river.push(entry);
           record(entry);
@@ -212,6 +244,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
         }
       }
       const tail = river?.at(-1);
+      if (settled && tail?.position === 'bottom' && tail.tile === rackDiscard?.tile) consumedRackDiscard = rackDiscard.observedAtMs;
       const sameActivation = recent && priorFrame.activeSeat === activeSeat && priorFrame.observedWall === observedWall;
       const turnDiscard = activeSeat && tail?.position === activeSeat &&
         (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
