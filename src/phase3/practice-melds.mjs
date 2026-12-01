@@ -42,6 +42,7 @@ function isTileBody(pixel) {
 
 function rackIsVisible(pixel) {
   const minKnown = 65;
+  const minAdjacent = 57;
   function countRackSamples(row) {
     let known = 0;
     for (let u = 92; u < 677; u += 8) {
@@ -52,13 +53,14 @@ function rackIsVisible(pixel) {
   if (countRackSamples(705.4) >= minKnown) return true;
   // Badges or tile glow can mask the usual band without hiding the rack.
   // Require both adjacent bands so a visible upper lip alone is insufficient.
-  return countRackSamples(704.4) >= minKnown && countRackSamples(708.4) >= minKnown;
+  return countRackSamples(704.4) >= minAdjacent && countRackSamples(708.4) >= minAdjacent;
 }
 
-function topEdges(pixel, geometry, flower) {
-  const candidates = [];
-  const predicate = flower ? isRed : rgb => Math.max(...rgb) < 177 && !isRed(rgb);
-  for (const dy of [0.12, 0.53, 0.94, 1.35, 1.76]) {
+const isDarkEdge = rgb => Math.max(...rgb) < 177 && !isRed(rgb);
+
+function edgeRuns(pixel, geometry, predicate, offsets) {
+  const runs = [];
+  for (const dy of offsets) {
     const row = geometry.top + dy;
     let start;
     for (let u = scanStart; u <= scanEnd; u += 0.5) {
@@ -71,16 +73,39 @@ function topEdges(pixel, geometry, flower) {
       const center = (u + start) / 2;
       start = undefined;
       if (length < geometry.width - 6.5 || length > geometry.width + 0.5) continue;
-      const sample = [-0.38, -0.24, 0, 0.24, 0.38].flatMap(x => [2.9, 4.2, 11.4, 18.4].map(y =>
-        pixel(center + x * geometry.width, geometry.top + y)));
-      const bodies = sample.filter(isTileBody).length;
-      if (bodies < 5) continue;
-      const backing = sample.filter(isTileBack).length;
-      const candidate = { center, flower, backed: backing >= 11 && bodies - backing <= 1, strength: length + bodies / 5 };
-      const previous = candidates.findIndex(value => Math.abs(value.center - center) < 4);
-      if (previous < 0) candidates.push(candidate);
-      else if (candidate.strength > candidates[previous].strength) candidates[previous] = candidate;
+      runs.push({ center, length });
     }
+  }
+  return runs;
+}
+
+function topEdges(pixel, geometry, flower) {
+  const candidates = [];
+  let lowerEdges;
+  for (const edge of edgeRuns(pixel, geometry, flower ? isRed : isDarkEdge, [0.12, 0.53, 0.94, 1.35, 1.76])) {
+    const { center, length } = edge;
+    const sample = y => [-0.38, -0.24, 0, 0.24, 0.38].map(x => pixel(center + x * geometry.width, geometry.top + y));
+    const lip = [2.9, 4.2].flatMap(sample);
+    const interior = [...lip, ...[11.4, 18.4].flatMap(sample)];
+    const bodies = interior.filter(isTileBody).length;
+    // Dense ink or pixel rounding can leave few clear face samples. A matching
+    // opposite rim establishes a physical tile where glyph or badge edges cannot.
+    const lipSupported = bodies >= 5 && (flower || lip.some(isTileBody));
+    let tileCenter = center;
+    if (!lipSupported) {
+      if (flower) continue;
+      lowerEdges ??= edgeRuns(pixel, geometry, isDarkEdge,
+        [0.35, 0.85, 1.35, 1.85].map(inset => geometry.height - inset));
+      const opposite = lowerEdges.find(value => Math.abs(value.center - center) <= 1.5);
+      const lowerBody = [geometry.height - 7, geometry.height - 3].flatMap(sample).filter(isTileBody).length;
+      if (!opposite || bodies + lowerBody < 3) continue;
+      tileCenter = (center + opposite.center) / 2;
+    }
+    const backing = interior.filter(isTileBack).length;
+    const candidate = { center: tileCenter, flower, backed: backing >= 11 && bodies - backing <= 1, strength: length + bodies / 5 };
+    const previous = candidates.findIndex(value => Math.abs(value.center - tileCenter) < 4);
+    if (previous < 0) candidates.push(candidate);
+    else if (candidate.strength > candidates[previous].strength) candidates[previous] = candidate;
   }
   return candidates.sort((a, b) => a.center - b.center);
 }
