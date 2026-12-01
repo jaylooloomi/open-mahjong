@@ -111,6 +111,13 @@ const encoded = [
   ["返回",29,13,"i///gv///5qrqoGqqqqUGwCAAgCAqq9qgJKqhv6vqoDi/4uub6SAoqqLm6u6gKKAi6uLb4CigIv/i2+AoqqLrqqqgZKqhq66kYICAICuZUCBqqqqq6qqgf///+v//4L///8="],
   ["過",15,13,"+AuA////AqQGgK+q6gIAAIAvqeoCqmqAL67qAqq6gK+u4RqkaqSrquEv+gv4m6rqL/9r+Ovq/y+quvjrkv4vAGT4mwHpL0AG+AsA6S+kq/oLAOka+v//q6rqqv////////8="],
   ["打下一局",62,14,"1J//CwDQv9Sf/wsA0L8EARQAAFCQLwEUAADQvwQBJAAAUAAEAXQAAFAAKAH04f/S/y0BlOH/UoALARQBAKCvBAEUAACgpQQBFAAAoKUEARQAAKBvhwIUAAAkoIcCFAAAFKA="],
+  // Claim tray from the native Windows client, where the real font raster
+  // differs from the headless capture even at the same board size.
+  ["吃",15,15,"AAAAqAEAAKqqRvqqqhr//4v///8vv/qr////L7/4/6uqqhq/+KurqqoBv/iL////Ar/4S6r+rwG/+guQ/hoA//8L5KoBAP+/RqoBABm/aqQvAACuagD4r6qq/gAApP///68="],
+  ["碰",15,14,"//+/+ALgL///v+Av/gKAv4D/////gL+A/////4ALAOAv/gL4///rL/7i+P///y/+//iL//8v/v//i///L/7/+Iu/+C/+L4CLv/gv/i+A/7/gL/4CgL+A/////4ALgP////8="],
+  ["槓",16,16,"ALgBqaqqGgD4Av7//y9A+gL+//8vpP+q/v//r/j/r/7//6+k/xr+//8vgP8avqr+L6T/r/7//y/6/6r+//8v+v8C/v//L6T6Avn//xoA+AL5q/4aAPiSvgborwC4kWoAkKo="],
+  ["胡",14,15,"APoKAKqqqgD/DwD///+q/68K/6r/////D/8K/6r/rwr/r/8A/w8A////qv+vAP+q/////wr/oP//qvoP//r//wDwD/////8A8K+vqv//qvr/DwD//6+q/w+g/6oKAP8K+v8="],
+  ["過",15,14,"+L8A+P//L4C/ACgA4C8AuAAo/v8v+P8LKP7/L/j/Cyj+4i+Av/j/////+Av4CwAA/v///+v/L/74///rAi7+APj/6/8v/oC/+Osv/v+A//8LAOAv+P///+L///gL+P////8="],
 ];
 
 export const controlGlyphs = encoded.map(([label, width, height, base64]) => {
