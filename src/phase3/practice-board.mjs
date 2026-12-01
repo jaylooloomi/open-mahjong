@@ -44,6 +44,69 @@ function hasNaturalDiscardPrompt(frame, board) {
     colorCount(frame, board, [264, 624, 520, 628], instructionBackground) > 0.75;
 }
 
+const rackLime = (r, g, b) => g > 125 && g - r > 55 && g - b > 55;
+const rackLight = (r, g, b) => Math.min(r, g, b) > 212;
+const rackDark = (r, g, b) => Math.max(r, g, b) < 68;
+
+function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
+  if (!slots.length) return null;
+  const [, top, , height] = slots[0].bounds;
+  const scale = board.width / tableSize;
+  const width = 27.59 * scale;
+  const pitch = width + scale;
+  const fringe = Math.max(1, Math.round(2 * scale));
+  const centerY = top + Math.round(height / 2);
+  const radius = Math.round(11 * scale);
+  const nearby = x => [x - 1, x, x + 1];
+  function columnShows(x, color) {
+    if (x < board.x || x >= board.x + board.width) return false;
+    let hits = 0;
+    for (let y = centerY - radius; y <= centerY + radius; y++) {
+      const at = byteIndex(frame, x, y);
+      if (color(frame.rgb[at], frame.rgb[at + 1], frame.rgb[at + 2])) hits++;
+    }
+    return hits >= (radius * 2 + 1) * 0.72;
+  }
+  function tileRightEdges(left) {
+    return nearby(Math.round(left + width - 1)).filter(x => columnShows(x, rackDark));
+  }
+  function showsFocusedTile(left) {
+    return columnShows(left, rackDark) && columnShows(left - fringe, rackLime) &&
+      tileRightEdges(left).some(right => columnShows(right + fringe, rackLime));
+  }
+  function readNeighbor(left) {
+    if (!nearby(left).some(x => columnShows(x, rackLime)) ||
+        !columnShows(left + Math.round(5 * scale), rackLight) || !tileRightEdges(left).length) return null;
+    // The lime glow can cover one dark edge, but the tile's unoccluded face
+    // must still give two independently positioned, agreeing matches.
+    const faces = nearby(left).map(x => matchTile(frame, { x, y: top, width, height }))
+      .filter(match => match?.tile && match.error <= 20 && match.margin >= 5);
+    if (faces.length < 2 || !faces.every(match => match.tile === faces[0].tile) ||
+        faces[0].tile.startsWith('flower-')) return null;
+    return { tile: faces[0].tile, bounds: [left, top, Math.round(width), height] };
+  }
+
+  if (missing === 2) {
+    // A pointer may obscure the first face. Its physical edges still count
+    // as evidence for an unknown slot when the adjacent face is legible.
+    const [anchor] = slots[0].bounds;
+    const leading = nearby(Math.round(anchor - 2 * pitch)).filter(showsFocusedTile);
+    if (leading.length !== 1) return null;
+    const neighbor = readNeighbor(Math.round(anchor - pitch));
+    return neighbor ? { at: 0, slots: [{ tile: null, bounds: [leading[0], top, Math.round(width), height] }, neighbor] } : null;
+  }
+
+  const gaps = [];
+  for (let at = 1; at < slots.length; at++) {
+    const [previous] = slots[at - 1].bounds;
+    const [next] = slots[at].bounds;
+    if (Math.abs(next - previous - 2 * pitch) > Math.max(2, Math.ceil(scale)) || !showsFocusedTile(previous)) continue;
+    const tile = readNeighbor(Math.round(next - pitch));
+    if (tile) gaps.push({ at, slots: [tile] });
+  }
+  return gaps.length === 1 ? gaps[0] : null;
+}
+
 function recoverHighlightedDraw(frame, board, slots, matchTile) {
   const last = slots.at(-1)?.bounds;
   if (!last) return null;
@@ -63,18 +126,15 @@ function recoverHighlightedDraw(frame, board, slots, matchTile) {
     }
     return hits / (2 * halfHeight + 1);
   };
-  const lime = (r, g, b) => g > 125 && g - r > 55 && g - b > 55;
-  const light = (r, g, b) => Math.min(r, g, b) > 212;
-  const dark = (r, g, b) => Math.max(r, g, b) < 68;
   const shadedEdge = (r, g, b) => Math.max(r, g, b) < 160 && Math.max(r, g, b) - Math.min(r, g, b) < 23;
   const candidates = [];
   for (let left = previousX + previousWidth; left <= end; left++) {
     // At fractional display scale the glow can antialias the black left
     // border to gray. Require the actual tile shoulders, edges and glow.
-    if (column(left, shadedEdge) < 0.72 || column(left - margin, lime) < 0.65 ||
-        column(left + 1, light) < 0.72 || column(left + width - 3, light) < 0.72) continue;
+    if (column(left, shadedEdge) < 0.72 || column(left - margin, rackLime) < 0.65 ||
+        column(left + 1, rackLight) < 0.72 || column(left + width - 3, rackLight) < 0.72) continue;
     const right = [left + width - 1, left + width - 2, left + width].find(edge =>
-      column(edge, dark) >= 0.72 && column(edge + 1, lime) >= 0.65);
+      column(edge, rackDark) >= 0.72 && column(edge + 1, rackLime) >= 0.65);
     if (right === undefined) continue;
     const bounds = { x: left, y: top, width: right - left + 1, height };
     const samples = [bounds, { ...bounds, x: left - 1 }, { ...bounds, x: left + 1 }].map(rect => matchTile(frame, rect))
@@ -105,9 +165,16 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
   const hand = rack.slots.filter(slot => !slot.tile?.startsWith('flower-'));
   const ownTurn = readPracticeActiveSeat(frame, board) === 'bottom' && hasNaturalDiscardPrompt(frame, board);
   const expectedCount = Number.isSafeInteger(meldCount) ? 17 - 3 * meldCount : null;
-  if (ownTurn && expectedCount !== null && hand.length === expectedCount - 1 && hand.every(slot => slot.tile !== null)) {
-    const draw = recoverHighlightedDraw(frame, board, rack.slots, matchTile);
-    if (draw && !draw.tile.startsWith('flower-')) hand.push(draw);
+  const missing = expectedCount === null ? 0 : expectedCount - hand.length;
+  if (ownTurn && (missing === 1 || missing === 2) && hand.every(slot => slot.tile !== null)) {
+    const gap = recoverFocusedRackGap(frame, board, hand, missing, matchTile);
+    if (gap) {
+      hand.splice(gap.at, 0, ...gap.slots);
+      hand.forEach((slot, index) => { slot.id = `web-tile-${index + 1}`; });
+    } else if (missing === 1) {
+      const draw = recoverHighlightedDraw(frame, board, rack.slots, matchTile);
+      if (draw && !draw.tile.startsWith('flower-')) hand.push(draw);
+    }
   }
   const ready = ownTurn && hand.length === expectedCount && hand.every(slot => slot.tile !== null);
   return { slots: hand, flowers, ready };
