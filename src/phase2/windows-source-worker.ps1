@@ -6,7 +6,7 @@ Add-Type -Path @(
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 $overlayWindow = $null
-$overlayDigest = $null
+$overlayState = $null
 $selectedLayout = $null
 
 function Get-FrameDigest([byte[]]$Pixels) {
@@ -20,30 +20,46 @@ function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guar
     $practiceControls = @('open-table', 'start', 'pass', 'chi', 'peng', 'kong', 'hu', 'ting', 'cancel-ting', 'chi-option', 'back', 'next-round')
     $controlGuard = $Guard.kind -ceq 'practice-control-rectangles' -and $PracticeControl -is [string] -and
         $practiceControls -ccontains $PracticeControl
-    if ($Guard.kind -isnot [string] -or (!$discardGuard -and !$controlGuard) -or $Guard.regions -isnot [array] -or
+    if ($Guard.kind -isnot [string] -or (!$discardGuard -and !$controlGuard)) { throw 'invalid-click-pixel-guard' }
+    Get-RegionDigest $Pixels $Width $Height $Guard @(@{ x = $TargetX; y = $TargetY }) 'invalid-click-pixel-guard'
+}
+
+function Get-OverlayRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, $Marks) {
+    if ($Guard.kind -isnot [string] -or $Guard.kind -cne 'practice-overlay-rectangles') { throw 'invalid-overlay-pixel-guard' }
+    $points = @(foreach ($mark in $Marks) {
+        if ($mark.role -ceq 'tile') { @{ x = $mark.x + [Math]::Floor($mark.width / 2); y = $mark.y + [Math]::Floor($mark.height / 2) } }
+    })
+    Get-RegionDigest $Pixels $Width $Height $Guard $points 'invalid-overlay-pixel-guard'
+}
+
+function Get-RegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, [array]$Points, [string]$Invalid) {
+    if ($Guard.regions -isnot [array] -or
         $Guard.regions.Count -lt 1 -or $Guard.regions.Count -gt 32 -or
         $Guard.rgbSha256Base64 -isnot [string] -or $Guard.rgbSha256Base64 -cnotmatch '^[A-Za-z0-9+/]{43}=$') {
-        throw 'invalid-click-pixel-guard'
+        throw $Invalid
     }
     $hash = [Security.Cryptography.SHA256]::Create()
     try {
         $checkedArea = 0
-        $targetCovered = $false
+        $covered = [System.Collections.Generic.HashSet[int]]::new()
         foreach ($box in $Guard.regions) {
-            if ($box -isnot [array] -or $box.Count -ne 4) { throw 'invalid-click-pixel-guard' }
+            if ($box -isnot [array] -or $box.Count -ne 4) { throw $Invalid }
             foreach ($value in $box) {
                 if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
-                    throw 'invalid-click-pixel-guard'
+                    throw $Invalid
                 }
             }
             $x, $y, $w, $h = $box
             if (!$w -or !$h -or $x -gt $Width -or $w -gt $Width - $x -or $y -gt $Height -or $h -gt $Height - $y) {
-                throw 'invalid-click-pixel-guard'
+                throw $Invalid
             }
             $checkedArea += $w * $h
-            if ($checkedArea -gt $Width * $Height) { throw 'invalid-click-pixel-guard' }
-            if ($TargetX -ge $x -and $TargetX -lt $x + $w -and $TargetY -ge $y -and $TargetY -lt $y + $h) {
-                $targetCovered = $true
+            if ($checkedArea -gt $Width * $Height) { throw $Invalid }
+            for ($index = 0; $index -lt $Points.Count; $index++) {
+                $point = $Points[$index]
+                if ($point.x -ge $x -and $point.x -lt $x + $w -and $point.y -ge $y -and $point.y -lt $y + $h) {
+                    [void]$covered.Add($index)
+                }
             }
             if ($w -eq $Width) {
                 [void]$hash.TransformBlock($Pixels, $y * $Width * 3, $h * $Width * 3, $null, 0)
@@ -55,11 +71,60 @@ function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guar
                 [void]$hash.TransformBlock($Pixels, $offset, $lineBytes, $null, 0)
             }
         }
-        if (!$targetCovered) { throw 'invalid-click-pixel-guard' }
+        if ($covered.Count -ne $Points.Count) { throw $Invalid }
         [void]$hash.TransformFinalBlock([byte[]]::new(0), 0, 0)
         [Convert]::ToBase64String($hash.Hash)
     } finally {
         $hash.Dispose()
+    }
+}
+
+function Get-OverlayMarks($Items, [int]$Width, [int]$Height, [bool]$Practice) {
+    $limit = if ($Practice) { 21 } else { 17 }
+    if ($Items -isnot [array] -or !$Items.Count -or $Items.Count -gt $limit) { throw 'invalid-overlay-labels' }
+    $tileCount = 0
+    $recommendedCount = 0
+    $seatAnchors = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($item in $Items) {
+        $role = 'tile'
+        if ($Practice) {
+            if ($item.role -isnot [string] -or $item.recommended -isnot [bool] -or
+                @('seat','tile') -cnotcontains $item.role) { throw 'invalid-overlay-labels' }
+            $role = $item.role
+        }
+        $minimumWidth = 6
+        $minimumHeight = 6
+        $maximumLabel = 18
+        if ($role -ceq 'seat') {
+            $minimumWidth = 12
+            $minimumHeight = 14
+            $maximumLabel = 48
+            if ($item.anchor -isnot [string] -or @('bottom','left','top','right') -cnotcontains $item.anchor -or
+                !$seatAnchors.Add($item.anchor) -or $item.recommended) { throw 'invalid-overlay-labels' }
+        } elseif ($Practice) {
+            $tileCount++
+            if ($item.recommended) { $recommendedCount++ }
+            if ($tileCount -gt 17 -or $recommendedCount -gt 1 -or $null -ne $item.anchor) { throw 'invalid-overlay-labels' }
+        }
+        foreach ($coordinate in @($item.x, $item.y, $item.width, $item.height)) {
+            if ($coordinate -isnot [int] -and $coordinate -isnot [long]) { throw 'invalid-overlay-labels' }
+        }
+        if ($item.x -lt 0 -or $item.x -gt $Width -or $item.y -lt 0 -or $item.y -gt $Height -or
+            $item.width -lt $minimumWidth -or $item.width -gt $Width - $item.x -or
+            $item.height -lt $minimumHeight -or $item.height -gt $Height - $item.y -or
+            $item.label -isnot [string] -or $item.label.Length -gt $maximumLabel -or
+            ($Practice -and [string]::IsNullOrWhiteSpace($item.label))) { throw 'invalid-overlay-labels' }
+        $mark = [MahjongWindowsOverlay+Mark]::new()
+        $mark.x = $item.x
+        $mark.y = $item.y
+        $mark.width = $item.width
+        $mark.height = $item.height
+        $mark.label = $item.label
+        $mark.recommended = $item.recommended -eq $true
+        $mark.practice = $Practice
+        $mark.role = $role
+        $mark.anchor = $item.anchor
+        $mark
     }
 }
 
@@ -89,7 +154,7 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
         }
         if ($command.op -eq 'overlay-clear') {
             if ($overlayWindow) { $overlayWindow.Clear() }
-            $overlayDigest = $null
+            $overlayState = $null
             [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{ visible = $false } } -Compress))
             continue
         }
@@ -109,13 +174,22 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
                 $region.width, $region.height, $selectedLayout)
             if ($before.version -ne $after.version) { throw 'capture-geometry-changed' }
-            if ($overlayWindow -and (!$after.foreground -or
-                ($resume -and (Get-FrameDigest $pixels) -cne $overlayDigest))) {
-                $overlayWindow.Clear()
-                $overlayDigest = $null
-                $resume = $false
-            }
             $result = @{ tickMs = $tick; geometry = $after; rgb = [Convert]::ToBase64String($pixels) }
+            if ($overlayWindow) {
+                $guarded = $null -ne $overlayState.guard
+                $digest = if (!$resume) { $null }
+                    elseif ($guarded) { Get-OverlayRegionDigest $pixels $after.width $after.height $overlayState.guard $overlayState.marks }
+                    else { Get-FrameDigest $pixels }
+                if (!$after.foreground -or ($resume -and $digest -cne $overlayState.digest)) {
+                    $overlayWindow.Clear()
+                    $overlayState = $null
+                    $resume = $false
+                }
+                if ($guarded) {
+                    $result.overlayVisible = $resume -and $overlayWindow.Resume($true)
+                    $resume = $false
+                }
+            }
         } elseif ($command.op -eq 'click') {
             if (!$before.foreground -or $before.version -ne $command.version) { throw 'click-target-not-current' }
             $until = [uint64]$command.until
@@ -140,7 +214,7 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
                 ($command.clickMode -eq 'window'))
             if ($overlayWindow) {
                 try { $overlayWindow.Clear() } catch {}
-                $overlayDigest = $null
+                $overlayState = $null
                 $resume = $false
             }
             $result = @{ tickMs = [MahjongWindowsCapture]::GetTickCount64()
@@ -148,47 +222,46 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             if ($null -ne $guardDigest) { $result.pixelGuardRgbSha256Base64 = $guardDigest }
         } elseif ($command.op -eq 'overlay-show') {
             if (!$before.foreground -or $before.version -ne $command.version) { throw 'overlay-target-not-current' }
-            if (!$command.marks -or $command.marks.Count -gt 17) { throw 'invalid-overlay-labels' }
+            $guarded = $command.practiceOverlay -is [bool] -and $command.practiceOverlay
+            if ($guarded -ne ($null -ne $command.pixelGuard)) { throw 'invalid-overlay-pixel-guard' }
             $until = [uint64]$command.until
             if ([MahjongWindowsCapture]::GetTickCount64() -ge $until) { throw 'overlay-expired-before-paint' }
+            $marks = @(Get-OverlayMarks $command.marks $before.width $before.height $guarded)
             if (!$overlayWindow) { $overlayWindow = [MahjongWindowsOverlay]::new() }
-            $marks = foreach ($item in $command.marks) {
-                if ($item.x -lt 0 -or $item.y -lt 0 -or $item.width -lt 6 -or $item.height -lt 6 -or
-                    $item.x + $item.width -gt $before.width -or $item.y + $item.height -gt $before.height -or $item.label.Length -gt 18) {
-                    throw 'invalid-overlay-labels'
-                }
-                $mark = [MahjongWindowsOverlay+Mark]::new()
-                $mark.x = $item.x
-                $mark.y = $item.y
-                $mark.width = $item.width
-                $mark.height = $item.height
-                $mark.label = $item.label
-                $mark.recommended = $item.recommended
-                $mark
-            }
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
             $overlayWindow.AssertClean($before, $pixels)
-            $digest = Get-FrameDigest $pixels
-            if ($digest -cne $command.digest) { throw 'overlay-frame-pixels-changed' }
+            $digest = if ($guarded) { Get-OverlayRegionDigest $pixels $before.width $before.height $command.pixelGuard $marks }
+                else { Get-FrameDigest $pixels }
+            $expected = if ($guarded) { $command.pixelGuard.rgbSha256Base64 } else { $command.digest }
+            if ($digest -cne $expected) { throw 'overlay-frame-pixels-changed' }
             $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
                 $region.width, $region.height, $selectedLayout)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'overlay-target-not-current' }
             $visible = $overlayWindow.Update($handle, $after.processId, $region.x, $region.y,
               $after, [MahjongWindowsOverlay+Mark[]]@($marks), $until)
-            $overlayDigest = if ($visible) { $digest } else { $null }
+            $overlayState = if ($visible) { @{ digest = $digest; guard = $command.pixelGuard; marks = $marks } } else { $null }
             $resume = $false
             $result = @{ visible = $visible; markers = $command.marks.Count }
+            if ($guarded) {
+                if (!$visible) { $result.markers = 0 }
+                else {
+                    $presented = $overlayWindow.ReadPresentation()
+                    $result.presentedTickMs = $presented.tickMs
+                    $result.presentation = $presented.marks
+                    $result.pixelGuardRgbSha256Base64 = $digest
+                }
+            }
         } else {
             throw 'unknown-window-source-operation'
         }
         $reply = @{ id = $command.id; ok = $true; result = $result }
     } catch {
         if ($overlayWindow) { try { $overlayWindow.Clear() } catch {} }
-        $overlayDigest = $null
+        $overlayState = $null
         $resume = $false
         $reply = @{ id = $command.id; ok = $false; error = $_.Exception.GetBaseException().Message }
     }
-    if ($resume) { $overlayWindow.Resume() }
+    if ($resume) { [void]$overlayWindow.Resume($false) }
     [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 5))
 } } finally {
     if ($overlayWindow) { $overlayWindow.Dispose() }

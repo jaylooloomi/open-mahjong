@@ -23,10 +23,9 @@ function clickResult(result, intentId, inputStatus, stepScoped) {
 function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
 }
-function guardRegionsAt(boxes, frame, targetX, targetY) {
+function guardRegionsAt(boxes, frame, points) {
   if (!Array.isArray(boxes) || boxes.length < 1 || boxes.length > 32) return null;
   let checkedArea = 0;
-  let targetCovered = false;
   const result = [];
   for (const box of boxes) {
     if (!Array.isArray(box) || box.length !== 4 || !box.every(validInteger)) return null;
@@ -34,10 +33,48 @@ function guardRegionsAt(boxes, frame, targetX, targetY) {
     if (!width || !height || x + width > frame.width || y + height > frame.height) return null;
     checkedArea += width * height;
     if (checkedArea > frame.width * frame.height) return null;
-    targetCovered ||= targetX >= x && targetX < x + width && targetY >= y && targetY < y + height;
     result.push([x, y, width, height]);
   }
-  return targetCovered ? result : null;
+  return points.every(([pointX, pointY]) => result.some(([x, y, width, height]) =>
+    pointX >= x && pointX < x + width && pointY >= y && pointY < y + height)) ? result : null;
+}
+
+function practiceMarksAt(marks, frame) {
+  if (!Array.isArray(marks) || !marks.length || marks.length > 21) return null;
+  const seats = new Set();
+  let tiles = 0;
+  let recommendedTiles = 0;
+  const result = [];
+  for (const mark of marks) {
+    if (!mark || typeof mark !== 'object') return null;
+    const { x, y, width, height, label, recommended = false, role = 'tile', anchor } = mark;
+    if (![x, y, width, height].every(validInteger) || width < 6 || height < 6 ||
+        x + width > frame.width || y + height > frame.height || typeof label !== 'string' || !label.trim() ||
+        typeof recommended !== 'boolean') return null;
+    if (role === 'tile') {
+      if (++tiles > 17 || recommended && ++recommendedTiles > 1 || label.length > 18 || anchor !== undefined) return null;
+    } else if (role === 'seat' && ['bottom', 'left', 'top', 'right'].includes(anchor)) {
+      if (seats.has(anchor) || recommended || width < 12 || height < 14 || label.length > 48) return null;
+      seats.add(anchor);
+    } else return null;
+    result.push({ x, y, width, height, label, recommended, role, ...(role === 'seat' && { anchor }) });
+  }
+  return result;
+}
+
+function validPresentation(result, marks, frame, firstTick, lastTick) {
+  return result.markers === marks.length && validInteger(result.presentedTickMs) &&
+    result.presentedTickMs >= firstTick && result.presentedTickMs < lastTick &&
+    Array.isArray(result.presentation) && result.presentation.length === marks.length &&
+    result.presentation.every((proof, index) => {
+      const mark = marks[index];
+      const offset = mark.role === 'seat' ? 2 : 3;
+      return proof?.index === index && proof.role === mark.role && (mark.role !== 'seat' || proof.anchor === mark.anchor) &&
+        proof.x === mark.x + offset && proof.y === mark.y + offset &&
+        [proof.labelX, proof.labelY, proof.labelWidth, proof.labelHeight].every(validInteger) &&
+        proof.labelWidth > 0 && proof.labelHeight > 0 &&
+        proof.labelX + proof.labelWidth <= frame.width && proof.labelY + proof.labelHeight <= frame.height;
+    });
 }
 
 function regionDigest(pixels, frameWidth, regions) {
@@ -209,7 +246,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       return unavailable(controlClick ? 'invalid-control-bounds' : 'invalid-tile-bounds');
     const targetX = x + Math.floor(w / 2);
     const targetY = y + Math.floor(h / 2);
-    const regions = guardRegions === undefined ? null : guardRegionsAt(guardRegions, frame, targetX, targetY);
+    const regions = guardRegions === undefined ? null : guardRegionsAt(guardRegions, frame, [[targetX, targetY]]);
     if (guardRegions !== undefined && (!stepScoped || !regions))
       return unavailable('invalid-click-pixel-guard');
     const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + (regions ? guardedPracticeAgeLimitMs : ageLimitMs));
@@ -281,6 +318,19 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     }
   }
 
+  async function hideOverlay() {
+    const epoch = ++overlayEpoch;
+    if (overlayCreated && !closed) {
+      await waitForOverlayRequest();
+      if (epoch === overlayEpoch && !closed) {
+        await request({ op: 'overlay-clear' }).then(() => {
+          if (epoch === overlayEpoch) overlayCreated = false;
+        }).catch(() => {});
+      }
+    }
+    return { visible: false, reason: 'overlay-off', markers: 0 };
+  }
+
   return Object.freeze({
     async capture() {
       if (closed) throw new Error('Windows capture source closed.');
@@ -290,7 +340,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       await waitForOverlayRequest();
       const result = await request({ op: 'capture', handle, region: rectangle, processId, ...(layout && { layout }) });
       if (closed) throw new Error('Windows capture source closed.');
-      const { tickMs, geometry } = result;
+      const { tickMs, geometry, overlayVisible } = result;
       const pixels = Buffer.from(result.rgb, 'base64');
       if (!validInteger(tickMs) || !geometry?.version || !validInteger(geometry.processId) ||
           geometry.processId === 0 || processId && geometry.processId !== processId ||
@@ -301,6 +351,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       const frame = Object.freeze({
         handle, observedAtMs, availableAtMs: now(), frameIndex: sequence++, width, height,
         geometry: Object.freeze(geometry), data: new Uint8Array(pixels),
+        ...(practiceControls === true && typeof overlayVisible === 'boolean' && { overlayVisible }),
       });
       live = { frame, pixels, tickMs };
       return frame;
@@ -314,40 +365,55 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       })();
       return overlayPreparation;
     },
-    async showOverlay(frame, marks, deadlineAtMs) {
+    async showOverlay(frame, marks, deadline) {
+      const guarded = deadline !== null && typeof deadline === 'object';
+      const deadlineAtMs = guarded ? deadline.deadlineAtMs : deadline;
+      const refuse = async reason => {
+        if (guarded && practiceControls === true) await hideOverlay();
+        return { visible: false, reason, markers: 0 };
+      };
       if (requiresReselection) return { visible: false, reason: windowsRegionReselectionRequired, markers: 0 };
       if (live?.frame !== frame || !frame?.geometry.foreground || closed)
-        return { visible: false, reason: 'frame-not-current', markers: 0 };
+        return refuse('frame-not-current');
+      if (guarded && practiceControls !== true) return refuse('practice-controls-disabled');
       const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + overlayAgeLimitMs);
-      if (!Number.isFinite(cutoff) || now() >= cutoff) return { visible: false, reason: 'overlay-expired', markers: 0 };
+      if (!Number.isFinite(cutoff) || now() >= cutoff) return refuse('overlay-expired');
+      if (guarded) {
+        if (!Number.isFinite(deadlineAtMs)) return refuse('overlay-expired');
+        marks = practiceMarksAt(marks, frame);
+        if (!marks) return refuse('invalid-overlay-labels');
+      }
+      const regions = guarded ? guardRegionsAt(deadline.guardRegions, frame, marks.filter(mark => mark.role === 'tile')
+        .map(({ x, y, width, height }) => [x + Math.floor(width / 2), y + Math.floor(height / 2)])) : null;
+      if (guarded && !regions) return refuse('invalid-overlay-pixel-guard');
       const epoch = ++overlayEpoch;
       await waitForOverlayRequest();
       if (epoch !== overlayEpoch || live?.frame !== frame || now() >= cutoff || closed)
         return { visible: false, reason: 'overlay-cancelled', markers: 0 };
       const selection = live;
+      const until = selection.tickMs + Math.floor(cutoff - frame.observedAtMs);
+      const pixelGuard = regions ? { kind: 'practice-overlay-rectangles', regions,
+        rgbSha256Base64: regionDigest(selection.pixels, frame.width, regions) } : null;
       overlayCreated = true;
       try {
         const result = await request({
           op: 'overlay-show', handle, region: rectangle, processId, version: frame.geometry.version, marks,
-          digest: frameDigest(selection), until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
+          digest: frameDigest(selection), until, ...(pixelGuard && { practiceOverlay: true, pixelGuard }),
         });
+        if (guarded && result.visible) {
+          if (epoch !== overlayEpoch || closed) return { visible: false, reason: 'overlay-cancelled', markers: 0 };
+          const confirmedAtMs = now();
+          if (confirmedAtMs >= cutoff) return refuse('overlay-expired');
+          if (result.pixelGuardRgbSha256Base64 !== pixelGuard.rgbSha256Base64 ||
+              !validPresentation(result, marks, frame, selection.tickMs, until)) return refuse('overlay-presentation-unconfirmed');
+          return { ...result, reason: null, frameIndex: frame.frameIndex, confirmedAtMs };
+        }
         return { ...result, reason: result.visible ? null : 'overlay-target-not-current' };
       } catch (error) {
         return { visible: false, reason: error.message, markers: 0 };
       }
     },
-    async hideOverlay() {
-      const epoch = ++overlayEpoch;
-      if (overlayCreated && !closed) {
-        await waitForOverlayRequest();
-        if (epoch === overlayEpoch && !closed) {
-          await request({ op: 'overlay-clear' }).then(() => {
-            if (epoch === overlayEpoch) overlayCreated = false;
-          }).catch(() => {});
-        }
-      }
-      return { visible: false, reason: 'overlay-off', markers: 0 };
-    },
+    hideOverlay,
     setAutoEnabled(enabled) {
       auto = !closed && !requiresReselection && enabled === true;
       generation++;

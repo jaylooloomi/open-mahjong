@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -9,17 +11,34 @@ using System.Windows.Forms;
 public sealed class MahjongWindowsOverlay : IDisposable
 {
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr target, int x, int y, int width, int height,
+        IntPtr source, int sourceX, int sourceY, uint operation);
 
     public sealed class Mark
     {
         public int x, y, width, height;
-        public string label;
-        public bool recommended;
+        public string label, role, anchor;
+        public bool recommended, practice;
+    }
+
+    public sealed class PaintedMark
+    {
+        public int index, x, y, labelX, labelY, labelWidth, labelHeight;
+        public string role, anchor;
+    }
+
+    public sealed class Presentation
+    {
+        public ulong tickMs;
+        public PaintedMark[] marks;
     }
 
     private sealed class InkForm : Form
     {
         public Mark[] Marks = new Mark[0];
+        public PaintedMark[] Painted = new PaintedMark[0];
 
         public InkForm()
         {
@@ -59,10 +78,18 @@ public sealed class MahjongWindowsOverlay : IDisposable
             base.OnPaint(args);
             var g = args.Graphics;
             g.SmoothingMode = SmoothingMode.None;
+            var painted = new List<PaintedMark>();
             using (var font = new Font("Microsoft JhengHei UI", 12.0f, FontStyle.Bold, GraphicsUnit.Pixel))
             {
                 foreach (var mark in Marks)
                 {
+                    var ink = new PaintedMark { index = painted.Count, role = mark.role, anchor = mark.anchor };
+                    if (mark.role == "seat")
+                    {
+                        PaintSeat(g, font, mark, ink);
+                        painted.Add(ink);
+                        continue;
+                    }
                     var gold = Color.FromArgb(255, 225, 92);
                     using (var stroke = new Pen(mark.recommended ? gold : Color.FromArgb(225, 220, 192), mark.recommended ? 4 : 1))
                     using (var background = new SolidBrush(mark.recommended ? gold : Color.FromArgb(31, 28, 22)))
@@ -73,23 +100,56 @@ public sealed class MahjongWindowsOverlay : IDisposable
                         g.DrawRectangle(stroke, x + 2, y + 2, mark.width - 4, mark.height - 4);
                         var text = (mark.recommended ? "\u63a8\u85a6 \u00b7 " : "") + mark.label;
                         var textSize = TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding);
-                        var labelWidth = Math.Min(Width, textSize.Width + 12);
+                        var compact = mark.practice && !mark.recommended;
+                        var labelWidth = Math.Min(compact ? mark.width : Width, textSize.Width + (compact ? 4 : 12));
                         var labelLeft = Math.Min(Width - labelWidth, Math.Max(0, x + (mark.width - labelWidth) / 2));
-                        var labelTop = Math.Max(0, y - (mark.recommended ? 37 : 20));
+                        var labelTop = Math.Max(0, y - (mark.recommended ? (mark.practice ? 42 : 37) : 20));
                         g.FillRectangle(background, labelLeft, labelTop, labelWidth, 19);
-                        g.DrawString(text, font, foreground, labelLeft + 4, labelTop + 2);
+                        if (compact)
+                        {
+                            var textBounds = new Rectangle(labelLeft + 1, labelTop, labelWidth - 2, 19);
+                            TextRenderer.DrawText(g, text, font, textBounds, Color.White,
+                                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                        }
+                        else g.DrawString(text, font, foreground, labelLeft + 4, labelTop + 2);
                         if (mark.recommended) g.DrawLine(stroke, x + mark.width / 2, labelTop + 19, x + mark.width / 2, y + 1);
+                        ink.labelX = labelLeft; ink.labelY = labelTop; ink.labelWidth = labelWidth; ink.labelHeight = 19;
                     }
-                    // Draw a two-pixel capture witness on every tile marker, last and unblended.
-                    g.FillRectangle(WitnessLeft, mark.x + 3, mark.y + 3, 1, 1);
-                    g.FillRectangle(WitnessRight, mark.x + 4, mark.y + 3, 1, 1);
+                    ink.x = mark.x + 3; ink.y = mark.y + 3;
+                    painted.Add(ink);
                 }
             }
+            // Draw capture witnesses after the visible labels and tile outlines.
+            foreach (var ink in painted)
+            {
+                g.FillRectangle(WitnessLeft, ink.x, ink.y, 1, 1);
+                g.FillRectangle(WitnessRight, ink.x + 1, ink.y, 1, 1);
+            }
+            Painted = painted.ToArray();
+        }
+
+        private static void PaintSeat(Graphics g, Font font, Mark mark, PaintedMark ink)
+        {
+            using (var background = new SolidBrush(Color.FromArgb(24, 39, 34)))
+            using (var outline = new Pen(Color.FromArgb(174, 164, 119)))
+            {
+                g.FillRectangle(background, mark.x, mark.y, mark.width, mark.height);
+                g.DrawRectangle(outline, mark.x, mark.y, mark.width - 1, mark.height - 1);
+                var bounds = new Rectangle(mark.x + 5, mark.y + 1, mark.width - 10, mark.height - 2);
+                TextRenderer.DrawText(g, mark.label, font, bounds, Color.FromArgb(248, 237, 211),
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                    TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            ink.x = mark.x + 2; ink.y = mark.y + 2;
+            ink.labelX = mark.x; ink.labelY = mark.y; ink.labelWidth = mark.width; ink.labelHeight = mark.height;
         }
     }
 
-    private static readonly Brush WitnessLeft = new SolidBrush(Color.FromArgb(11, 237, 173));
-    private static readonly Brush WitnessRight = new SolidBrush(Color.FromArgb(235, 17, 199));
+    private static readonly Color LeftInk = Color.FromArgb(11, 237, 173);
+    private static readonly Color RightInk = Color.FromArgb(235, 17, 199);
+    private static readonly Brush WitnessLeft = new SolidBrush(LeftInk);
+    private static readonly Brush WitnessRight = new SolidBrush(RightInk);
     private readonly InkForm form;
     private readonly Thread thread;
     private long target;
@@ -178,9 +238,58 @@ public sealed class MahjongWindowsOverlay : IDisposable
         }));
     }
 
-    public void Resume()
+    public bool Resume(bool verifyComposition)
     {
-        form.Invoke(new Action(() => { if (CanShow()) ShowAndPaint(); }));
+        return (bool)form.Invoke(new Func<bool>(() => {
+            if (!CanShow()) return false;
+            ShowAndPaint();
+            if (!verifyComposition) return true;
+            if (DwmFlush() != 0 || !CanShow())
+            {
+                form.Hide();
+                return false;
+            }
+            return true;
+        }));
+    }
+
+    public Presentation ReadPresentation()
+    {
+        return (Presentation)form.Invoke(new Func<Presentation>(() => {
+            if (!form.Visible || form.Painted.Length != form.Marks.Length || form.Painted.Length == 0 ||
+                DwmFlush() != 0 || !CanShow()) throw new InvalidOperationException("overlay-presentation-unconfirmed");
+            var points = form.Painted;
+            var left = points.Min(mark => mark.x);
+            var top = points.Min(mark => mark.y);
+            var width = points.Max(mark => mark.x) + 2 - left;
+            var height = points.Max(mark => mark.y) + 1 - top;
+            using (var surface = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+            using (var graphics = Graphics.FromImage(surface))
+            {
+                var screen = GetDC(IntPtr.Zero);
+                if (screen == IntPtr.Zero) throw new InvalidOperationException("overlay-presentation-unconfirmed");
+                try
+                {
+                    var target = graphics.GetHdc();
+                    try
+                    {
+                        // Use CAPTUREBLT here only, so the witness sees the layered screen as displayed.
+                        if (!BitBlt(target, 0, 0, width, height, screen, form.Left + left, form.Top + top, 0x40CC0020))
+                            throw new InvalidOperationException("overlay-presentation-unconfirmed");
+                    }
+                    finally { graphics.ReleaseHdc(target); }
+                }
+                finally { ReleaseDC(IntPtr.Zero, screen); }
+                foreach (var mark in points)
+                {
+                    if (surface.GetPixel(mark.x - left, mark.y - top).ToArgb() != LeftInk.ToArgb() ||
+                        surface.GetPixel(mark.x - left + 1, mark.y - top).ToArgb() != RightInk.ToArgb())
+                        throw new InvalidOperationException("overlay-presentation-unconfirmed");
+                }
+            }
+            if (!CanShow()) throw new InvalidOperationException("overlay-expired-before-paint");
+            return new Presentation { tickMs = MahjongWindowsCapture.GetTickCount64(), marks = points };
+        }));
     }
 
     public void Clear()
@@ -196,10 +305,10 @@ public sealed class MahjongWindowsOverlay : IDisposable
     {
         form.Invoke(new Action(() => {
             if (form.Visible) throw new InvalidOperationException("overlay-still-visible");
-            foreach (var mark in form.Marks)
+            foreach (var mark in form.Painted)
             {
-                var x = form.Left + mark.x + 3 - region.left;
-                var y = form.Top + mark.y + 3 - region.top;
+                var x = form.Left + mark.x - region.left;
+                var y = form.Top + mark.y - region.top;
                 if (x < 0 || x + 1 >= region.width || y < 0 || y >= region.height) continue;
                 var index = (y * region.width + x) * 3;
                 if (pixels[index] == 11 && pixels[index + 1] == 237 && pixels[index + 2] == 173 &&
