@@ -17,7 +17,7 @@ function Get-FrameDigest([byte[]]$Pixels) {
 
 function Get-ClickRegionDigest([byte[]]$Pixels, [int]$Width, [int]$Height, $Guard, [int]$TargetX, [int]$TargetY) {
     if ($Guard.kind -cne 'practice-discard-rectangles' -or $Guard.regions -isnot [array] -or
-        $Guard.regions.Count -lt 1 -or $Guard.regions.Count -gt 48 -or
+        $Guard.regions.Count -lt 1 -or $Guard.regions.Count -gt 32 -or
         $Guard.rgbSha256Base64 -cnotmatch '^[A-Za-z0-9+/]{43}=$') {
         throw 'invalid-click-pixel-guard'
     }

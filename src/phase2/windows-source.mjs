@@ -21,7 +21,7 @@ function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
 }
 function guardRegionsAt(boxes, frame, targetX, targetY) {
-  if (!Array.isArray(boxes) || boxes.length < 1 || boxes.length > 48) return null;
+  if (!Array.isArray(boxes) || boxes.length < 1 || boxes.length > 32) return null;
   let checkedArea = 0;
   let targetCovered = false;
   const result = [];
