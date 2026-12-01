@@ -50,21 +50,34 @@ const output = resolve(values.output ?? join('output', 'phase3-windows-practice'
 const frames = join(output, 'frames');
 await mkdir(frames, { recursive: true });
 const journal = await openWindowsEventJournal(join(output, 'frames.ndjson'));
+const transientObservationFailures = new Set(['capture-region-occluded', 'capture-geometry-changed']);
+const observationGapReasons = new Set();
 let live;
 let captured = 0;
 let snapshots = 0;
 let advice = 0;
 let sent = 0;
+let captureGaps = 0;
+let lastEvidenceAt;
 const settlements = new Set();
 let stopped = false;
 let failure;
 const stop = () => { stopped = true; };
 process.once('SIGINT', stop);
 
+async function closeObservationGap(until, at) {
+  if (!observationGapReasons.size) return;
+  await journal.record([{ type: 'capture-gap', from: lastEvidenceAt, until, at,
+    reasons: [...observationGapReasons] }], { durable: true });
+  observationGapReasons.clear();
+  captureGaps++;
+}
+
 try {
   const target = explicitTarget ? { handle, region, processId } : await locateWindowsPracticeTarget();
+  lastEvidenceAt = new Date().toISOString();
   await journal.record([{ type: 'native.start', source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation',
-    at: new Date().toISOString(), ...(automatic ? { practiceMode: exercise ? 'exercise' : 'autonomous' } : {}) }], { durable: true });
+    at: lastEvidenceAt, ...(automatic ? { practiceMode: exercise ? 'exercise' : 'autonomous' } : {}) }], { durable: true });
   live = createPracticeWindowLive({ ...target, observe: createPracticeObservationReader({ readMelds: readPracticeMelds }), exercise,
     recordActionIntent: intent => journal.record([{ type: 'action-intent', at: new Date().toISOString(), intent }], { durable: true }) });
   live.setAutoEnabled(automatic);
@@ -72,8 +85,27 @@ try {
   const observedTurns = new Set();
   let previous = null;
   while (!stopped && performance.now() < end) {
-    const { frame, view, table, river, decision, intent, action, events } = await live.tick();
+    let result;
+    try { result = await live.tick(); }
+    catch (error) {
+      if (automatic || !transientObservationFailures.has(error.message)) throw error;
+      observationGapReasons.add(error.message);
+      await setTimeout(75);
+      continue;
+    }
+    const { frame, view, table, river, decision, intent, action, events } = result;
+    if (!automatic && frame.geometry.foreground !== true) {
+      observationGapReasons.add('window-not-foreground');
+      await setTimeout(75);
+      continue;
+    }
     const availableAt = new Date().toISOString();
+    const observedAt = new Date(performance.timeOrigin + frame.observedAtMs).toISOString();
+    if (observationGapReasons.size) {
+      // The last saved capture is the latest point we can certify before a gap.
+      await closeObservationGap(observedAt, availableAt);
+      previous = null;
+    }
     captured++;
     if (action?.performed) sent++;
     const firstAdvice = decision && !observedTurns.has(table.turnId);
@@ -89,11 +121,12 @@ try {
       await writeFile(join(output, image), data, { flag: 'wx' });
       const board = view.board;
       const savedFrame = { index: frame.frameIndex, observedAtMs: frame.observedAtMs, source: frame.geometry, image,
-        observedAt: new Date(performance.timeOrigin + frame.observedAtMs).toISOString(),
+        observedAt,
         sha256: createHash('sha256').update(data).digest('hex'), board: board ? [board.x, board.y, board.width, board.height] : null };
       await journal.record([{ type: 'frame', at: availableAt, frame: savedFrame, view, river, events, decision, intent },
         ...(action?.intentId ? [{ type: 'action-outcome', at: new Date().toISOString(), action, frame: savedFrame }] : [])],
         { durable: Boolean(action?.intentId) });
+      lastEvidenceAt = observedAt;
       snapshots++;
     }
     if (action?.inputStatus === 'unconfirmed') throw new Error('Windows did not confirm the input transport; automatic input stopped.');
@@ -110,10 +143,13 @@ try {
 } finally {
   process.removeListener('SIGINT', stop);
   live?.close();
-  await journal.record([{ type: 'native.end', at: new Date().toISOString(), failure: failure ?? null }], { durable: true });
+  const finishedAt = new Date().toISOString();
+  await closeObservationGap(finishedAt, finishedAt);
+  await journal.record([{ type: 'native.end', at: finishedAt, failure: failure ?? null }], { durable: true });
   await journal.close();
   const summary = { source: automatic ? 'windows-physical-practice' : 'windows-physical-practice-observation', captured, snapshots, advice, sent,
     completedRounds: settlements.size, ...(exercise ? { exercise: exercise.progress() } : {}),
+    ...(!automatic && { captureGaps }),
     failure: failure ?? null };
   await writeFile(join(output, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify({ ...summary, output }));

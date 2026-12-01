@@ -126,3 +126,58 @@ test('requires real read-only provenance and matching source bytes', async () =>
   premature.first.at = at(250);
   assert.match((await verifyWindowsPracticeAdvice(premature)).errors.join('\n'), /exact legal physical slots/u);
 });
+
+const gap = (begin, end) => ({ type: 'capture-gap', at: at(end), from: at(begin), until: at(end),
+  reasons: ['capture-region-occluded', 'window-not-foreground'] });
+
+test('recovers from a correctly bounded Windows gap wholly before the first discard window', async () => {
+  const input = fixture();
+  const recovered = structuredClone(input.first);
+  const image = 'frames/0.ppm';
+  input.images.set(image, input.images.get(recovered.frame.image));
+  recovered.frame = { ...recovered.frame, index: 0, observedAt: at(80), image };
+  recovered.at = at(80);
+  recovered.decision = null;
+  recovered.events = [];
+  recovered.intent = null;
+  input.windowsRows.splice(1, 0, gap(10, 80), recovered);
+
+  const result = await verifyWindowsPracticeAdvice(input);
+  assert.equal(result.passed, true, JSON.stringify(result.errors));
+  assert.equal(result.captureGaps.length, 1);
+  assert.deepEqual(result.windows.map(window => window.interrupted), [false, false]);
+});
+
+test('rejects a timely decision when its independent discard window intersects a Windows gap', async () => {
+  const input = fixture();
+  input.windowsRows.splice(1, 0, gap(10, 120));
+  const result = await verifyWindowsPracticeAdvice(input);
+  assert.equal(result.passed, false);
+  assert.equal(result.windows[0].interrupted, true);
+  assert.equal(result.windows[0].adviceFrameIndex, null);
+  assert.equal(result.windows[1].adviceFrameIndex, 2);
+  assert.match(result.errors.join('\n'), /overlaps a Windows capture gap/u);
+});
+
+test('an unfinished capture gap is bounded by session end and cannot certify later play', async () => {
+  const input = fixture();
+  input.windowsRows.splice(3, 0, gap(2200, 3800));
+  const result = await verifyWindowsPracticeAdvice(input);
+  assert.equal(result.passed, false);
+  assert.equal(result.windows[0].adviceFrameIndex, 1);
+  assert.equal(result.windows[1].adviceFrameIndex, null);
+  assert.match(result.errors.join('\n'), /overlaps a Windows capture gap/u);
+});
+
+test('rejects an unstated foreground loss and prevents an invalid gap from bypassing the window', async () => {
+  const hidden = fixture();
+  hidden.first.frame.source = { ...hidden.first.frame.source, foreground: false };
+  hidden.first.decision = null;
+  assert.match((await verifyWindowsPracticeAdvice(hidden)).errors.join('\n'), /invalid time, geometry, or provenance/u);
+  const wrongBound = fixture();
+  wrongBound.windowsRows.splice(1, 0, gap(11, 90));
+  assert.match((await verifyWindowsPracticeAdvice(wrongBound)).errors.join('\n'), /invalid recovery gap/u);
+  const unclosed = fixture();
+  unclosed.windowsRows.splice(1, 0, gap(10, 90));
+  assert.match((await verifyWindowsPracticeAdvice(unclosed)).errors.join('\n'), /not closed by recovered frame/u);
+});
