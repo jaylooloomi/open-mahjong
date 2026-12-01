@@ -76,14 +76,24 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
   }
   function readNeighbor(left) {
     const shoulderShows = offsets => offsets.some(offset => columnShows(left + Math.round(offset * scale), rackLight));
+    const right = tileRightEdges(left)[0];
     // A wide glyph can cover one column of a shoulder while both sides of
     // the physical tile remain visible.
     if (!nearby(left).some(x => columnShows(x, rackLime)) || !shoulderShows([4, 5, 6]) ||
-        !shoulderShows([23, 24, 25]) || !tileRightEdges(left).length) return null;
+        !shoulderShows([23, 24, 25]) || right === undefined) return null;
     // The lime glow can cover one dark edge, but the tile's unoccluded face
     // must still give two independently positioned, agreeing matches.
-    const faces = nearby(left).map(x => matchTile(frame, { x, y: top, width, height }))
-      .filter(match => match?.tile && match.error <= 20 && match.margin >= 2.6);
+    const readFaces = (cropWidth, maximumError) => nearby(left)
+      .map(x => matchTile(frame, { x, y: top, width: cropWidth, height }))
+      .filter(match => match?.tile && match.error <= maximumError && match.margin >= 2.6);
+    const nominalFaces = readFaces(width, 20);
+    let faces = nominalFaces;
+    const faceWidth = right - left;
+    if (faces.length < 2 && faceWidth !== width && Math.abs(faceWidth - width) <= Math.max(1, scale)) {
+      // Match a second fit measured up to the detected raster border.
+      faces = readFaces(faceWidth, 14);
+      if (nominalFaces.length && faces.some(match => match.tile !== nominalFaces[0].tile)) return null;
+    }
     if (faces.length < 2 || !faces.every(match => match.tile === faces[0].tile) ||
         faces[0].tile.startsWith('flower-')) return null;
     return { tile: faces[0].tile, bounds: [left, top, Math.round(width), height] };
