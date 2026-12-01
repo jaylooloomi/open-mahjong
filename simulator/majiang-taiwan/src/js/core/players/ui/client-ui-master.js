@@ -47,6 +47,7 @@ class ClientUIMaster {
   reset() {
     if (!this.el) return;
 
+    this.handDealt = false;
     this.el.setAttribute(`class`, `player`);
     this.playerbanks.forEach(b => {
       b.innerHTML = ``;
@@ -173,8 +174,8 @@ class ClientUIMaster {
    * than one game is played consecutively.
    */
   gameWillStart() {
-    if (config.PAUSE_ON_BLUR && this.id === 0) {
-      this.releasePagePause = bindPagePause(window, document, () => this.player.game.pause());
+    if (this.id === 0) {
+      this.releasePagePause = bindPagePause(window, document, () => this.player.game.pause(), () => config.PAUSE_ON_BLUR);
     }
     this.updateTableStatus(null);
     playClip(`start`);
@@ -189,6 +190,7 @@ class ClientUIMaster {
    * tiles, but before the first discard is prompted for.
    */
   handWillStart(redraw, resolve) {
+    this.handDealt = true;
     if (config.BOT_PLAY) return resolve();
     let heading = `準備好了嗎？`;
     if (redraw) heading = `重新打這局？`;
@@ -460,12 +462,13 @@ class ClientUIMaster {
       old.unmark(`latest`);
       old.setTitle(``);
     }
-    if (!t.isLocked()) {
+    const liveDraw = this.handDealt && !t.isLocked();
+    if (liveDraw) {
       t.mark(`latest`);
       t.setTitle(`最新摸牌`);
     }
     this.el.appendChild(t);
-    this.sortTiles();
+    if (!liveDraw) this.sortTiles();
   }
 
   /**

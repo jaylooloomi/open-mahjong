@@ -392,7 +392,7 @@ class Game {
     let discard = this.discard;
     let discardpid = discard ? discard.getFrom() : undefined;
     let currentPlayerId = this.currentPlayerId;
-    this.playDelay = (hand === config.PAUSE_ON_HAND && this.counter === config.PAUSE_ON_PLAY) ? 60 * 60 * 1000 : config.PLAY_INTERVAL;
+    this.playDelayOverride = hand === config.PAUSE_ON_HAND && this.counter === config.PAUSE_ON_PLAY ? 60 * 60 * 1000 : null;
     let player = players[currentPlayerId];
     let claimedWin = null;
     let winningMeld = null;
@@ -531,6 +531,10 @@ class Game {
       player.disable();
       this.play();
     }, config.BOT_PLAY ? config.BOT_PLAY_DELAY : this.playDelay);
+  }
+
+  get playDelay() {
+    return this.playDelayOverride ?? config.PLAY_INTERVAL;
   }
 
   async finishDraw() {

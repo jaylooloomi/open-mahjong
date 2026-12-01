@@ -67,6 +67,7 @@ overlay.classList.add("modal");
 const stored = new Map();
 const location = {
   query: "", navigations: 0,
+  get href() { return `http://localhost/table/${this.query}#play`; },
   get search() { return this.query; },
   set search(value) { this.query = value; this.navigations++; },
   reload() { this.navigations++; },
@@ -83,6 +84,16 @@ Object.assign(globalThis, {
     removeItem: key => stored.delete(key),
   },
   location,
+  history: {
+    state: { table: "practice" },
+    replaceState(state, title, url) {
+      assert.equal(state, this.state);
+      assert.equal(title, "");
+      assert.equal(url.pathname, "/table/");
+      assert.equal(url.hash, "#play");
+      location.query = url.search;
+    },
+  },
   HTMLElement: Element,
   Image: class {},
   customElements: { define() {} },
@@ -221,11 +232,15 @@ test("a watch-mode score panel waits under settings and continues after it retur
   assert.equal(modal.isHidden(), true);
 });
 
-test("actual settings opens at 正常, applies every preset, and saves/reset independent custom delays", async () => {
+test("actual settings opens at 正常, applies every preset, and saves or resets speed without restarting", async () => {
   assert.deepEqual(delays(config), [1200, 1200]);
   assert.equal(config.CLAIM_INTERVAL, 5000);
+  const navigationBefore = location.navigations;
+  const accepted = [];
+  modal.gameplayChoice("準備好了嗎？", [{ label: "開始", value: "start" }], value => accepted.push(value));
+  const prompt = modal.panels.at(-1);
   modal.pickPlaySettings();
-  const form = overlay.querySelector("form");
+  let form = overlay.querySelector("form");
   const groups = form.querySelector(".settings-groups").children;
   assert.deepEqual(groups.map(group => [group.tag, group.dataset.settingsGroup, group.children[0].tag, group.children[0].textContent]), [
     ["fieldset", "game", "legend", "牌局"],
@@ -271,41 +286,69 @@ test("actual settings opens at 正常, applies every preset, and saves/reset ind
   input(watch, "2500");
   assert.equal(select.value, "custom");
   assert.equal(stored.size, 0);
+  assert.equal(form.querySelector(".settings-apply").textContent, "儲存");
   form.querySelector(".settings-apply").click();
+  assert.equal(location.navigations, navigationBefore);
+  assert.deepEqual(modal.panels, [prompt]);
+  assert.equal(document.activeElement, prompt.querySelector("button"));
+  assert.deepEqual(accepted, []);
+  assert.deepEqual(delays(config), [725, 2500]);
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 725, BOT_PLAY_DELAY: 2500 });
   const query = new URLSearchParams(location.search);
   assert.equal(query.get("play_interval"), "725");
   assert.equal(query.get("bot_play_delay"), "2500");
   assert.equal(query.has("computer_speed"), false);
   assert.deepEqual(delays((await import("../src/config.js?speed-case=saved-url")).config), [725, 2500]);
+  modal.pickPlaySettings();
+  form = overlay.querySelector("form");
+  assert.equal(form.querySelector(".computer_speed").value, "custom");
   form.querySelector("#reset").click();
-  assert.equal(select.value, "normal");
-  assert.deepEqual(timing(), ["1200", "1200"]);
+  assert.equal(form.querySelector(".computer_speed").value, "normal");
+  assert.deepEqual([form.querySelector(".play_interval").value, form.querySelector(".bot_play_delay").value], ["1200", "1200"]);
   assert.equal(location.search, `?${query}`);
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 725, BOT_PLAY_DELAY: 2500 });
   form.querySelector(".settings-apply").click();
+  assert.equal(location.navigations, navigationBefore);
+  assert.deepEqual(delays(config), [1200, 1200]);
   assert.equal(location.search, "");
   assert.equal(stored.has("mahjongConfig"), false);
   assert.deepEqual(delays((await import("../src/config.js?speed-case=reset")).config), [1200, 1200]);
+  assert.deepEqual(modal.panels, [prompt]);
+  prompt.querySelector("button").click();
+  assert.deepEqual(accepted, ["start"]);
 });
 
 test("old saved speeds and explicit URL keys retain independent values and open as 自訂", async () => {
   stored.set("mahjongConfig", JSON.stringify({ PLAY_INTERVAL: 1700, bot_play_delay: "3300", unrelated: true }));
   assert.deepEqual(delays((await import("../src/config.js?speed-case=old-saved")).config), [1700, 3300]);
-  location.search = "?play_interval=0&claim_interval=900";
+  location.search = "?PLAY_INTERVAL=0&claim_interval=900&handtag=fixture";
   const loaded = (await import("../src/config.js?speed-case=partial-url")).config;
   assert.deepEqual(delays(loaded), [0, 3300]);
   assert.equal(loaded.CLAIM_INTERVAL, 900);
-  config.set({ PLAY_INTERVAL: 0, BOT_PLAY_DELAY: 3300 });
+  config.set({ PLAY_INTERVAL: 0, BOT_PLAY_DELAY: 3300, CLAIM_INTERVAL: 900 });
   modal.close();
   modal.pickPlaySettings();
-  const form = overlay.querySelector("form");
+  let form = overlay.querySelector("form");
   assert.equal(form.querySelector(".computer_speed").value, "custom");
   assert.equal(form.querySelector(".play_interval").value, "0");
   assert.equal(form.querySelector(".bot_play_delay").value, "3300");
+  const navigationBefore = location.navigations;
+  input(form.querySelector(".computer_speed"), "fast");
+  form.querySelector(".settings-apply").click();
+  assert.equal(location.navigations, navigationBefore);
+  assert.deepEqual(delays(config), [600, 600]);
+  const savedQuery = new URLSearchParams(location.search);
+  assert.equal(savedQuery.has("PLAY_INTERVAL"), false);
+  assert.equal(savedQuery.get("play_interval"), "600");
+  assert.equal(savedQuery.get("claim_interval"), "900");
+  assert.equal(savedQuery.get("handtag"), "fixture");
+  assert.deepEqual(delays((await import("../src/config.js?speed-case=replaced-url")).config), [600, 600]);
+  modal.pickPlaySettings();
+  form = overlay.querySelector("form");
+  const beforeReset = [...stored];
   form.querySelector("#reset").click();
-  assert.equal(location.search, "?play_interval=0&claim_interval=900");
-  assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { PLAY_INTERVAL: 1700, bot_play_delay: "3300", unrelated: true });
+  assert.equal(location.search, `?${savedQuery}`);
+  assert.deepEqual([...stored], beforeReset);
   form.querySelector(".settings-apply").click();
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: true });
 });
@@ -331,12 +374,16 @@ test("the existing 音效 setting reflects the live state, persists only on save
   form.querySelector(".settings-apply").click();
   assert.equal(stored.get("mahjongUseSound"), "false");
   assert.equal(new URLSearchParams(location.search).get("use_sound"), "false");
+  modal.pickPlaySettings();
+  form = overlay.querySelector("form");
+  sound = form.querySelector(".use_sound");
   form.querySelector("#reset").click();
   assert.equal(sound.value, "true");
   assert.equal(config.USE_SOUND, false);
   assert.equal(stored.get("mahjongUseSound"), "false");
   form.querySelector(".settings-apply").click();
   assert.equal(stored.has("mahjongUseSound"), false);
+  assert.equal(config.USE_SOUND, true);
   assert.equal((await import("../src/config.js?speed-case=sound-reset")).config.USE_SOUND, true);
 });
 
@@ -353,7 +400,11 @@ test("applying keeps hidden debug settings and saves observation and advanced co
   input(form.querySelector(".show_open_hands"), "true");
   input(form.querySelector(".debug"), "true");
   input(form.querySelector(".claim_interval"), "900");
+  assert.equal(form.querySelector(".settings-apply").textContent, "儲存並重新開局");
+  assert.match(overlay.querySelector(".settings-intro").textContent, /四家攤牌/);
+  const navigationBefore = location.navigations;
   form.querySelector(".settings-apply").click();
+  assert.equal(location.navigations, navigationBefore + 1);
   const applied = new URLSearchParams(location.search);
   assert.equal(applied.get("wall_hack"), "open_mahjong_win_on_discard");
   assert.equal(applied.get("force_draw"), "true");

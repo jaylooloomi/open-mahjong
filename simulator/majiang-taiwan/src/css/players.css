@@ -86,7 +86,23 @@
 
 .player:nth-child(1) {
   --xp: calc(var(--ph) - var(--w));
+  --draw-slot-width: calc(0.5 * var(--ph) + 3px);
+  --score-gap: 0.6em;
+  justify-content: flex-end;
+  padding-inline-end: var(--sep);
   transform: rotate(var(--p1)) translate(var(--xp), 0);
+}
+
+/* The score takes up its own space after the hand, even when it gets wider. */
+.player:nth-child(1)::after {
+  position: static;
+  flex: none;
+  margin-inline-start: var(--score-gap);
+}
+
+/* Reserve the drawn tile width, its two side borders and the adjacent margin. */
+.player:nth-child(1):not(:has(> game-tile.latest:not([bonus], [locked], [hidden])))::after {
+  margin-inline-start: calc(var(--score-gap) + var(--draw-slot-width));
 }
 
 :root[data-turn-direction="clockwise"] .player:nth-child(2),

@@ -2,6 +2,7 @@ import {
   computerSpeedPresets, config, saveComputerTiming, saveDebugPreference, saveOpenHands, saveSoundPreference, saveTurnDirection,
 } from "../../../config.js";
 import { WallHack } from "../../core/game/wall/wall-hack.js";
+import { applyTableSound } from "../audio.js";
 
 const computerSpeedLabels = {
   extreme: "極快",
@@ -21,17 +22,17 @@ function matchingComputerSpeed(playInterval, botPlayDelay) {
 const settingsGroups = [
   {
     id: "game", title: "牌局", settings: [
-      { key: "turn_direction", label: "打牌輪序", choices: {
+      { key: "turn_direction", label: "打牌輪序", restart: true, choices: {
         counterclockwise: "逆時針（下家在右）",
         clockwise: "順時針（下家在左）",
       } },
-      { key: "play_immediately", label: "直接開始遊戲", choices: toggleLabels },
+      { key: "play_immediately", label: "直接開始遊戲（下次開啟時）", choices: toggleLabels },
       { key: "pause_on_blur", label: "切出視窗時暫停", choices: toggleLabels },
     ],
   },
   {
     id: "display", title: "顯示與聲音", settings: [
-      { key: "show_open_hands", label: "四家攤牌（觀察模式）", choices: toggleLabels },
+      { key: "show_open_hands", label: "四家攤牌（觀察模式）", choices: toggleLabels, restart: true },
       { key: "show_claim_suggestion", label: "標示可吃碰的牌", choices: toggleLabels },
       { key: "show_bot_suggestion", label: "顯示電腦建議", choices: toggleLabels },
       { key: "use_sound", label: "音效", choices: toggleLabels },
@@ -50,18 +51,27 @@ const settingsGroups = [
   {
     id: "advanced", title: "進階", settings: [
       { key: "debug", label: "除錯模式", choices: toggleLabels },
-      { key: "force_draw", label: "模擬上局流局", choices: toggleLabels, debugOnly: true },
+      { key: "force_draw", label: "模擬上局流局（下局生效）", choices: toggleLabels, debugOnly: true },
       { key: "write_game_log", label: "結束後產生記錄檔", choices: toggleLabels, debugOnly: true },
-      { key: "seed", label: "亂數種子", debugOnly: true },
-      { key: "bot_chicken_threshold", label: "電腦快速出牌門檻", debugOnly: true },
-      { key: "wall_hack", label: "指定牌山", debugOnly: true },
+      { key: "seed", label: "亂數種子", debugOnly: true, restart: true },
+      { key: "bot_chicken_threshold", label: "電腦快速出牌門檻（下局生效）", debugOnly: true },
+      { key: "wall_hack", label: "指定牌山", debugOnly: true, restart: true },
     ],
   },
 ];
+const persistentSettings = settingsGroups.flatMap(({ settings }) => settings).filter(({ key }) => key !== "computer_speed");
+const settingsKeys = new Set(["computer_speed", ...persistentSettings.map(({ key }) => key)]);
 
 function restartWith(search) {
   if (globalThis.location.search === search) globalThis.location.reload();
   else globalThis.location.search = search;
+}
+
+function saveSearch(search) {
+  if (globalThis.location.search === search) return;
+  const url = new URL(globalThis.location.href);
+  url.search = search;
+  globalThis.history.replaceState(globalThis.history.state, "", url);
 }
 
 class SettingsModal {
@@ -82,7 +92,6 @@ class SettingsModal {
     const intro = document.createElement("p");
     intro.className = "settings-intro";
     intro.setAttribute("aria-live", "polite");
-    intro.textContent = "儲存設定會結束目前的牌局並重新開始。";
 
     const form = document.createElement("form");
     form.name = "settings";
@@ -112,6 +121,17 @@ class SettingsModal {
     const speed = controls.get("computer_speed");
     const defaults = config.DEFAULT_CONFIG;
     let restoredDefaults = false;
+    const draftValue = key => {
+      const name = key.toUpperCase();
+      const control = controls.get(key);
+      if (!control) return (restoredDefaults ? defaults : config)[name];
+      const value = control.value;
+      if (typeof defaults[name] === "boolean") return value === "true";
+      if (typeof defaults[name] === "number") return value ? Number(value) : config[name];
+      return value;
+    };
+    const changed = ({ key }) => draftValue(key) !== config[key.toUpperCase()];
+    const restartChanges = () => persistentSettings.filter(setting => setting.restart && changed(setting));
     speed.addEventListener("input", () => {
       const delay = computerSpeedPresets[speed.value];
       if (delay === undefined) return;
@@ -124,32 +144,38 @@ class SettingsModal {
 
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const draftValue = key => controls.get(key)?.value ?? String((restoredDefaults ? defaults : config)[key.toUpperCase()]);
+      if (this.modal.panels.at(-1) !== panel) return;
       const savedValue = key => {
         const value = draftValue(key);
-        return restoredDefaults && value === String(defaults[key.toUpperCase()]) ? undefined : value;
-      };
-      const savedToggle = key => {
-        const value = savedValue(key);
-        return value === undefined ? undefined : value === "true";
+        return restoredDefaults && value === defaults[key.toUpperCase()] ? undefined : value;
       };
       saveTurnDirection(savedValue("turn_direction"));
-      saveOpenHands(savedToggle("show_open_hands"));
-      saveSoundPreference(savedToggle("use_sound"));
-      saveDebugPreference(savedToggle("debug"));
+      saveOpenHands(savedValue("show_open_hands"));
+      saveSoundPreference(savedValue("use_sound"));
+      saveDebugPreference(savedValue("debug"));
       saveComputerTiming(savedValue("play_interval"), savedValue("bot_play_delay"));
 
-      const keys = settingsGroups.flatMap(({ settings }) => settings.map(({ key }) => key));
       const params = new URLSearchParams(restoredDefaults ? "" : globalThis.location.search);
       for (const key of [...params.keys()]) {
-        if (keys.includes(key.toLowerCase())) params.delete(key);
+        if (settingsKeys.has(key.toLowerCase())) params.delete(key);
       }
-      for (const key of keys) {
-        if (key === "computer_speed") continue;
+      for (const { key } of persistentSettings) {
         const value = draftValue(key);
-        if (value !== String(defaults[key.toUpperCase()])) params.set(key, value);
+        if (value !== defaults[key.toUpperCase()]) params.set(key, value);
       }
-      restartWith(params.size ? `?${params}` : "");
+      const search = params.size ? `?${params}` : "";
+      if (restartChanges().length) {
+        restartWith(search);
+        return;
+      }
+
+      saveSearch(search);
+      const liveChanges = persistentSettings.filter(changed);
+      config.set(Object.fromEntries(liveChanges
+        .filter(({ key }) => key !== "use_sound")
+        .map(({ key }) => [key.toUpperCase(), draftValue(key)])));
+      applyTableSound(draftValue("use_sound"));
+      this.modal.close();
     });
 
     const actions = document.createElement("div");
@@ -165,7 +191,7 @@ class SettingsModal {
         if (key !== "computer_speed") control.value = String(defaults[key.toUpperCase()]);
       }
       speed.value = matchingComputerSpeed(defaults.PLAY_INTERVAL, defaults.BOT_PLAY_DELAY);
-      intro.textContent = "已填入預設值。你可以繼續修改，或儲存並重新開局。";
+      updateSaveAction();
     });
     const cancel = document.createElement("button");
     cancel.type = "button";
@@ -178,7 +204,16 @@ class SettingsModal {
     apply.type = "submit";
     apply.id = "ok";
     apply.className = "settings-apply";
-    apply.textContent = "儲存並重新開局";
+    const updateSaveAction = () => {
+      const restarting = restartChanges();
+      apply.textContent = restarting.length ? "儲存並重新開局" : "儲存";
+      const notice = restarting.length
+        ? `變更${restarting.map(({ label }) => `「${label}」`).join("、")}會結束目前牌局並重新開局。`
+        : "儲存後繼續目前牌局。出牌速度會從下一次安排出牌起生效。";
+      intro.textContent = (restoredDefaults ? "已填入預設值。" : "") + notice;
+    };
+    for (const control of controls.values()) control.addEventListener("input", updateSaveAction);
+    updateSaveAction();
     actions.append(reset, cancel, apply);
     form.append(groups, actions);
     panel.append(heading, intro, form);
@@ -191,6 +226,7 @@ class SettingsModal {
     row.className = "settings-field";
     const caption = document.createElement("span");
     caption.className = "settings-field-label";
+    caption.id = `game-settings-${key}-label`;
     caption.textContent = label;
 
     if (key === "wall_hack") {
@@ -198,6 +234,7 @@ class SettingsModal {
     }
     const control = document.createElement(choices ? "select" : "input");
     control.className = `settings-control ${key}`;
+    control.setAttribute("aria-labelledby", caption.id);
     control.name = key;
     if (choices) {
       for (const [value, text] of Object.entries(choices)) {

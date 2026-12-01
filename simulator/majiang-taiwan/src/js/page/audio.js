@@ -143,6 +143,19 @@ function clearSoundUrlOverride() {
   globalThis.history.replaceState(globalThis.history.state, "", url);
 }
 
+function applyTableSound(enabled, { preview = false } = {}) {
+  if (config.USE_SOUND === enabled) return;
+  config.USE_SOUND = enabled;
+  playbackGeneration++;
+  awaitingGesture = false;
+  if (!enabled) {
+    for (const playing of activeClips) playing.pause?.();
+    activeClips.clear();
+  }
+  renderSoundControl();
+  if (enabled && preview) playClip("click", 0, "sound-preview");
+}
+
 function bindTableSound(button = document.querySelector("[data-table-sound]")) {
   if (!button) return;
   renderSoundControl = () => {
@@ -159,21 +172,14 @@ function bindTableSound(button = document.querySelector("[data-table-sound]")) {
     playClip("click", 0, "sound-preview");
   };
   button.addEventListener("click", () => {
-    const enabled = config.USE_SOUND = !config.USE_SOUND;
+    const enabled = !config.USE_SOUND;
+    applyTableSound(enabled, { preview: true });
     saveSoundPreference(enabled);
     clearSoundUrlOverride();
     const soundSetting = document.querySelector(".modal .settings .use_sound");
     if (soundSetting && soundSetting.value !== String(enabled)) {
       soundSetting.value = String(enabled);
       soundSetting.dispatchEvent(new Event("input"));
-    }
-    playbackGeneration++;
-    if (enabled) preview();
-    else {
-      awaitingGesture = false;
-      for (const playing of activeClips) playing.pause?.();
-      activeClips.clear();
-      renderSoundControl();
     }
   });
   document.addEventListener("click", event => {
@@ -190,4 +196,4 @@ function playTableCue(action) {
   playClip(voice, undefined, action);
 }
 
-export { bindTableSound, playClip, playTableCue };
+export { applyTableSound, bindTableSound, playClip, playTableCue };

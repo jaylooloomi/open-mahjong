@@ -29,3 +29,27 @@ test('button focus within the page preserves play, real page loss can resume dur
   await cleanup();
   assert.deepEqual([pauses, resumes], [1, 1]);
 });
+
+test('changing the pause preference applies to the next focus event without replacing the game', async () => {
+  const page = new EventTarget();
+  const doc = new EventTarget();
+  let enabled = false, paused = false;
+  doc.hasFocus = () => false;
+  const cleanup = bindPagePause(page, doc, () => {
+    paused = true;
+    return () => { paused = false; };
+  }, () => enabled);
+  const blur = async () => {
+    page.dispatchEvent(new Event('blur'));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await blur();
+  assert.equal(paused, false);
+  enabled = true;
+  await blur();
+  assert.equal(paused, true);
+  enabled = false;
+  await blur();
+  assert.equal(paused, false);
+  await cleanup();
+});
