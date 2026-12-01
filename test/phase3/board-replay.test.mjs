@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildBoardReplayTimeline, buildReplayConcat, requireCompletedWindowsReplay, verifyReplayMedia,
+  buildBoardReplayTimeline, buildReplayConcat, requireCompletedWindowsReplay, verifyReplayMedia, verifyReplayPortrait,
 } from '../../scripts/render-phase3-board-replay.mjs';
 
 const start = Date.parse('2026-12-01T02:36:00.000Z');
@@ -141,4 +141,25 @@ test('verification checks every decoded MP4 presentation time including the held
   assert.throws(() => verifyReplayMedia({ ...probe, frames: [{ best_effort_timestamp: 0 }, { best_effort_timestamp: 624 }] },
     samples, options), /解碼/u);
   assert.throws(() => verifyReplayMedia({ ...probe, format: { duration: '0.624' } }, samples, options), /解碼/u);
+});
+
+test('a portrait frame must contain every distinct physical slot, all seat cards and the latest ordered events', () => {
+  const slots = Array.from({ length: 17 }, (_, index) => 'web-tile-' + (index + 1));
+  const layout = {
+    candidateSlots: [slots.at(-1), ...slots.slice(0, -1)], expectedSlots: slots,
+    seatCards: ['左家', '對家', '右家', '我', '別人怎麼讀我'],
+    eventIds: ['41', '40', '39', '38'], expectedEvents: ['41', '40', '39', '38'],
+    ownWaitsVisible: true, boardVisible: true, boardWidth: 414,
+  };
+  assert.equal(verifyReplayPortrait(layout, 29).candidateSlots.length, 17);
+  for (const change of [
+    { candidateSlots: slots.slice(0, -1) },
+    { candidateSlots: [...slots.slice(0, -1), slots[0]] },
+    { seatCards: ['左家', '對家', '右家', '右家', '別人怎麼讀我'] },
+    { eventIds: ['40', '41', '39', '38'] },
+    { ownWaitsVisible: false },
+    { boardVisible: false },
+  ]) {
+    assert.throws(() => verifyReplayPortrait({ ...layout, ...change }, 29), /影格 29/u);
+  }
 });

@@ -249,6 +249,59 @@ const playbackDocument = `<!doctype html>
   html, body { margin: 0; background: #101915; color: #f6edd9; }
   #replay-source { box-sizing: border-box; min-height: 36px; margin: 0; padding: .5rem 1rem;
     font: 600 16px/1.25 system-ui, sans-serif; border-bottom: 1px solid #53665a; color: #efe4ca; }
+  .replay-portrait #board-display { padding: 11px 14px; line-height: 1.3; }
+  .replay-portrait .display-header { margin-bottom: 8px; }
+  .replay-portrait .display-header h1 { font-size: 25px; }
+  .replay-portrait .display-status { margin-bottom: 8px; padding: 6px 9px; }
+  .replay-portrait .display-layout {
+    grid-template-columns: minmax(0, 2.18fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .replay-portrait .display-board-column, .replay-portrait .display-side { display: contents; }
+  .replay-portrait .display-panel { padding: 8px 9px; }
+  .replay-portrait .display-panel .display-heading { margin-bottom: 5px; }
+  .replay-portrait .display-decision {
+    grid-area: 1 / 1 / 2 / 3;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: 12px;
+  }
+  .replay-portrait .display-decision .display-heading, .replay-portrait .display-decision .display-pills { grid-column: 1 / -1; }
+  .replay-portrait .display-hero { margin: 0 0 4px; }
+  .replay-portrait .display-tile { width: 34px; height: 40px; font-size: 13px; }
+  .replay-portrait .display-choice { font-size: 19px; }
+  .replay-portrait .display-reason { align-self: center; padding-block: 0 4px; }
+  .replay-portrait .display-preview { grid-area: 2 / 1 / 3 / 2; }
+  .replay-portrait .display-our-waits { grid-area: 3 / 1 / 4 / 2; }
+  .replay-portrait .display-analysis { grid-area: 2 / 2 / 4 / 3; }
+  .replay-portrait .display-analysis .display-heading { gap: 5px; }
+  .replay-portrait .display-seats { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .replay-portrait .display-seat { padding: 4px 6px; }
+  .replay-portrait .display-seat h3 { display: inline; }
+  .replay-portrait .display-seat > small { display: none; }
+  .replay-portrait .display-seat .replay-seat-summary { display: inline; margin-left: 4px; }
+  .replay-portrait .display-seat .replay-seat-public { display: block; font-size: 11px; }
+  .replay-portrait .display-seat .display-waits { margin-top: 1px; }
+  .replay-portrait .display-seat .display-waits li:nth-child(n+3) { display: none; }
+  .replay-portrait .display-comparison { grid-area: 4 / 1 / 5 / 3; }
+  .replay-portrait .display-comparison > .display-table-wrap { display: none; }
+  .replay-candidates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+  .replay-candidate-labels, .replay-candidate-values { display: grid; gap: 3px;
+    grid-template-columns: minmax(45px, 1.25fr) minmax(24px, .55fr) minmax(24px, .65fr)
+      minmax(39px, 1fr) minmax(65px, 1.5fr); align-items: baseline; text-align: center; }
+  .replay-candidate-labels { padding: 3px 4px; color: var(--muted); font-size: 12px; }
+  .replay-candidate-row { border-top: 1px solid var(--line); padding: 3px 4px; }
+  .replay-candidate-row[data-recommended="true"] { background: var(--selected); color: var(--accent); }
+  .replay-candidate-values { font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .replay-candidate-values span:first-child { font-weight: 700; }
+  .replay-candidate-reason { margin-top: 1px; font-size: 12px; color: var(--muted);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .replay-candidate-empty { grid-column: 1 / -1; color: var(--muted); }
+  .replay-portrait .display-stream { grid-area: 5 / 1 / 6 / 3; }
+  .replay-portrait .display-events { max-height: none; overflow: visible; padding-right: 0; }
+  .replay-portrait .display-events li { padding-block: 3px; }
+  .replay-portrait .display-events li:nth-child(n+5) { display: none; }
+  .replay-portrait .display-events li small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>
 <p id="replay-source"></p>
 <main id="board-display"></main>
@@ -256,15 +309,97 @@ const playbackDocument = `<!doctype html>
   import { mountBoardDisplay } from '/board-display.mjs';
   const root = document.querySelector('#board-display');
   const display = mountBoardDisplay(root, { readOnly: true });
+  const compact = matchMedia('(min-width: 560px) and (max-width: 760px) and (min-height: 1200px)').matches;
+  document.documentElement.classList.toggle('replay-portrait', compact);
+  const comparison = root.querySelector('.display-comparison');
+  const seatCards = () => [...root.querySelectorAll('.display-seat')];
+  let candidateGrid;
+  if (compact) {
+    candidateGrid = document.createElement('div');
+    candidateGrid.className = 'replay-candidates';
+    comparison.append(candidateGrid);
+  }
+  const element = (tag, text, name) => {
+    const node = document.createElement(tag);
+    node.textContent = text ?? '';
+    if (name) node.className = name;
+    return node;
+  };
+  function compactCandidates(model) {
+    const raw = [...comparison.querySelectorAll('tbody tr[data-slot-id]')];
+    const candidates = new Map((model.decision?.candidates ?? []).map(candidate => [String(candidate.slotId), candidate]));
+    const labels = [...comparison.querySelectorAll('thead th')].slice(0, 5).map(cell => cell.textContent);
+    const halfway = Math.ceil(raw.length / 2);
+    const columns = [raw.slice(0, halfway), raw.slice(halfway)].filter(rows => rows.length).map(rows => {
+      const column = element('div');
+      const heading = element('div', '', 'replay-candidate-labels');
+      heading.append(...labels.map(label => element('span', label)));
+      column.append(heading);
+      for (const original of rows) {
+        const row = element('div', '', 'replay-candidate-row');
+        row.dataset.slotId = original.dataset.slotId;
+        row.dataset.recommended = original.dataset.recommended;
+        const values = element('div', '', 'replay-candidate-values');
+        values.append(...[...original.cells].slice(0, 5).map(cell => element('span', cell.textContent.trim())));
+        const reason = candidates.get(row.dataset.slotId)?.reasons?.find(text => typeof text === 'string' && text.trim());
+        row.append(values, element('div', reason || original.cells[5]?.textContent, 'replay-candidate-reason'));
+        column.append(row);
+      }
+      return column;
+    });
+    candidateGrid.replaceChildren(...(columns.length ? columns : [
+      element('div', comparison.querySelector('tbody td')?.textContent ?? '候選牌位未知', 'replay-candidate-empty'),
+    ]));
+  }
+  function compactSeats(model) {
+    const names = new Map([['我', 'bottom'], ['左家', 'left'], ['對家', 'top'], ['右家', 'right']]);
+    const byPosition = new Map((Array.isArray(model.seats) ? model.seats : []).map(seat => [seat.position, seat]));
+    for (const card of seatCards()) {
+      const summary = card.querySelector('small');
+      const groups = card.querySelectorAll('.display-waits li').length;
+      const count = groups ? '候選 ' + groups + ' 組' : summary?.textContent;
+      card.querySelector('h3').after(element('small', count, 'replay-seat-summary'));
+      const seat = byPosition.get(names.get(card.querySelector('h3').textContent));
+      if (!card.classList.contains('display-public')) {
+        const parts = [Array.isArray(seat?.melds) ? '副露 ' + seat.melds.length : '副露未知',
+          Number.isSafeInteger(seat?.discardCount) ? '捨牌 ' + seat.discardCount : '捨牌未知'];
+        summary.after(element('small', parts.join(' · '), 'replay-seat-public'));
+      }
+    }
+  }
+  function inView(node) {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 &&
+      rect.right <= innerWidth + 0.5 && rect.bottom <= innerHeight + 0.5;
+  }
   window.renderRecordedState = async ({ model, imageUrl, sourceLabel }) => {
     document.querySelector('#replay-source').textContent = sourceLabel;
     display.render(model, imageUrl);
+    if (compact) {
+      compactCandidates(model);
+      compactSeats(model);
+    }
     const image = root.querySelector('[data-board-image]');
     if (imageUrl) {
       if (!image || image.getAttribute('src') !== imageUrl) throw new Error('原始影格未顯示在回放中。');
       await image.decode();
     }
     await document.fonts.ready;
+    if (!compact) return null;
+    const rows = [...candidateGrid.querySelectorAll('.replay-candidate-row')];
+    const stream = (model.events ?? []).filter(Boolean).slice().sort((a, b) =>
+      (Number.isFinite(b.timeMs) ? b.timeMs : -1) - (Number.isFinite(a.timeMs) ? a.timeMs : -1));
+    const preview = root.querySelector('.display-preview');
+    const eventIds = [...root.querySelectorAll('.display-events li[data-event-id]')]
+      .filter(inView).map(item => item.dataset.eventId);
+    return {
+      candidateSlots: rows.filter(inView).map(row => row.dataset.slotId),
+      expectedSlots: model.decision?.candidates?.map(candidate => String(candidate.slotId)) ?? [],
+      seatCards: seatCards().filter(inView).map(card => card.querySelector('h3').textContent),
+      eventIds, expectedEvents: stream.slice(0, 4).map(event => String(event.id)),
+      ownWaitsVisible: inView(root.querySelector('.display-our-waits')),
+      boardVisible: inView(preview), boardWidth: preview.getBoundingClientRect().width,
+    };
   };
 </script>`;
 
@@ -280,7 +415,19 @@ function noteFor(sample) {
   return parts.join(' · ');
 }
 
-async function renderReplayImages({ timeline, runDirectory, screenDirectory, renderer, width, height }) {
+export function verifyReplayPortrait(layout, frameIndex) {
+  const { candidateSlots, expectedSlots, seatCards, eventIds, expectedEvents, ownWaitsVisible, boardVisible, boardWidth } = layout;
+  const seatLabels = ['左家', '對家', '右家', '我', '別人怎麼讀我'];
+  check(candidateSlots.length === expectedSlots.length && new Set(candidateSlots).size === candidateSlots.length &&
+    expectedSlots.every(slot => candidateSlots.includes(slot)) &&
+    seatCards.length === seatLabels.length && seatLabels.every(label => seatCards.includes(label)) &&
+    eventIds.length === expectedEvents.length && eventIds.every((id, index) => id === expectedEvents[index]) &&
+    ownWaitsVisible && boardVisible,
+  `回放畫面裁切了候選牌、四家資料、聽張或最新事件（影格 ${frameIndex ?? '未知'}）。`);
+  return { candidateSlots, seatCards, eventIds, ownWaitsVisible, boardWidth };
+}
+
+export async function renderReplayImages({ timeline, runDirectory, screenDirectory, renderer, width, height }) {
   const { chromium } = loadRenderPackage('playwright', process.env.OPEN_MAHJONG_PLAYWRIGHT);
   const { PNG } = loadRenderPackage('pngjs', process.env.OPEN_MAHJONG_PNGJS);
   const installedChrome = join(process.env.ProgramFiles ?? 'C:/Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe');
@@ -312,9 +459,10 @@ async function renderReplayImages({ timeline, runDirectory, screenDirectory, ren
       }
       const visibleImage = sample.capture ? image : null;
       const model = modelToRender(sample, visibleImage);
-      await page.evaluate(properties => window.renderRecordedState(properties), {
+      const layout = await page.evaluate(properties => window.renderRecordedState(properties), {
         model, imageUrl: visibleImage?.url ?? '', sourceLabel: noteFor(sample),
       });
+      if (layout) sample.portrait = verifyReplayPortrait(layout, sample.capture?.frame.index);
       const filename = `state-${String(screenshots.length).padStart(6, '0')}.png`;
       await page.screenshot({ path: join(screenDirectory, filename), animations: 'disabled', caret: 'hide' });
       screenshots.push(filename);
@@ -433,11 +581,17 @@ export async function renderPhase3BoardReplay({
   await writeFile(join(destination, 'timeline.ffconcat'), buildReplayConcat(timeline.samples, screenshots, finalHoldMs), { flag: 'wx' });
   const media = await encodeReplay(destination, timeline, width, height, finalHoldMs);
   const renderedRecords = new Set(timeline.samples.filter(sample => sample.status === 'display').map(sample => sample.recordIndex));
+  const portraits = timeline.samples.flatMap(sample => sample.portrait ? [sample.portrait] : []);
   const report = {
     version: 1, source: 'windows-physical-practice-composited-replay', runDirectory,
     reportBasis: 'Actual saved capture pixels with recorded display models at their logged availability.',
     frameJournalSha256: sha256(rawFrames), displayJournalSha256: sha256(rawDisplay), summarySha256: sha256(summaryBytes),
-    media, nativeSummary, sourceImages: timeline.captures.length, displayRecords: timeline.displays.length,
+    media,
+    ...(portraits.length && { portrait: {
+      checkedFrames: portraits.length, maximumVisibleCandidates: Math.max(...portraits.map(frame => frame.candidateSlots.length)),
+      seatCards: portraits[0].seatCards, latestEventsPerFrame: Math.max(...portraits.map(frame => frame.eventIds.length)),
+    } }),
+    nativeSummary, sourceImages: timeline.captures.length, displayRecords: timeline.displays.length,
     renderedDisplayRecords: renderedRecords.size, displayClockOffsetMs: timeline.sourceOffset,
     sourceGapCount: timeline.gaps.length, gaps: timeline.gaps,
     settlements: settlements.map(({ capture, event }) => ({
@@ -449,6 +603,7 @@ export async function renderPhase3BoardReplay({
       videoPtsMs: sample.videoPtsMs, sourceTimeMs: sample.time, capture: sample.capture?.frame.index ?? null,
       sourceImage: sample.capture?.frame.image ?? null, sourceSha256: sample.capture?.frame.sha256 ?? null,
       renderedImage: 'composited/' + screenshots[index],
+      ...(sample.portrait && { portrait: sample.portrait }),
       displayRecord: sample.recordIndex === null ? null : sample.recordIndex + 1,
       displayAvailableAt: sample.model?.availableAt ?? null, status: sample.status,
       ...(sample.originalCapture && !sample.capture && { maskedCapture: sample.originalCapture.frame.index }),
