@@ -242,8 +242,13 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
   };
   const comparable = model => [model.roundId, model.turnId, model.decision?.recommendedSlotId,
     model.decision?.recommendations, model.decision?.candidates, model.seats, model.publicView];
-  const visible = model => model.overlay?.visible === true && model.overlay.frameIndex === model.frameIndex &&
+  const freshlyPresented = model => model.overlay?.visible === true && model.overlay.frameIndex === model.frameIndex &&
     model.overlay.presentation?.length > 0;
+  const visible = model => freshlyPresented(model) || (model.overlay?.visible === true &&
+    model.overlay.retainedInFrameIndex === model.frameIndex && frames.get(model.frameIndex)?.overlayVisible === true &&
+    models.some(prior => prior.frameIndex === model.overlay.frameIndex && freshlyPresented(prior) &&
+      prior.geometryVersion === model.geometryVersion && prior.turnId === model.turnId &&
+      isDeepStrictEqual(prior.overlay.presentation, model.overlay.presentation)));
   const modes = records.map((record, index) => record.trigger === 'mode' ? index : null).filter(index => index !== null);
   const found = modes.flatMap((modeIndex, index) => {
     const side = models[modeIndex];
@@ -254,7 +259,7 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
     if (!before || side.mode !== 'side' || side.overlay?.visible !== false || !checked(side) ||
       back?.mode !== 'attached' || !checked(back)) return [];
     const restored = models.slice(backIndex, modes[index + 2]).find(model => model.mode === 'attached' &&
-      model.turnId === before.turnId && model.frameIndex > back.frameIndex && visible(model) && checked(model));
+      model.turnId === before.turnId && model.frameIndex > back.frameIndex && freshlyPresented(model) && checked(model));
     const keepsEventIds = model => (before.events ?? []).every(event => model.events?.some(item => item.id === event.id));
     if (![side, back, restored].every(model => model?.decision && keepsEventIds(model) &&
       isDeepStrictEqual(comparable(before), comparable(model)))) return [];

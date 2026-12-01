@@ -60,7 +60,8 @@ export function createPracticeDisplayOverlay({ now = () => performance.now() } =
       const cutoff = pick ? phaseTwoAdviceDeadline(table) : frame.observedAtMs + 850;
       if (cutoff === null || now() >= cutoff) return hide(source, 'overlay-expired');
       const signature = JSON.stringify([table.roundId, table.turnId, frame.geometry.version, marks]);
-      if (shown?.visible && signature === previousSignature && frame.overlayVisible === true) return shown;
+      if (shown?.visible && signature === previousSignature && frame.overlayVisible === true)
+        return { ...shown, retainedInFrameIndex: frame.frameIndex };
       const epoch = generation;
       pending = true;
       let result;

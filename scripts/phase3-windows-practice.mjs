@@ -186,6 +186,7 @@ try {
       await writeFile(join(output, image), data, { flag: 'wx' });
       const board = view.board;
       const savedFrame = { index: frame.frameIndex, observedAtMs: frame.observedAtMs, source: frame.geometry, image,
+        ...(boardDisplay && { overlayVisible: frame.overlayVisible === true }),
         observedAt,
         sha256: createHash('sha256').update(data).digest('hex'), board: board ? [board.x, board.y, board.width, board.height] : null };
       await journal.record([{ type: 'frame', at: availableAt, frame: savedFrame, view, river, events, decision, intent,
