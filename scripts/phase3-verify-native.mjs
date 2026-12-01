@@ -25,6 +25,7 @@ const safeRefusals = new Set([
   'window-client-unavailable', 'capture-region-reselection-required',
 ]);
 const browserClickLagMs = 600;
+const adviceLimitMs = 5000;
 const effectLagMs = 5000;
 const cursorMaximumGapMs = 500;
 const coordinateTolerance = 2.5;
@@ -246,6 +247,14 @@ function sameFrameAdvice(entry, click, preceding, expectedRoundId) {
   return [...expected].every(([id, tile]) => visual.get(id)?.tile === tile && rectangle(visual.get(id).bounds) &&
     presented.get(id)?.tile === tile && presented.get(id).legal === 'valid' &&
     Array.isArray(presented.get(id).reasons) && presented.get(id).reasons.some(nonempty));
+}
+
+function measureAdviceLatency(entry, click, preceding) {
+  const opened = preceding.find(row => row.type === 'ui.state' && sameTurn(row, click) &&
+    row.details.wait === 'your-discard' && row.details.discardable > 0);
+  const decidedAt = atMs(entry.frame.observedAt) + entry.capture.decision.computedAtMs - entry.frame.observedAtMs;
+  const latency = Math.ceil(decidedAt - atMs(opened?.at));
+  return Number.isFinite(latency) && latency >= 0 && latency <= adviceLimitMs ? latency : null;
 }
 
 function chowClaimForLabel(label, face) {
@@ -549,13 +558,17 @@ export function verifyNativePractice({ tableRows, nativeRows, cursorSamples, ima
       continue;
     }
     const intent = entry.intent;
+    let adviceLatencyMs = null;
     if (strictRounds && !intent.control) {
-      if (sameFrameAdvice(entry, click, preceding, nativeRoundIds.get(click.round))) verifiedDiscards.add(intent.intentId);
-      else errors.push(`Native step ${stepId}: discard lacks complete, fresh, eligible advice for the independent legal slots.`);
+      if (sameFrameAdvice(entry, click, preceding, nativeRoundIds.get(click.round))) {
+        adviceLatencyMs = measureAdviceLatency(entry, click, preceding);
+        if (adviceLatencyMs === null) errors.push(`Native step ${stepId}: complete advice did not arrive within five seconds of the legal window.`);
+        else verifiedDiscards.add(intent.intentId);
+      } else errors.push(`Native step ${stepId}: discard lacks complete, fresh, eligible advice for the independent legal slots.`);
     }
     proofs.push({ stepId, intentId: intent.intentId, kind: intent.control ?? 'discard', tile: intent.tile ?? null,
       round: click.round, turn: click.turn, frameIndex: entry.frame.index, clickSeq: click.seq, effectSeq: effect.seq,
-      effectType: effect.type });
+      effectType: effect.type, ...(adviceLatencyMs !== null && { adviceLatencyMs }) });
     cursorWindows.push({ stepId, from: entry.started, until: Math.max(atMs(click.at), entry.finished) });
   }
   for (const click of clicks) if (!counted.has(click.seq)) errors.push(`Table row ${click.seq}: input has no matching Windows action.`);

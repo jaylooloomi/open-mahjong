@@ -68,6 +68,8 @@ function fixture({ draw = false, nextRound = true } = {}) {
       const slot = `web-tile-${details.slot + 1}`;
       const alternate = `web-tile-${details.slot + 2}`;
       const timeMs = timestamp - wallTime;
+      frame.observedAt = iso(timestamp);
+      frame.observedAtMs = timeMs;
       events.push({ type: 'table', roundId, turnId, source: { frameIndex, timeMs }, availableAtMs: timeMs + 1,
         state: { observation: 'table' }, turn: { activeSeat: 'bottom', canDiscard: true, deadlineAtMs: timeMs + 5000,
           candidateSlots: [{ id: slot, tile: identity.tile, bounds }, { id: alternate, tile: '8m', bounds: [12, 12, 6, 8] }] } });
@@ -330,6 +332,12 @@ test('requires complete same-frame decisions and a hash-backed visible result wi
   assert.equal(single.passed, true, JSON.stringify(single.errors));
   assert.deepEqual(single.settlements.map(row => row.roundId), ['round-1']);
   assert.deepEqual(single.transitions, []);
+  assert.equal(single.steps.find(step => step.kind === 'discard').adviceLatencyMs, 1004);
+
+  const late = scenario();
+  const lateDecision = findDecision(late);
+  lateDecision.frame.observedAt = iso(Date.parse(lateDecision.frame.observedAt) + 5000);
+  assert.match(verifyNativePractice(late).errors.join('\n'), /within five seconds/u);
 
   const omitted = scenario();
   findDecision(omitted).decision.candidates.pop();
