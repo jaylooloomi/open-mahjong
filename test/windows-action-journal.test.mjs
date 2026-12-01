@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -41,12 +42,13 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(t, { recordActionIntent, errors = [], practiceControls = false, foreground = true } = {}) {
+function setup(t, { recordActionIntent, errors = [], practiceControls = false, foreground = true, pixels = rgb,
+  finishClick = () => ({ x: -77, y: 106, tickMs: 9050 }) } = {}) {
   let time = 2000;
   const sent = [];
   const worker = {
     async request(command) {
-      if (command.op === 'capture') return { tickMs: 9000, rgb: rgb.toString('base64'), geometry: {
+      if (command.op === 'capture') return { tickMs: 9000, rgb: pixels.toString('base64'), geometry: {
         processId: 11, version: 'geometry-1', foreground, width: region.width, height: region.height,
         left: -80, top: 100,
       } };
@@ -54,7 +56,7 @@ function setup(t, { recordActionIntent, errors = [], practiceControls = false, f
       sent.push(command);
       const error = errors.shift();
       if (error) throw new Error(error);
-      return { x: -77, y: 106, tickMs: 9050 };
+      return finishClick(command);
     },
     close() {},
   };
@@ -280,4 +282,95 @@ test('disarming a pending practice control stops the native click before input',
   assert.deepEqual(await clicking,
     { performed: false, reason: 'cancelled', intentId: intent.intentId, inputStatus: 'refused' });
   assert.deepEqual(sent, []);
+});
+
+const orderedGuardRegions = [[0, 0, 10, 2], [2, 5, 3, 3]];
+const guardKind = 'practice-discard-rectangles';
+const pattern = Buffer.from(rgb.map((_, index) => index % 251));
+const expectedGuardDigest = createHash('sha256').update(pattern.subarray(0, 60))
+  .update(pattern.subarray(156, 165)).update(pattern.subarray(186, 195)).update(pattern.subarray(216, 225)).digest('base64');
+
+test('practice-only discard guards hash ordered immutable RGB ranges and keep the full image digest', async t => {
+  let saved;
+  const { source, sent } = setup(t, { practiceControls: true, pixels: pattern,
+    recordActionIntent(intent) {
+      saved = structuredClone(intent);
+      intent.pixelGuard.regions[0][0] = 20;
+    },
+    finishClick: command => ({ x: -77, y: 106, tickMs: 9050,
+      pixelGuardRgbSha256Base64: command.pixelGuard.rgbSha256Base64 }) });
+  const frame = await source.capture();
+  frame.data.fill(0);
+  const result = await source.click(frame, { ...clickEvidence, stepId: 'discard', guardRegions: orderedGuardRegions });
+  assert.equal(result.inputStatus, 'sent');
+  assert.equal(result.pixelGuardRgbSha256Base64, expectedGuardDigest);
+  assert.equal(saved.rgbSha256Base64, createHash('sha256').update(pattern).digest('base64'));
+  assert.equal(saved.rgbSha256Base64, sent[0].digest);
+  assert.deepEqual(saved.pixelGuard, { kind: guardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest });
+  assert.deepEqual(saved.pixelGuard, sent[0].pixelGuard);
+});
+
+test('guard rectangles may not be supplied by legacy calls, controls, or a crop missing the target point', async t => {
+  const legacy = setup(t);
+  const ordinary = await legacy.source.capture();
+  assert.deepEqual(await legacy.source.click(ordinary, { ...clickEvidence, stepId: 'fake', guardRegions: orderedGuardRegions }),
+    { performed: false, reason: 'invalid-click-pixel-guard' });
+  assert.deepEqual(legacy.sent, []);
+  const practice = setup(t, { practiceControls: true });
+  const frame = await practice.source.capture();
+  assert.equal((await practice.source.clickControl(frame, { ...controlEvidence, guardRegions: orderedGuardRegions })).reason,
+    'invalid-click-pixel-guard');
+  for (const guardRegions of [[], [[0, 0, 10, 1]], [[-1, 0, 10, 12]], [[0, 0, 11, 12]],
+    [[0, 0, 10, 12], [2, 4, 1, 1]], Array.from({ length: 49 }, () => [3, 6, 1, 1])]) {
+    assert.equal((await practice.source.click(frame, { ...clickEvidence, stepId: 'discard', guardRegions })).reason,
+      'invalid-click-pixel-guard');
+  }
+  assert.deepEqual(practice.sent, []);
+});
+
+test('a guarded discard with a missing final worker receipt is unconfirmed, not eligible for a retry', async t => {
+  const { source, sent } = setup(t, { practiceControls: true, errors: ['click-frame-pixels-changed'] });
+  const action = { ...clickEvidence, stepId: 'discard', guardRegions: orderedGuardRegions };
+  const initial = await source.capture();
+  assert.equal((await source.click(initial, action)).inputStatus, 'refused');
+  assert.equal((await source.click(await source.capture(), action)).inputStatus, 'unconfirmed');
+  assert.equal((await source.click(await source.capture(), action)).reason, 'already-clicked');
+  assert.equal(sent.length, 2);
+});
+
+test('the actual PowerShell region verifier rejects target changes and ignores unguarded decoration', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const powershell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const program = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $tokens = $null
+    $issues = $null
+    $path = Join-Path (Get-Location) 'src/phase2/windows-source-worker.ps1'
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$issues)
+    if ($issues) { throw ($issues | Out-String) }
+    $definition = $ast.Find({ param($node); $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-ClickRegionDigest' }, $true)
+    . ([scriptblock]::Create($definition.Extent.Text))
+    $data = ConvertFrom-Json -InputObject ([Console]::ReadLine())
+    $pixels = [Convert]::FromBase64String($data.rgb)
+    $atFirst = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
+    $pixels[64] = 250
+    $outside = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
+    $pixels[189] = 100
+    $target = Get-ClickRegionDigest $pixels 10 12 $data.guard 3 6
+    $errorName = try { Get-ClickRegionDigest $pixels 10 12 $data.guard 0 10 } catch { $_.Exception.Message }
+    @{ atFirst = $atFirst; outside = $outside; target = $target; invalid = $errorName } | ConvertTo-Json -Compress
+  `;
+  const proc = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', program], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', windowsHide: true, timeout: 10000,
+    input: JSON.stringify({ rgb: pattern.toString('base64'),
+      guard: { kind: guardKind, regions: orderedGuardRegions, rgbSha256Base64: expectedGuardDigest } }),
+  });
+  assert.equal(proc.status, 0, proc.stderr);
+  const result = JSON.parse(proc.stdout);
+  assert.equal(result.atFirst, expectedGuardDigest);
+  assert.equal(result.outside, expectedGuardDigest);
+  assert.notEqual(result.target, expectedGuardDigest);
+  assert.equal(result.invalid, 'invalid-click-pixel-guard');
 });

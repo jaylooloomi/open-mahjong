@@ -20,12 +20,45 @@ function clickResult(result, intentId, inputStatus, stepScoped) {
 function frameDigest(selection) {
   return selection.digest ??= createHash('sha256').update(selection.pixels).digest('base64');
 }
+function guardRegionsAt(boxes, frame, targetX, targetY) {
+  if (!Array.isArray(boxes) || boxes.length < 1 || boxes.length > 48) return null;
+  let checkedArea = 0;
+  let targetCovered = false;
+  const result = [];
+  for (const box of boxes) {
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(validInteger)) return null;
+    const [x, y, width, height] = box;
+    if (!width || !height || x + width > frame.width || y + height > frame.height) return null;
+    checkedArea += width * height;
+    if (checkedArea > frame.width * frame.height) return null;
+    targetCovered ||= targetX >= x && targetX < x + width && targetY >= y && targetY < y + height;
+    result.push([x, y, width, height]);
+  }
+  return targetCovered ? result : null;
+}
+
+function regionDigest(pixels, frameWidth, regions) {
+  const hash = createHash('sha256');
+  for (const [x, y, width, height] of regions) {
+    if (width === frameWidth) {
+      const offset = y * frameWidth * 3;
+      hash.update(pixels.subarray(offset, offset + height * frameWidth * 3));
+      continue;
+    }
+    for (let row = y; row < y + height; row++) {
+      const offset = (row * frameWidth + x) * 3;
+      hash.update(pixels.subarray(offset, offset + width * 3));
+    }
+  }
+  return hash.digest('base64');
+}
 const refusedBeforeInput = new Set([
   'click-deadline-passed', 'click-frame-pixels-changed', 'click-target-not-current', 'mouse-button-in-use',
   'capture-region-occluded', 'capture-region-not-on-one-monitor', 'window-hidden-or-minimized', 'window-identity-changed',
   'overlay-hide-not-presented', 'overlay-still-visible', 'overlay-pixels-still-present',
   'capture-monitor-scale-unavailable', 'virtual-desktop-unavailable', 'window-client-unavailable', windowsRegionReselectionRequired,
   'window-click-target-unavailable', 'window-click-not-delivered',
+  'invalid-click-pixel-guard',
 ]);
 
 export function isWindowsWindowHandle(value) {
@@ -151,7 +184,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
   }
 
   async function clickAt(frame, controlClick, {
-    runId, matchId, roundId, turnId, stepId, bounds, tile, control, deadlineAtMs,
+    runId, matchId, roundId, turnId, stepId, bounds, tile, control, deadlineAtMs, guardRegions,
     clickMode: suppliedClickMode,
   } = {}) {
     if (requiresReselection) return unavailable(windowsRegionReselectionRequired);
@@ -171,6 +204,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     const [x, y, w, h] = bounds;
     if (w === 0 || h === 0 || x + w > frame.width || y + h > frame.height)
       return unavailable(controlClick ? 'invalid-control-bounds' : 'invalid-tile-bounds');
+    const targetX = x + Math.floor(w / 2);
+    const targetY = y + Math.floor(h / 2);
+    const regions = guardRegions === undefined ? null : guardRegionsAt(guardRegions, frame, targetX, targetY);
+    if (guardRegions !== undefined && (controlClick || !stepScoped || !regions))
+      return unavailable('invalid-click-pixel-guard');
     const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
     if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
     const key = JSON.stringify(evidenceIds);
@@ -190,12 +228,15 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     const actionEvidence = { runId, matchId, roundId, turnId, ...windowMode,
       ...(stepScoped && { stepId }), ...(controlClick ? { control } : { tile }) };
     try {
+      const pixelGuard = regions ? { kind: 'practice-discard-rectangles', regions,
+        rgbSha256Base64: regionDigest(selection.pixels, frame.width, regions) } : null;
       const command = {
         op: 'click', handle, region: rectangle, processId, version: frame.geometry.version,
         ...windowMode,
-        x: x + Math.floor(w / 2), y: y + Math.floor(h / 2),
+        x: targetX, y: targetY,
         digest: frameDigest(selection),
         until: selection.tickMs + Math.floor(cutoff - frame.observedAtMs),
+        ...(pixelGuard && { pixelGuard }),
       };
       if (recordActionIntent) {
         const correlation = randomUUID();
@@ -208,6 +249,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
             screenPoint: Number.isSafeInteger(left) && Number.isSafeInteger(top)
               ? { x: left + command.x, y: top + command.y } : null,
             rgbSha256Base64: command.digest, untilTickMs: command.until,
+            ...(pixelGuard && { pixelGuard: { ...pixelGuard, regions: regions.map(box => [...box]) } }),
           });
         } catch {
           usedActions.delete(key);
@@ -222,8 +264,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         }
       }
       const result = await request(command);
+      if (pixelGuard && result.pixelGuardRgbSha256Base64 !== pixelGuard.rgbSha256Base64)
+        throw new Error('window-click-unconfirmed');
       return clickResult({ performed: true, ...actionEvidence, frameIndex: frame.frameIndex,
-        geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs },
+        geometryVersion: frame.geometry.version, screenPoint: { x: result.x, y: result.y }, tickMs: result.tickMs,
+        ...(pixelGuard && { pixelGuardRgbSha256Base64: result.pixelGuardRgbSha256Base64 }) },
       intentId, 'sent', stepScoped);
     } catch (error) {
       // A new frame is required after a known refusal. Uncertain input still consumes the action.
