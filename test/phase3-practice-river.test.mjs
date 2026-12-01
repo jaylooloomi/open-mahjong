@@ -34,6 +34,20 @@ test('a 43-tile river follows the simulator flex layout with 21, 20 and 2 cards'
   assert.deepEqual(read.settled, Array(43).fill('2m'));
 });
 
+test('a clear upper edge three pixels above its final row keeps an arriving tail out of settled crops', () => {
+  const row = practiceRiverSlots(board, 8);
+  const tail = row.at(-1);
+  const match = (_frame, bounds) => Math.abs(bounds.x - tail.x) < 2 ? { tile: 'W' } : { tile: 'E' };
+  function readWithOffset(offset) {
+    const frame = { ...board, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
+    row.slice(0, -1).forEach(slot => tile(frame, slot));
+    tile(frame, { ...tail, y: tail.y + offset }, [248, 246, 240]);
+    return readPracticeRiver(frame, board, match);
+  }
+  assert.equal(readWithOffset(-3).settled, null);
+  assert.deepEqual(readWithOffset(0).settled, [...Array(7).fill('E'), 'W']);
+});
+
 test('reads the white-dragon top join and both rails while a call plaque covers its lower art', () => {
   const frame = { ...board, rgb: Buffer.alloc(board.width * board.height * 3, 60) };
   const bounds = practiceRiverSlots(board, 1)[0];

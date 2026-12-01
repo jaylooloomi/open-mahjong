@@ -327,6 +327,27 @@ function callCoversRiverTile(frame, bounds) {
   return riverTileSurface(frame, bounds, [0.075]) && showsCallPlaque(frame, bounds);
 }
 
+function tailApproachingGrid(frame, bounds, scale) {
+  const left = Math.ceil(bounds.x + 0.09 * bounds.width);
+  const right = Math.floor(bounds.x + 0.91 * bounds.width);
+  const light = (r, g, b) => Math.min(r, g, b) > 210;
+  const dark = (r, g, b) => Math.max(r, g, b) < 143;
+  function ratio(y, matches) {
+    let count = 0;
+    for (let x = left; x <= right; x++) {
+      const index = byteIndex(frame, x, y);
+      count += Number(matches(frame.rgb[index], frame.rgb[index + 1], frame.rgb[index + 2]));
+    }
+    return count / (right - left + 1);
+  }
+  if (ratio(Math.round(bounds.y), light) < 0.85) return false;
+  const lowest = Math.round(bounds.y - 2.5 * scale);
+  for (let y = Math.round(bounds.y - 4.25 * scale); y <= lowest; y++) {
+    if (ratio(y, dark) >= 0.9 && ratio(y + Math.ceil(1.4 * scale), light) >= 0.8) return true;
+  }
+  return false;
+}
+
 export function createPracticeRiverUpperFaceMatcher(atlas) {
   const { width, height } = majiangTaiwanSignatureSize;
   if (atlas.width !== width || atlas.height !== height) return () => null;
@@ -510,7 +531,9 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
     }
   }
   const grid = locateRiverGrid(frame, board, leftEdges, matchTile);
-  if (!grid) {
+  // A flying tail can clear the grid's loose body checks a few pixels before it
+  // lands. Its visibly displaced upper edge keeps the face crop out of history.
+  if (!grid || tailApproachingGrid(frame, grid.at(-1), scale)) {
     const tiles = leftEdges.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile) }));
     return { tiles, settled: tiles.length ? null : [],
       findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
