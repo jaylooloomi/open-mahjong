@@ -348,6 +348,27 @@ test('a visibly empty new table can receive a first discard straight from its fl
     [{ tile: 'E', position: 'bottom' }]);
 });
 
+test('an apparent empty first row during a proven normal draw does not remove the first discard', () => {
+  function replay({ wall = 60, groups = true, next = 'right', time = 210 } = {}) {
+    const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }));
+    const see = (visible, observedAtMs, seat, observedWall, sameVisiblePublicGroups) =>
+      river.observe({ visible, observedAtMs }, board, seat, { observedWall, sameVisiblePublicGroups });
+    river.reset({ visibleEmptyRiver: true });
+    see([], 0, 'bottom', 61, groups);
+    see(['7s'], 110, 'bottom', 61, groups);
+    const temporary = see([], time, next, wall, groups);
+    return [temporary, see(['7s', 'W'], time + 170, next, wall, groups)];
+  }
+  const [recentered, landed] = replay();
+  assert.equal(recentered.faces, null);
+  assert.deepEqual(landed.history, [{ position: 'bottom', tile: '7s' }, { position: 'right', tile: 'W' }]);
+  assert.equal(landed.historyComplete, true);
+  for (const [cleared] of [replay({ wall: 61 }), replay({ wall: null }), replay({ groups: false }),
+    replay({ next: 'top' }), replay({ time: 300 })]) {
+    assert.deepEqual(cleared.faces, []);
+  }
+});
+
 test('an anchored flight can be confirmed after a delayed frame with exact face and prefix', () => {
   const target = practiceRiverSlots(board, 3).at(-1);
   function seeLanding(faces, observedAtMs, aligned = 2) {
