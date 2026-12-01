@@ -278,7 +278,8 @@ export function verifyModeExercise(frameRows, displayRows, tableRows) {
     const until = Date.parse(after.availableAt);
     if (from >= until || sent.some(at => at >= from && at <= until)) continue;
     const start = tableRows.findLast(row => row.type === 'ui.state' && Date.parse(row.at) <= from);
-    if (start?.details?.wait === 'discard' && start.details.discardSlots?.length > 0 &&
+    if (start?.details?.wait === 'your-discard' && String(start.details.activeSeat) === '0' &&
+      start.details.discardSlots?.length === model.decision.candidates.length &&
       start.round === Number(String(model.roundId).split('-').at(-1)) &&
       start.turn === Number(String(model.turnId).split('-').at(-1))) {
       offSamples.push({ frameIndex: model.frameIndex, independentSeq: start.seq, durationMs: until - from });

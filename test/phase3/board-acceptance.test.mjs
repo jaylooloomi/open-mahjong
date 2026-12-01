@@ -61,7 +61,8 @@ test('replays a real mode transition across fresh guarded restoration and checks
     model(2, 110, 'attached', true), model(2, 120, 'side', false, 'mode'), model(2, 140, 'attached', false, 'mode'),
     model(3, 165, 'attached', true), model(3, 180, 'attached', true),
   ];
-  const table = [{ type: 'ui.state', seq: 7, round: 1, turn: 3, at: date(104), details: { wait: 'discard', discardSlots: [2] } }];
+  const table = [{ type: 'ui.state', seq: 7, round: 1, turn: 3, at: date(104),
+    details: { wait: 'your-discard', activeSeat: '0', discardSlots: [2] } }];
   const result = verifyModeExercise(frames, display, table);
   assert.deepEqual(result.switches.map(item => [item.frameIndex, item.restoredFrame]), [[2, 3]]);
   assert.equal(result.offSamples.length, 4);
