@@ -317,25 +317,30 @@ async function verifyExperience({ uiRun, uiTable, uiReceipt }) {
     const exercise = verifyModeExercise(frames, display, table);
     insist(!exercise.extraInput && !exercise.optOutInput, '切換介面或關閉自動模式期間送出了原生操作。');
     if (!exercise.switches.length || !exercise.offSamples.length)
-      return missing('顯示紀錄未涵蓋同一影格來回切換，或關閉自動出牌時可由獨立牌局核對的出牌窗口。',
+      return missing('顯示紀錄未涵蓋同一巡的版面來回切換，或關閉自動出牌時可由獨立牌局核對的出牌窗口。',
         [uiReceipt, ...paths, ...screens]);
-    return { ...passed('同一影格來回切換保留候選、等牌和事件，側邊板清除原標註，關閉自動後原生操作為零。',
+    return { ...passed('同一巡來回切換保留候選、等牌和事件，側邊板清除原標註，關閉自動後原生操作為零。',
       [uiReceipt, ...paths, ...screens]), samples: exercise };
   } catch (error) { return failed(error.message, [uiReceipt, ...paths]); }
 }
 
 function replayEvidenceIsCurrent(replay, captures, displays) {
   const timeline = buildBoardReplayTimeline(captures, displays);
+  if (replay.portrait?.checkedFrames !== timeline.samples.length) return false;
   return replay.samples?.length === timeline.samples.length && replay.displayRecords === timeline.displays.length &&
     replay.sourceImages === timeline.captures.length && replay.sourceGapCount === timeline.gaps.length &&
     timeline.samples.every((sample, index) => {
       const exported = replay.samples[index];
+      const candidateSlots = sample.status === 'display' ? sample.model.decision?.candidates?.map(item => item.slotId) ?? [] : [];
+      const portrait = exported?.portrait;
       return exported && exported.videoPtsMs === sample.videoPtsMs && exported.sourceTimeMs === sample.time &&
         exported.capture === (sample.capture?.frame.index ?? null) &&
         exported.sourceSha256 === (sample.capture?.frame.sha256 ?? null) && exported.status === sample.status &&
         exported.displayAvailableAt === (sample.model?.availableAt ?? null) &&
         exported.displayRecord === (sample.recordIndex === null ? null : sample.recordIndex + 1) &&
-        exported.latestVisibleEventId === (sample.model?.events?.[0]?.id ?? null);
+        exported.latestVisibleEventId === (sample.model?.events?.[0]?.id ?? null) &&
+        portrait?.ownWaitsVisible === true && portrait.seatCards?.length === 5 &&
+        Array.isArray(portrait.candidateSlots) && isDeepStrictEqual(portrait.candidateSlots.toSorted(), candidateSlots.toSorted());
     });
 }
 
@@ -455,7 +460,7 @@ async function verifyMovie(output, { run, replayDirectory, phoneUrl, phonePage }
       replay.media.sha256 === await fileDigest(video) && replay.settlements?.length > 0,
     '影片未綁定本次實際牌局的擷取、顯示及結算。');
     insist(replayEvidenceIsCurrent(replay, await readRows(frames), await readRows(display)),
-      '影片顯示時序與原始牌局紀錄不符。');
+      '影片時序、候選牌位或直式版面證據與原始牌局紀錄不符。');
     const probe = await recordCommand(output, 'decode-replay', [mediaToolPath('ffprobe'), '-v', 'error',
       '-threads', '1', '-count_frames', '-show_streams', '-show_frames', '-show_format',
       '-show_entries', 'frame=best_effort_timestamp:stream=codec_type,codec_name,pix_fmt,width,height,time_base,nb_read_frames,has_b_frames:format=duration',
