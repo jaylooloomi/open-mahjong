@@ -21,16 +21,21 @@ const panel = mountBoardDisplay(root, {
 });
 
 function setupLayout() {
+  root.classList.add('live-board-display');
   const toolbar = document.createElement('div');
   root.querySelector('.display-controls').append(toolbar);
   const grid = root.querySelector('.display-layout');
   grid.id = 'live-board-layout';
   grid.querySelector('.display-decision h2').textContent = '本巡出牌建議';
   const main = grid.querySelector('.display-board-column');
-  const side = grid.querySelector('.display-side');
+  const middle = grid.querySelector('.display-side');
+  const side = document.createElement('div');
+  side.className = 'display-side';
   main.dataset.layoutLane = 'main';
+  middle.dataset.layoutLane = 'middle';
   side.dataset.layoutLane = 'side';
   grid.dataset.liveLayout = '';
+  grid.append(side);
 
   function group(id, title, ...selectors) {
     const component = document.createElement('div');
@@ -40,8 +45,8 @@ function setupLayout() {
     return component;
   }
   main.append(group('board', '牌桌', '.display-preview', '.display-our-waits'));
-  side.append(group('advice', '本巡出牌建議', '.display-decision', '.display-comparison', '.display-analysis'),
-    group('events', '即時事件', '.display-stream'));
+  middle.append(group('advice', '本巡出牌建議', '.display-decision', '.display-comparison', '.display-analysis'));
+  side.append(group('events', '即時事件流', '.display-stream'));
 
   async function loadLayout() {
     try {

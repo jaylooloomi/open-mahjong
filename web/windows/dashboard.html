@@ -33,7 +33,7 @@
             </dl>
           </section>
         </div>
-        <div data-layout-lane="side">
+        <div data-layout-lane="middle">
           <section class="phase2-hud native-hud" data-layout-panel="advice" data-layout-title="本巡出牌建議" aria-labelledby="advice-title">
             <h2 id="advice-title" class="dashboard-advice-heading">本巡出牌建議</h2>
             <div class="controls">
@@ -83,7 +83,9 @@
             <p id="reasons" class="phase2-reason"></p>
             <div id="opponent-waits"></div>
           </section>
-          <section id="live-events" class="native-event-stream" data-layout-panel="events" data-layout-title="即時事件" aria-labelledby="live-events-title">
+        </div>
+        <div data-layout-lane="side">
+          <section id="live-events" class="native-event-stream" data-layout-panel="events" data-layout-title="即時事件流" aria-labelledby="live-events-title">
             <h2 id="live-events-title">即時事件流</h2>
             <p class="native-event-status" role="status">等待可辨識的牌局事件。</p>
             <ol class="native-event-log" aria-label="已擷取的牌局事件" role="list" tabindex="0" hidden></ol>

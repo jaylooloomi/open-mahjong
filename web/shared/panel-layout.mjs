@@ -1,14 +1,31 @@
-const laneNames = ['main', 'side'];
+const laneNames = ['main', 'middle', 'side'];
+const laneLabels = { main: '左欄', middle: '中欄', side: '右欄' };
 const panelNames = ['board', 'advice', 'events'];
+const panelArrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+const panelEditAttributes = ['tabindex', 'draggable', 'role', 'aria-label', 'aria-keyshortcuts'];
 
-export function validPanelLayout(value) {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== laneNames.length ||
-      !laneNames.every(name => Object.hasOwn(value, name) && Array.isArray(value[name]))) return false;
-  const all = [...value.main, ...value.side];
+function hasPanelsInLanes(value, names) {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== names.length ||
+      !names.every(name => Object.hasOwn(value, name) && Array.isArray(value[name]))) return false;
+  const all = names.flatMap(name => [...value[name]]);
   return all.length === panelNames.length && panelNames.every(name => all.includes(name));
 }
 
-const copy = layout => ({ main: [...layout.main], side: [...layout.side] });
+export function validPanelLayout(value) {
+  return hasPanelsInLanes(value, laneNames);
+}
+
+const copy = layout => ({ main: [...layout.main], middle: [...layout.middle], side: [...layout.side] });
+
+export function normalizePanelLayout(value) {
+  if (validPanelLayout(value)) return copy(value);
+  if (!hasPanelsInLanes(value, ['main', 'side'])) return null;
+  const { main, side } = value;
+  if (main.length === 1 && main[0] === 'board' && side[0] === 'advice' && side[1] === 'events') {
+    return { main: ['board'], middle: ['advice'], side: ['events'] };
+  }
+  return { main: [...main], middle: [], side: [...side] };
+}
 
 export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLayout, onSave }) {
   const document = grid.ownerDocument;
@@ -46,30 +63,6 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
   toolbar.classList.add('layout-toolbar');
   toolbar.append(edit, actions, status);
 
-  const tools = new Map();
-  for (const [id, panel] of panels) {
-    const title = panel.dataset.layoutTitle;
-    const row = document.createElement('div');
-    row.className = 'layout-panel-tools';
-    const grip = document.createElement('span');
-    grip.dataset.layoutGrip = '';
-    grip.title = '拖曳' + title;
-    grip.draggable = true;
-    const icon = document.createElement('span');
-    icon.className = 'layout-grip-icon';
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '⠿';
-    grip.append(icon, title);
-    const up = button('up', '上移');
-    const down = button('down', '下移');
-    const lane = button('lane', '換欄');
-    up.setAttribute('aria-label', '上移' + title);
-    down.setAttribute('aria-label', '下移' + title);
-    row.append(grip, up, down, lane);
-    panel.prepend(row);
-    tools.set(id, { title, row, grip, up, down, lane });
-  }
-
   const dropZones = Object.fromEntries(laneNames.map(name => {
     const zone = document.createElement('div');
     zone.className = 'layout-drop';
@@ -79,23 +72,50 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
     return [name, zone];
   }));
 
-  let saved = validPanelLayout(initialLayout) ? copy(initialLayout) : copy(defaults);
-  if (!onSave && !validPanelLayout(initialLayout)) {
+  let saved = normalizePanelLayout(initialLayout);
+  if (!onSave && !saved) {
     try {
       const value = JSON.parse((storage ?? document.defaultView.localStorage).getItem(storageKey));
-      if (validPanelLayout(value)) saved = value;
+      saved = normalizePanelLayout(value);
     } catch { /* Missing or blocked storage uses the default layout. */ }
   }
+  saved ??= copy(defaults);
   let draft;
   let pending = false;
   let dragged;
   let dropMark;
+  const panelStates = new Map();
+
+  function updatePanelEditing(panel, editing) {
+    const previous = panelStates.get(panel);
+    if (editing) {
+      if (!previous) {
+        const attributes = panelEditAttributes.map(name => [name, panel.getAttribute(name)]);
+        // Live content stays visible but its controls do not receive clicks or keyboard focus during rearrangement.
+        const content = [...panel.children].filter(child => !child.hasAttribute('inert'));
+        for (const child of content) child.setAttribute('inert', '');
+        panelStates.set(panel, { attributes, content });
+        panel.tabIndex = 0;
+        panel.setAttribute('role', 'group');
+        panel.setAttribute('aria-label', panel.dataset.layoutTitle);
+        panel.setAttribute('aria-keyshortcuts', panelArrows.join(' '));
+      }
+      panel.draggable = !pending;
+    } else if (previous) {
+      for (const [name, value] of previous.attributes) {
+        if (value === null) panel.removeAttribute(name);
+        else panel.setAttribute(name, value);
+      }
+      for (const child of previous.content) child.removeAttribute('inert');
+      panelStates.delete(panel);
+    }
+  }
 
   function render() {
     const display = draft ?? saved;
     const editing = !!draft;
     grid.toggleAttribute('data-layout-editing', editing);
-    grid.dataset.layoutBoardLane = display.main.includes('board') ? 'main' : 'side';
+    grid.dataset.layoutBoardLane = laneNames.find(name => display[name].includes('board'));
     edit.hidden = editing;
     edit.setAttribute('aria-expanded', String(editing));
     actions.hidden = !editing;
@@ -109,20 +129,14 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
       lane.toggleAttribute('data-layout-empty', !display[name].length);
       dropZones[name].hidden = !editing;
       let before = lane.firstElementChild;
-      for (const [index, id] of display[name].entries()) {
+      for (const id of display[name]) {
         const panel = panels.get(id);
         if (panel !== before) {
           if (typeof lane.moveBefore === 'function') lane.moveBefore(panel, before);
           else lane.insertBefore(panel, before);
         }
         before = panel.nextElementSibling;
-        const control = tools.get(id);
-        control.row.hidden = !editing;
-        control.grip.draggable = editing && !pending;
-        control.up.disabled = pending || index === 0;
-        control.down.disabled = pending || index === display[name].length - 1;
-        control.lane.disabled = pending;
-        control.lane.setAttribute('aria-label', `移動${control.title}到${name === 'main' ? '右欄' : '左欄'}`);
+        updatePanelEditing(panel, editing);
       }
     }
     if (focused !== document.activeElement && grid.contains(focused) && !focused.disabled) {
@@ -131,7 +145,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
   }
 
   function panelLane(id) {
-    return draft.main.includes(id) ? 'main' : 'side';
+    return laneNames.find(name => draft[name].includes(id));
   }
 
   function place(id, lane, beforeId) {
@@ -140,7 +154,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
     previous.splice(previous.indexOf(id), 1);
     const next = draft[lane];
     next.splice(beforeId ? next.indexOf(beforeId) : next.length, 0, id);
-    status.textContent = `${tools.get(id).title}已移到${lane === 'main' ? '左欄' : '右欄'}第 ${next.indexOf(id) + 1} 個`;
+    status.textContent = `${panels.get(id).dataset.layoutTitle}已移到${laneLabels[lane]}第 ${next.indexOf(id) + 1} 個`;
     render();
   }
 
@@ -153,7 +167,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
 
   edit.addEventListener('click', () => {
     draft = copy(saved);
-    status.textContent = '拖曳元件或用上移、下移、換欄調整位置。';
+    status.textContent = '直接拖曳虛線框內的元件，或聚焦後按方向鍵。';
     render();
     apply.focus();
   });
@@ -196,19 +210,21 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
     finish();
   });
 
-  grid.addEventListener('click', event => {
-    if (!draft || pending) return;
-    const control = event.target.closest('.layout-panel-tools > button');
-    if (!control || !grid.contains(control)) return;
-    const id = control.closest('[data-layout-panel]').dataset.layoutPanel;
+  grid.addEventListener('keydown', event => {
+    if (!draft || pending || event.altKey || event.ctrlKey || event.metaKey || !panelArrows.includes(event.key)) return;
+    const panel = event.target;
+    const id = panel.dataset?.layoutPanel;
+    if (panels.get(id) !== panel) return;
+    event.preventDefault();
     const lane = panelLane(id);
     const list = draft[lane];
     const index = list.indexOf(id);
-    const action = control.dataset.layoutAction;
-    if (action === 'up' && index > 0) place(id, lane, list[index - 1]);
-    if (action === 'down' && index < list.length - 1) place(id, lane, list[index + 2]);
-    if (action === 'lane') place(id, lane === 'main' ? 'side' : 'main');
-    (control.disabled ? tools.get(id).lane : control).focus({ preventScroll: true });
+    if (event.key === 'ArrowUp' && index > 0) place(id, lane, list[index - 1]);
+    if (event.key === 'ArrowDown' && index < list.length - 1) place(id, lane, list[index + 2]);
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const target = laneNames[laneNames.indexOf(lane) + (event.key === 'ArrowLeft' ? -1 : 1)];
+      if (target) place(id, target);
+    }
   });
 
   function clearDrag() {
@@ -232,9 +248,10 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
 
   grid.addEventListener('dragstart', event => {
     if (!draft || pending) return;
-    const grip = event.target.closest('[data-layout-grip]');
-    if (!grip || !event.dataTransfer) return;
-    dragged = grip.closest('[data-layout-panel]').dataset.layoutPanel;
+    const panel = event.target.closest('[data-layout-panel]');
+    const id = panel?.dataset.layoutPanel;
+    if (panels.get(id) !== panel || !panel?.draggable || !event.dataTransfer) return;
+    dragged = id;
     event.dataTransfer.setData('text/plain', dragged);
     event.dataTransfer.effectAllowed = 'move';
     grid.setAttribute('data-layout-dragging', '');

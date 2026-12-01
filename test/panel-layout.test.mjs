@@ -1,22 +1,48 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validPanelLayout } from '../web/shared/panel-layout.mjs';
+import { normalizePanelLayout, validPanelLayout } from '../web/shared/panel-layout.mjs';
 
-test('accepts complete panel layouts with either lane empty or reordered', () => {
-  assert.equal(validPanelLayout({ main: ['board'], side: ['advice', 'events'] }), true);
-  assert.equal(validPanelLayout({ main: [], side: ['events', 'board', 'advice'] }), true);
-  assert.equal(validPanelLayout({ main: ['advice', 'board', 'events'], side: [] }), true);
+test('accepts complete panel layouts with empty columns or reordered panels', () => {
+  assert.equal(validPanelLayout({ main: ['board'], middle: ['advice'], side: ['events'] }), true);
+  assert.equal(validPanelLayout({ main: [], middle: [], side: ['events', 'board', 'advice'] }), true);
+  assert.equal(validPanelLayout({ main: ['advice'], middle: ['board', 'events'], side: [] }), true);
 });
 
 test('rejects missing, repeated, unknown or corrupt layout values', () => {
   const malformed = [
     null, [], '{"main":["board"],"side":["advice","events"]}',
     { main: ['board'] },
-    { main: ['board'], side: ['advice'] },
-    { main: ['board'], side: ['advice', 'advice'] },
-    { main: ['board'], side: ['advice', 'extra'] },
-    { main: ['board'], side: ['advice', 'events'], extra: [] },
-    { main: ['board'], side: Object.assign(Array(2), { 0: 'advice' }) },
+    { main: ['board'], middle: [], side: ['advice'] },
+    { main: ['board'], middle: ['advice'], side: ['advice'] },
+    { main: ['board'], middle: ['advice'], side: ['extra'] },
+    { main: ['board'], middle: ['advice'], side: ['events'], extra: [] },
+    { main: ['board'], middle: [], side: Object.assign(Array(2), { 0: 'advice' }) },
+    { main: ['board'], middle: ['advice'], side: ['events', ,] },
+    { main: ['board'], middle: 'advice', side: ['events'] },
   ];
-  for (const value of malformed) assert.equal(validPanelLayout(value), false);
+  for (const value of malformed) {
+    assert.equal(validPanelLayout(value), false);
+    assert.equal(normalizePanelLayout(value), null);
+  }
+});
+
+test('upgrades the old default and retains customized legacy lane order', () => {
+  const oldDefault = { main: ['board'], side: ['advice', 'events'] };
+  assert.equal(validPanelLayout(oldDefault), false);
+  assert.deepEqual(normalizePanelLayout(oldDefault), { main: ['board'], middle: ['advice'], side: ['events'] });
+  const oldCustom = { main: ['events', 'advice'], side: ['board'] };
+  const normalized = normalizePanelLayout(oldCustom);
+  assert.deepEqual(normalized, { main: ['events', 'advice'], middle: [], side: ['board'] });
+  normalized.main.reverse();
+  assert.deepEqual(oldCustom.main, ['events', 'advice']);
+  assert.deepEqual(normalizePanelLayout({ main: [], side: ['advice', 'board', 'events'] }),
+    { main: [], middle: [], side: ['advice', 'board', 'events'] });
+  assert.equal(normalizePanelLayout({ main: ['board'], side: ['events', 'board'] }), null);
+});
+
+test('normalizing an already-current layout returns independent lane arrays', () => {
+  const original = { main: ['events'], middle: ['board'], side: ['advice'] };
+  const normalized = normalizePanelLayout(original);
+  assert.deepEqual(normalized, original);
+  for (const lane of Object.keys(original)) assert.notEqual(normalized[lane], original[lane]);
 });

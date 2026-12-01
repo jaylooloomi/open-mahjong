@@ -105,7 +105,8 @@ body { margin: 0; }
   min-width: 0;
 }
 
-.display-layout[data-layout-board-lane="side"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.42fr); }
+.live-board-display { max-width: 1690px; }
+.display-layout[data-live-layout] { grid-template-columns: minmax(0, 1fr); }
 .display-layout[data-live-layout] > [data-layout-lane] { display: grid; }
 .display-layout[data-live-layout] [data-layout-panel] {
   display: grid;
@@ -114,10 +115,27 @@ body { margin: 0; }
   min-width: 0;
 }
 .display-layout[data-live-layout] [data-layout-panel] > * { order: initial; }
-.display-layout[data-live-layout]:not([data-layout-editing]):has(> [data-layout-empty]) {
-  grid-template-columns: minmax(0, 1fr);
-}
 .display-layout[data-live-layout]:not([data-layout-editing]) > [data-layout-empty] { display: none; }
+
+@media (min-width: 1050px) {
+  .display-layout[data-live-layout] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, .8fr);
+  }
+  .display-layout[data-live-layout][data-layout-board-lane="middle"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, .8fr);
+  }
+  .display-layout[data-live-layout][data-layout-board-lane="side"] {
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.6fr);
+  }
+  .display-layout[data-live-layout]:not([data-layout-editing]):has(> [data-layout-empty]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .display-layout[data-live-layout]:not([data-layout-editing]):has(> [data-layout-empty] ~ [data-layout-empty]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .display-layout[data-live-layout][data-layout-editing] > [data-layout-empty] { position: sticky; top: 16px; }
+  .display-layout[data-live-layout] .display-events { max-height: min(62vh, 620px); }
+}
 
 .display-panel {
   min-width: 0;
@@ -241,7 +259,7 @@ body { margin: 0; }
 .display-events strong { font-size: 13px; }
 
 @media (max-width: 720px) {
-  .display-layout, .display-layout[data-layout-board-lane="side"] { grid-template-columns: minmax(0, 1fr); }
+  .display-layout { grid-template-columns: minmax(0, 1fr); }
   .display-board-column, .display-side { display: contents; }
   .display-preview { order: 2; }
   .display-our-waits { order: 2; }

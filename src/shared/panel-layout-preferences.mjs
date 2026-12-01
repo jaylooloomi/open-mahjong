@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { validPanelLayout } from '../../web/shared/panel-layout.mjs';
+import { normalizePanelLayout, validPanelLayout } from '../../web/shared/panel-layout.mjs';
 
 export function panelLayoutPreferences(surface, directory = join(process.env.LOCALAPPDATA || join(homedir(), '.config'), 'Open Mahjong', 'layouts')) {
   const file = join(directory, `${surface}.json`);
@@ -14,7 +14,7 @@ export function panelLayoutPreferences(surface, directory = join(process.env.LOC
         if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
         throw error;
       }
-      return validPanelLayout(layout) ? layout : null;
+      return normalizePanelLayout(layout);
     },
     async write(layout) {
       if (!validPanelLayout(layout)) throw new TypeError('Invalid panel layout');
