@@ -1,10 +1,20 @@
 const unknown = '未知';
 const seats = new Map([['left', '左家'], ['top', '對家'], ['right', '右家'], ['bottom', '我']]);
-const liveSeatOrder = ['top', 'left', 'right', 'bottom'];
+const downstreamSeat = direction => direction === 'clockwise' ? 'left' : 'right';
 const honors = { E: '東風', S: '南風', W: '西風', N: '北風', C: '紅中', F: '發財', P: '白板' };
 const suits = { m: '萬', p: '筒', s: '條' };
 const riskLevels = { low: '低', medium: '中', high: '高', 'very-high': '極高' };
 const recommendationKinds = [['balanced', '攻守兼顧'], ['attack', '進攻首選'], ['defense', '防守首選']];
+const adviceStates = new Map([
+  ['blocked', '擷取暫緩，等待可辨識畫面'],
+  ['waiting-table', '等待辨識牌桌'],
+  ['waiting-turn', '等待輪到我方出牌'],
+  ['waiting-rack', '等待辨識完整手牌'],
+  ['waiting-action', '請先完成目前的牌桌動作'],
+  ['settlement', '本局已結算'],
+  ['expired', '本巡建議已逾時'],
+  ['unknown', '尚未取得可用建議'],
+]);
 const statuses = {
   waiting: '等待畫面', observing: '擷取中', live: '擷取中', paused: '已暫停', disconnected: '連線中斷',
   stopped: '已停止', replay: '回放', ready: '可出牌', hidden: '未揭露', unavailable: '證據不足',
@@ -200,6 +210,7 @@ export function mountBoardDisplay(root, {
             <div><div class="display-choice"></div><small data-recommended-slot></small></div>
           </div>
           <p class="display-reason"></p>
+          ${readOnly ? '' : '<small data-board-last-advice hidden></small>'}
           <div class="display-pills"></div>
           ${canShowWindows ? `<details class="display-risk-details" data-windows-risk-details hidden>
             <summary></summary><ul></ul>
@@ -220,7 +231,7 @@ export function mountBoardDisplay(root, {
           </div>
         ${readOnly ? '</details>' : '</section>'}
         <section class="display-panel display-analysis">
-          <div class="display-heading"><h2>四家分析</h2><small>等牌組推估</small></div>
+          <div class="display-heading"><h2>四家分析</h2><small data-board-analysis-state>等牌組推估</small></div>
           <div class="display-seats"${readOnly ? '' : ' tabindex="0" role="region" aria-label="四家分析明細"'}></div>
         </section>
       </div>
@@ -254,6 +265,9 @@ export function mountBoardDisplay(root, {
   const pills = query('.display-decision .display-pills');
   const ownWaitTitle = query('[data-board-own-waits]');
   const ownWaitTiles = query('[data-board-own-tiles]');
+  const recommendedTiles = query('.display-recommended-tiles');
+  const lastAdvice = query('[data-board-last-advice]');
+  const analysisState = query('[data-board-analysis-state]');
   let mode = 'attached';
   let autoEnabled = false;
   let capturePaused = false;
@@ -261,7 +275,18 @@ export function mountBoardDisplay(root, {
   let turnDirection;
   let stylesKey;
   let riskKey;
+  const seatAnchors = new Map();
+  let slotHighlights = new Map();
+  let callout;
+  const renderedSeats = new Map();
+  let renderedEvents = new Map();
+  let decisionKey;
+  let comparisonKey;
+  let ownWaitsKey;
+  let candidatesById = new Map();
+  let selectedCandidate;
   let inspecting = null;
+  let hovering = null;
   let lastTurn = null;
   if (readOnly) query('h1').textContent = '牌局回放';
 
@@ -272,10 +297,13 @@ export function mountBoardDisplay(root, {
     return item;
   }
 
+  function setText(item, value) {
+    if (item.textContent !== value) item.textContent = value;
+  }
+
   function seatHeading(position, direction) {
     if (readOnly || position === 'top' || position === 'bottom') return seats.get(position);
-    const downstream = direction === 'clockwise' ? 'left' : 'right';
-    return position === downstream ? '下家' : '上家';
+    return position === downstreamSeat(direction) ? '下家' : '上家';
   }
 
   function showWindows(state, { controlsLocked, captureUnavailable, error }) {
@@ -420,17 +448,24 @@ export function mountBoardDisplay(root, {
     });
 
     const labels = [];
+    const nextHighlights = new Map();
     if (hasImage && board && mode === 'attached') {
       for (const position of seats.keys()) {
         if (position === 'bottom') continue;
         const seat = bySeat.get(position);
         const groups = array(seat?.groups);
         const group = groups[0];
-        const anchor = node('div', undefined, 'display-anchor');
-        anchor.dataset.seat = position;
+        let anchor = seatAnchors.get(position);
+        if (!anchor) {
+          anchor = node('div', undefined, 'display-anchor');
+          anchor.dataset.seat = position;
+          anchor.append(node('strong'), node('span'));
+          seatAnchors.set(position, anchor);
+        }
         const count = groups.length > 1 ? ' · 共 ' + groups.length + ' 組' : '';
         const hint = group ? tileGroup(group.tiles) + count : statusLabel(seat?.status ?? seat?.basis);
-        anchor.append(node('strong', seatHeading(position, model.turnDirection)), node('span', hint));
+        setText(anchor.firstElementChild, seatHeading(position, model.turnDirection));
+        setText(anchor.lastElementChild, hint);
         labels.push(anchor);
       }
       let calloutBounds;
@@ -438,70 +473,98 @@ export function mountBoardDisplay(root, {
         const bounds = markBounds(candidate.bounds, board);
         if (!bounds) continue;
         const [xPercent, yPercent, widthPercent, heightPercent] = bounds;
-        const highlight = node('span', undefined, 'display-highlight');
-        highlight.dataset.slotId = candidate.slotId;
+        let highlight = slotHighlights.get(candidate.slotId);
+        if (!highlight) {
+          highlight = node('span', undefined, 'display-highlight');
+          highlight.dataset.slotId = candidate.slotId;
+        }
         Object.assign(highlight.style, {
           left: xPercent + '%', top: yPercent + '%', width: widthPercent + '%', height: heightPercent + '%',
         });
         labels.push(highlight);
+        nextHighlights.set(candidate.slotId, highlight);
         calloutBounds ??= bounds;
       }
       if (calloutBounds) {
         const [xPercent, yPercent, widthPercent] = calloutBounds;
         const text = recommended.length > 1 ? '並列推薦' : '推薦打 ' + tileLabel(recommended[0].tile);
-        const callout = node('span', text, 'display-anchor display-callout');
+        callout ??= node('span', undefined, 'display-anchor display-callout');
+        setText(callout, text);
         Object.assign(callout.style, {
           left: Math.max(13, Math.min(87, xPercent + widthPercent / 2)) + '%', top: yPercent + '%',
         });
         labels.push(callout);
       }
     }
-    annotations.replaceChildren(...labels);
+    slotHighlights = nextHighlights;
+    labels.forEach((label, index) => {
+      if (annotations.children[index] !== label) annotations.insertBefore(label, annotations.children[index] ?? null);
+    });
+    while (annotations.childElementCount > labels.length) annotations.lastElementChild.remove();
   }
 
   function showDecision(model, candidates, recommended) {
     const decision = model.decision;
     const selected = recommended[0];
     const remaining = model.remainingMs;
-    query('[data-board-deadline]').textContent = Number.isFinite(remaining)
-      ? '剩 ' + (Math.ceil(Math.max(0, remaining) / 100) / 10).toFixed(1) + ' 秒' : '出牌時限未知';
+    setText(query('[data-board-deadline]'), Number.isFinite(remaining)
+      ? '剩 ' + (Math.ceil(Math.max(0, remaining) / 100) / 10).toFixed(1) + ' 秒' : '出牌時限未知');
     const names = selected ? distinctTiles(recommended) : ['—'];
-    query('.display-recommended-tiles').replaceChildren(...names.map(name => node('span', name, 'display-tile')));
-    query('.display-hero').toggleAttribute('data-tied', recommended.length > 1);
-    query('.display-choice').textContent = recommended.length > 1 ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
-    query('[data-recommended-slot]').textContent = selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
-      : decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料';
-    query('.display-reason').textContent = selected ? reasons(selected) || '推薦理由未知' : '';
+    const tied = recommended.length > 1;
+    const stateLabel = !readOnly ? adviceStates.get(model.adviceState) : null;
+    const slots = selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
+      : stateLabel ?? (decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料');
+    const reason = selected ? reasons(selected) || '推薦理由未知' : '';
     const tags = recommendationKinds.map(([kind, label]) => {
       const choices = recommendations(decision, candidates, kind);
       const faces = distinctTiles(choices).join('、');
       const detail = choices.length === 1 ? faces + ' ' + slotLabel(choices[0].slotId) : faces || unknown;
-      return node('span', label + '｜' + detail, 'display-pill');
+      return label + '｜' + detail;
     });
     const action = model.action;
-    if (action) tags.unshift(node('span', (nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status), 'display-pill'));
-    pills.replaceChildren(...tags);
+    if (action) tags.unshift((nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status));
+    const nextDecisionKey = JSON.stringify([names, tied, slots, reason, tags]);
+    if (nextDecisionKey !== decisionKey) {
+      decisionKey = nextDecisionKey;
+      recommendedTiles.replaceChildren(...names.map(name => node('span', name, 'display-tile')));
+      query('.display-hero').toggleAttribute('data-tied', tied);
+      query('.display-choice').textContent = tied ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
+      query('[data-recommended-slot]').textContent = slots;
+      query('.display-reason').textContent = reason;
+      pills.replaceChildren(...tags.map(tag => node('span', tag, 'display-pill')));
+    }
+    if (lastAdvice) {
+      const previous = !selected ? model.lastPreviewDecision : null;
+      const previousChoices = recommendations(previous, array(previous?.candidates), 'overall');
+      setText(lastAdvice, previousChoices.length ? '上次建議 · ' + distinctTiles(previousChoices).join('、') : '');
+      lastAdvice.hidden = previousChoices.length === 0;
+    }
 
-    query('[data-candidate-count]').textContent = Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown;
+    setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown);
     const recommendedIds = new Set(recommended.map(candidate => candidate.slotId));
     const orderedCandidates = [...recommended, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
-    const rows = orderedCandidates.flatMap(candidate => {
+    const entries = orderedCandidates.map(candidate => ({ id: candidate.slotId, tile: tileLabel(candidate.tile),
+      recommended: recommendedIds.has(candidate.slotId), metrics: [numberLabel(candidate.offense?.shanten),
+        numberLabel(candidate.offense?.ukeire), riskLabel(candidate.dealInRisk), impactLabel(candidate.nextSeatImpact)],
+      detail: reasons(candidate) || unknown }));
+    const nextComparisonKey = JSON.stringify(entries);
+    if (nextComparisonKey === comparisonKey) return;
+    comparisonKey = nextComparisonKey;
+    hovering = null;
+    const rows = entries.flatMap(({ id, tile, recommended, metrics, detail }) => {
       const row = node('tr');
-      if (candidate.slotId != null) row.dataset.slotId = String(candidate.slotId);
-      row.dataset.recommended = String(recommendedIds.has(candidate.slotId));
+      if (id != null) row.dataset.slotId = String(id);
+      row.dataset.recommended = String(recommended);
       const heading = node('th');
       heading.scope = 'row';
       const inspect = node('button', undefined, 'display-inspect-slot');
       inspect.type = 'button';
-      inspect.append(node('span', tileLabel(candidate.tile) + ' '), node('small', slotLabel(candidate.slotId)));
-      inspect.addEventListener('click', () => { inspecting = candidate.slotId; showOwnWaits(candidate); });
-      row.addEventListener('pointerenter', () => { if (!inspecting) showOwnWaits(candidate); });
-      row.addEventListener('pointerleave', () => { if (!inspecting) showOwnWaits(selected); });
+      inspect.append(node('span', tile + ' '), node('small', slotLabel(id)));
+      inspect.addEventListener('click', () => { inspecting = id; showOwnWaits(); });
+      row.addEventListener('pointerenter', () => { hovering = id; showOwnWaits(); });
+      row.addEventListener('pointerleave', () => { hovering = null; showOwnWaits(); });
       heading.append(inspect);
-      const detail = reasons(candidate) || unknown;
-      row.append(heading, node('td', numberLabel(candidate.offense?.shanten)), node('td', numberLabel(candidate.offense?.ukeire)),
-        node('td', riskLabel(candidate.dealInRisk)), node('td', impactLabel(candidate.nextSeatImpact)),
-        node('td', detail, 'display-candidate-detail'));
+      row.append(heading, ...metrics.map(metric => node('td', metric)), node('td', detail, 'display-candidate-detail'));
       if (readOnly) return [row];
       const note = node('tr', undefined, 'display-candidate-note');
       note.dataset.recommended = row.dataset.recommended;
@@ -521,13 +584,18 @@ export function mountBoardDisplay(root, {
     comparison.replaceChildren(...rows);
   }
 
-  function showOwnWaits(candidate) {
-    ownWaitTitle.textContent = candidate ? '打 ' + tileLabel(candidate.tile) + ' ' + slotLabel(candidate.slotId) : '等待候選牌';
+  function showOwnWaits() {
+    const candidate = candidatesById.get(inspecting ?? hovering) ?? selectedCandidate;
+    setText(ownWaitTitle, candidate ? '打 ' + tileLabel(candidate.tile) + ' ' + slotLabel(candidate.slotId) : '等待候選牌');
     const waits = candidate?.waits;
     const values = Array.isArray(waits) ? waits.map(({ tile, remaining }) =>
-      node('span', tileLabel(tile) + (Number.isSafeInteger(remaining) ? ' ×' + remaining : ''), 'display-pill')) : [];
-    if (!values.length) values.push(node('span', Array.isArray(waits) ? '尚未聽牌' : unknown, 'display-pill'));
-    ownWaitTiles.replaceChildren(...values);
+      tileLabel(tile) + (Number.isSafeInteger(remaining) ? ' ×' + remaining : '')) : [];
+    if (!values.length) values.push(Array.isArray(waits) ? '尚未聽牌' : unknown);
+    const key = JSON.stringify(values);
+    if (key !== ownWaitsKey) {
+      ownWaitsKey = key;
+      ownWaitTiles.replaceChildren(...values.map(value => node('span', value, 'display-pill')));
+    }
     showCandidateRisk(candidate);
   }
 
@@ -535,11 +603,15 @@ export function mountBoardDisplay(root, {
     const publicView = position === null;
     const card = node('article', undefined, publicView ? 'display-seat display-public' : 'display-seat');
     if (!publicView) card.dataset.seatPosition = position;
-    card.append(node('h3', name), node('small', statusLabel(seat?.status ?? seat?.basis)));
+    const heading = readOnly ? card : node('header', undefined, 'display-seat-heading');
+    const body = readOnly ? card : node('div', undefined, 'display-seat-data');
+    heading.append(node('h3', name), node('small', statusLabel(seat?.status ?? seat?.basis)));
     if (!publicView) {
       const hand = Array.isArray(seat?.hand) ? seat.hand.map(tileLabel).join('、') || '0 張' : unknown;
       const melds = Array.isArray(seat?.melds) ? seat.melds.map(group => array(group).map(tileLabel).join('、')).join('／') || '0 組' : unknown;
-      card.append(node('small', '手牌 ' + hand), node('small', '副露 ' + melds + ' · 捨牌 ' + numberLabel(seat?.discardCount)));
+      const facts = readOnly ? card : node('div', undefined, 'display-seat-facts');
+      facts.append(node('small', '手牌 ' + hand), node('small', '副露 ' + melds + ' · 捨牌 ' + numberLabel(seat?.discardCount)));
+      if (!readOnly) body.append(facts);
     }
     const list = node('ul', undefined, 'display-waits');
     for (const group of array(seat?.groups)) {
@@ -547,27 +619,65 @@ export function mountBoardDisplay(root, {
       line.append(node('span', tileGroup(group?.tiles)), node('span', percent(group?.probability)));
       list.append(line);
     }
-    if (list.childElementCount) card.append(list);
+    if (list.childElementCount) body.append(list);
+    if (!readOnly) card.append(heading, body);
     return card;
+  }
+
+  function showSeats(model, bySeat) {
+    setText(analysisState, model.analysisPaused ? '暫停 · 上次分析' : '等牌組推估');
+    function cardFor(position, name, seat) {
+      const key = JSON.stringify([name, seat?.status ?? seat?.basis, seat?.hand, seat?.melds, seat?.discardCount,
+        array(seat?.groups).map(group => [tileGroup(group?.tiles), percent(group?.probability)])]);
+      const previous = renderedSeats.get(position);
+      if (previous?.key === key) return previous.card;
+      const card = showSeat(name, seat, position);
+      previous?.card.replaceWith(card);
+      renderedSeats.set(position, { key, card });
+      return card;
+    }
+
+    const downstream = downstreamSeat(model.turnDirection);
+    const positions = readOnly ? [...seats.keys()] : [downstream, 'top', downstream === 'right' ? 'left' : 'right', 'bottom'];
+    const cards = positions.map(position => cardFor(position, seatHeading(position, model.turnDirection), bySeat.get(position)));
+    cards.push(cardFor(null, '別人怎麼讀我', model.publicView));
+    cards.forEach((card, index) => {
+      if (seatList.children[index] !== card) seatList.insertBefore(card, seatList.children[index] ?? null);
+    });
   }
 
   function showEvents(stream) {
     const ordered = array(stream).filter(Boolean).sort((a, b) =>
       Number.isSafeInteger(a.sequence) && Number.isSafeInteger(b.sequence) ? b.sequence - a.sequence :
         (Number.isFinite(b.timeMs) ? b.timeMs : -1) - (Number.isFinite(a.timeMs) ? a.timeMs : -1));
-    const rows = ordered.map(event => {
-      const row = node('li');
-      if (event.id != null) row.dataset.eventId = String(event.id);
-      const detail = node('div');
-      detail.append(node('strong', nonempty(event.label) ?? statusLabel(event.type)));
-      if (nonempty(event.detail)) detail.append(node('small', !readOnly && liveCaptureReasons.get(event.detail) || event.detail));
-      row.append(node('time', timestamp(event.timeMs)), detail);
-      return row;
+    const nextEvents = new Map();
+    (ordered.length ? ordered : [null]).forEach((event, index) => {
+      const id = event?.id == null ? null : String(event.id);
+      const uniqueId = id !== null && !nextEvents.has('event-' + id) ? 'event-' + id : 'position-' + index;
+      const label = event ? nonempty(event.label) ?? statusLabel(event.type) : '尚無事件';
+      const time = event ? timestamp(event.timeMs) : null;
+      const note = nonempty(event?.detail) ? !readOnly && liveCaptureReasons.get(event.detail) || event.detail : null;
+      const key = JSON.stringify([id, label, time, note]);
+      const previous = renderedEvents.get(uniqueId);
+      let row = previous?.row;
+      if (previous?.key !== key) {
+        row = node('li');
+        if (event) {
+          if (id !== null) row.dataset.eventId = id;
+          const detail = node('div');
+          detail.append(node('strong', label));
+          if (note) detail.append(node('small', note));
+          row.append(node('time', time), detail);
+        } else row.textContent = label;
+      }
+      if (previous?.row !== row) previous?.row.remove();
+      if (events.children[index] !== row) events.insertBefore(row, events.children[index] ?? null);
+      nextEvents.set(uniqueId, { key, row });
     });
-    if (!rows.length) rows.push(node('li', '尚無事件'));
-    const scrollTop = events.scrollTop;
-    events.replaceChildren(...rows);
-    if (scrollTop) events.scrollTop = scrollTop;
+    for (const [id, { row }] of renderedEvents) {
+      if (nextEvents.get(id)?.row !== row) row.remove();
+    }
+    renderedEvents = nextEvents;
   }
 
   function render(model = {}, imageUrl, { capturePending = false, captureError = null } = {}) {
@@ -616,15 +726,13 @@ export function mountBoardDisplay(root, {
     const bySeat = new Map(array(model.seats).filter(Boolean).map(seat => [seat.position, seat]));
     const candidates = array(model.decision?.candidates).filter(Boolean);
     const recommended = model.decision?.eligible === false ? [] : recommendations(model.decision, candidates, 'overall');
-    const selected = recommended[0];
-    if (model.turnId !== lastTurn) { inspecting = null; lastTurn = model.turnId; }
+    selectedCandidate = recommended[0];
+    candidatesById = new Map(candidates.filter(candidate => candidate.slotId != null).map(candidate => [candidate.slotId, candidate]));
+    if (model.turnId !== lastTurn) { inspecting = null; hovering = null; lastTurn = model.turnId; }
     drawPreview(model, imageUrl, bySeat, recommended);
     showDecision(model, candidates, recommended);
-    showOwnWaits(candidates.find(candidate => candidate.slotId === inspecting) ?? selected);
-    const seatOrder = readOnly ? seats.keys() : liveSeatOrder;
-    seatList.replaceChildren(...Array.from(seatOrder, position =>
-      showSeat(seatHeading(position, model.turnDirection), bySeat.get(position), position)),
-    showSeat('別人怎麼讀我', model.publicView));
+    showOwnWaits();
+    showSeats(model, bySeat);
     showEvents(model.events);
   }
 

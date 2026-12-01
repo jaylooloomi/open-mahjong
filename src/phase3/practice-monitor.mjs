@@ -74,7 +74,8 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       : waitingForFrame ? '等待所選區域的新畫面。' : null;
     if (blockedReason) {
       model = { ...model, status: selecting || paused || targetBlockedReason ? 'paused' : 'waiting', blockedReason,
-        frameIndex: null, frameTimeMs: null, board: null, decision: null, remainingMs: null };
+        frameIndex: null, frameTimeMs: null, board: null, decision: null, remainingMs: null,
+        activeSeat: null, adviceState: selecting || paused || targetBlockedReason ? 'blocked' : 'waiting-table' };
       visual = null;
     } else if (unrecognizedBoardFrames >= 4) {
       model = { ...model, blockedReason: incompleteBoardHint };

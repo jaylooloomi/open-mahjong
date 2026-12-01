@@ -492,14 +492,15 @@ test("restoring settings is a cancellable draft and save clears hidden overrides
   form.querySelector("#reset").click();
   input(form.querySelector(".play_interval"), "0");
   input(form.querySelector(".claim_interval"), "0");
-  input(form.querySelector(".pause_on_blur"), "false");
+  assert.equal(form.querySelector(".pause_on_blur").value, "false");
+  input(form.querySelector(".pause_on_blur"), "true");
   input(form.querySelector(".use_sound"), "false");
   assert.equal(form.querySelector(".computer_speed").value, "custom");
   assert.equal(form.querySelector(".settings-apply").textContent, "儲存並重新開局");
   form.querySelector(".settings-apply").click();
   assert.equal(location.navigations, navigationBefore + 1);
   assert.deepEqual(Object.fromEntries(new URLSearchParams(location.search)), {
-    pause_on_blur: "false", use_sound: "false", play_interval: "0", claim_interval: "0",
+    pause_on_blur: "true", use_sound: "false", play_interval: "0", claim_interval: "0",
   });
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: "keep", PLAY_INTERVAL: 0 });
   assert.equal(stored.get("mahjongUseSound"), "false");
@@ -508,6 +509,7 @@ test("restoring settings is a cancellable draft and save clears hidden overrides
   const reloaded = (await import("../src/config.js?speed-case=restored-and-edited")).config;
   assert.deepEqual(delays(reloaded), [0, 1200]);
   assert.equal(reloaded.USE_SOUND, false);
+  assert.equal(reloaded.PAUSE_ON_BLUR, true);
   assert.equal(reloaded.CLAIM_INTERVAL, 0);
 });
 

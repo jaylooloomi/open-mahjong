@@ -13,6 +13,7 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
   let lastFrameIndex = null;
   let lastEventId = 0;
   let lastRunId = null;
+  let lastAdvice;
 
   function record(type, fields = {}) {
     if (type === 'target-selected') {
@@ -20,6 +21,7 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
       lastHealthAt = -Infinity;
       lastEventId = 0;
       lastRunId = null;
+      lastAdvice = undefined;
     }
     return journal.record([{ ...fields, type, at: new Date(now()).toISOString() }], { durable: true });
   }
@@ -44,14 +46,28 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
     const changedState = stateKey !== lastState;
     for (const event of events) {
       if (event.id <= lastEventId) break;
-      const { id, type, frameIndex, timeMs, roundId, turnId, label, detail } = event;
-      rows.push({ type: 'table-event', at, event: { id, type, frameIndex, timeMs, roundId, turnId, label, detail } });
+      const { id, type, frameIndex, timeMs, roundId, turnId, label, detail, slotId } = event;
+      rows.push({ type: 'table-event', at, event: { id, type, frameIndex, timeMs, roundId, turnId, label, detail, slotId } });
     }
     if (events.length) lastEventId = Math.max(lastEventId, events[0].id);
     rows.reverse();
     if (changedState) {
       rows.unshift({ type: 'capture-state', at, ...state, frameIndex: frameIndex ?? null });
       lastState = stateKey;
+    }
+    const decision = model.decision;
+    const advice = { status: model.adviceState, roundId, turnId, activeSeat: model.activeSeat ?? null,
+      recommendedSlotId: decision?.recommendedSlotId ?? null, candidateCount: decision?.candidates?.length ?? null };
+    const leadingIds = new Set([advice.recommendedSlotId, ...(decision?.recommendationGroups?.overall ?? [])]);
+    const leading = (decision?.candidates ?? []).filter(candidate => leadingIds.has(candidate.slotId)).map(candidate => ({
+      slotId: candidate.slotId, tile: candidate.tile, shanten: candidate.offense?.shanten, ukeire: candidate.offense?.ukeire,
+      tatsuQuality: candidate.offense?.tatsu?.quality, dealInRisk: candidate.dealInRisk?.level ?? null,
+      nextSeatImpact: candidate.nextSeatImpact?.level ?? null, reasons: candidate.reasons,
+    }));
+    const adviceKey = JSON.stringify([advice, blockedReason, leading]);
+    if (advice.status && adviceKey !== lastAdvice) {
+      rows.push({ type: 'advice-status', at, ...advice, frameIndex, reason: blockedReason ?? null, leading });
+      lastAdvice = adviceKey;
     }
     if (changedState || timestamp - lastHealthAt >= 10_000) {
       rows.push({ type: 'capture-health', at, observations, frames, lastFrameIndex, runId, roundId, turnId,

@@ -27,6 +27,7 @@ function sample(index = 48, time = 1000, options = {}) {
   Object.assign(decision, { recommendedSlotId: 'slot-2', sourceTimeMs: table.source.timeMs, sourceFrameIndex: index,
     computedAtMs: time + 25, basedOnAvailableAtMs: table.availableAtMs });
   decision.candidates[1].offense = { shanten: 0, ukeire: 3, improvements: [{ tile: '3p', shanten: -1, remaining: 3 }] };
+  decision.candidates[1].legal = 'valid';
   decision.candidates[1].reasons = ['可聽牌'];
   if (options.turnId) table.turnId = decision.turnId = options.turnId;
   if (options.waiting) {
@@ -45,6 +46,7 @@ test('live and replay data preserve separate physical duplicates, own waits and 
   assert.equal(state.frameTimeMs, 800);
   assert.equal(state.sourceTimeMs, 830);
   assert.equal(state.decision.recommendedSlotId, 'slot-2');
+  assert.equal(state.adviceState, 'ready');
   assert.deepEqual(state.decision.candidates.map(({ tile }) => tile), ['5m', '5m', null]);
   assert.notDeepEqual(state.decision.candidates[0].bounds, state.decision.candidates[1].bounds);
   assert.deepEqual(state.decision.candidates[1].waits, [{ tile: '3p', remaining: 3 }]);
@@ -94,6 +96,7 @@ test('only a later observed discard can confirm sent input, and a gap removes pr
   const blocked = display.block('capture-region-occluded');
   assert.equal(blocked.frameIndex, null);
   assert.equal(blocked.decision, null);
+  assert.equal(blocked.adviceState, 'blocked');
   assert.equal(blocked.seats.every(seat => seat.hand === null), true);
 });
 
@@ -131,7 +134,8 @@ test('a stable seat marker is not refreshed when the compositor retained it, and
   const source = { showOverlay(_frame, marks, options) { calls.push({ marks, options }); return { visible: true }; },
     hideOverlay() { calls.push('hidden'); } };
   await overlay.update(source, obs, state);
-  assert.equal(calls[0].marks.filter(mark => mark.role === 'seat').length, 3);
+  assert.deepEqual(calls[0].marks.filter(mark => mark.role === 'seat').map(mark => mark.label.split(' ')[0]),
+    ['上家', '對家', '下家']);
   assert.equal(calls[0].marks.find(mark => mark.recommended).x, 127);
   assert.equal(calls[0].options.guardRegions.length, 4);
   await overlay.update(source, { ...obs, frame: { ...obs.frame, overlayVisible: true } }, state);

@@ -33,8 +33,8 @@ const DEFAULT_CONFIG = {
   // load the page.
   PLAY_IMMEDIATELY: false,
 
-  // Do not pause games when the page loses focus
-  PAUSE_ON_BLUR: true,
+  // Continue the game when the page loses focus unless the player opts in.
+  PAUSE_ON_BLUR: false,
 
   // Debugging around drawn hands requires
   // being able to force a draw

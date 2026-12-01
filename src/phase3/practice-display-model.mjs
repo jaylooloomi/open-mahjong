@@ -3,7 +3,6 @@ import { createOpponentWaitTracker } from '../phase2/phase2-opponent-waits.mjs';
 import { createWindowsEventTimeline } from '../phase2/windows-event-timeline.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
-const seats = { bottom: '我', left: '左家', top: '對家', right: '右家' };
 const winds = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
 const controls = {
   'open-table': '開桌', start: '開始', pass: '過', chi: '吃', peng: '碰', kong: '槓',
@@ -16,8 +15,17 @@ const rectangle = box => {
 const tileName = tile => tile ? winds[tile] ?? tile[0] + ({ m: '萬', p: '筒', s: '條' }[tile[1]] ?? '') : '未知牌';
 const actionName = action => action.control ? controls[action.control] ?? action.control : '打出' + tileName(action.tile);
 
-function timelineLabel(event) {
-  const name = seats[event.position] ?? '未知座位';
+export function practiceSeatName(position, turnDirection) {
+  if (position === 'bottom') return '我';
+  if (position === 'top') return '對家';
+  if (position === 'left' || position === 'right') {
+    return position === (turnDirection === 'clockwise' ? 'left' : 'right') ? '下家' : '上家';
+  }
+  return '未知座位';
+}
+
+function timelineLabel(event, turnDirection) {
+  const name = practiceSeatName(event.position, turnDirection);
   switch (event.type) {
     case 'capture': return [event.status === 'live' ? '牌桌已辨識' : '暫停辨識', event.reason];
     case 'round-start': return ['讀到新局', event.roundId];
@@ -50,6 +58,11 @@ function normalizedDecision(table, decision) {
         ? candidate.offense.improvements.filter(item => item.shanten === -1).map(({ tile, remaining }) => ({ tile, remaining }))
         : candidate.offense?.shanten == null ? null : [] })),
   };
+}
+
+function recommendedCandidate(decision) {
+  return decision?.candidates.find(candidate => candidate.slotId === decision.recommendedSlotId &&
+    candidate.legal === 'valid' && candidate.tile);
 }
 
 function hasVisibleEffect(pending, observation) {
@@ -126,6 +139,15 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     const awaitingSameWindow = pending && pending.roundId === table?.roundId && pending.turnId === table?.turnId;
     const decision = currentFrame && cutoff !== null && at < cutoff && !awaitingSameWindow
       ? currentDecision : null;
+    let adviceState = 'unknown';
+    if (blockedReason) adviceState = 'blocked';
+    else if (view?.family === 'settlement') adviceState = 'settlement';
+    else if (awaitingSameWindow || ['claim', 'win-choice', 'variants'].includes(view?.family)) adviceState = 'waiting-action';
+    else if (state?.observation !== 'table') adviceState = 'waiting-table';
+    else if (state.activeSeat !== 'bottom') adviceState = 'waiting-turn';
+    else if (cutoff !== null && at >= cutoff) adviceState = 'expired';
+    else if (recommendedCandidate(decision)) adviceState = 'ready';
+    else if (!table.turn.canDiscard || table.turn.candidateSlots?.some(slot => !slot.tile)) adviceState = 'waiting-rack';
     return {
       mode, autoEnabled, status: blockedReason ? 'paused' : state?.observation ?? 'waiting', blockedReason,
       runId: table?.runId ?? null, matchId: table?.matchId ?? null,
@@ -134,6 +156,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       availableAt: new Date(performance.timeOrigin + at).toISOString(),
       width: currentFrame?.width ?? null, height: currentFrame?.height ?? null,
       turnDirection: state?.turnDirection ?? null,
+      activeSeat: state?.activeSeat ?? null, adviceState,
       board: currentFrame ? rectangle(view.board) : null, geometryVersion: currentFrame?.geometry.version ?? null,
       remainingMs: decision && cutoff !== Infinity ? Math.max(0, cutoff - at) : null,
       seats: positions.map(position => {
@@ -157,7 +180,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     while (cursor < tableTimeline.latest()) {
       const change = tableTimeline.read(cursor);
       for (const event of change.events) {
-        const [label, detail] = timelineLabel(event);
+        const [label, detail] = timelineLabel(event, table.state.turnDirection);
         add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail);
       }
       cursor += change.events.length;
@@ -189,15 +212,16 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       if (!pending) actionState = null;
     }
     currentDecision = normalizedDecision(table, decision);
-    if (currentDecision && !advisedTurns.has(table.turnId)) {
+    const recommended = recommendedCandidate(currentDecision);
+    if (recommended && !advisedTurns.has(table.turnId)) {
       advisedTurns.add(table.turnId);
-      const recommended = currentDecision.candidates.find(candidate => candidate.slotId === decision.recommendedSlotId);
       const recommendedIds = decision.recommendationGroups?.overall ?? [];
-      const namedTiles = [...new Set(currentDecision.candidates.filter(candidate => recommendedIds.includes(candidate.slotId))
+      const namedTiles = [...new Set(currentDecision.candidates.filter(candidate => candidate.legal === 'valid' &&
+        candidate.tile && recommendedIds.includes(candidate.slotId))
         .map(candidate => tileName(candidate.tile)))];
-      const label = namedTiles.length > 1 ? '並列推薦 · ' + namedTiles.join('、') : '總推薦 · ' + tileName(recommended?.tile);
+      const label = namedTiles.length > 1 ? '並列推薦 · ' + namedTiles.join('、') : '總推薦 · ' + tileName(recommended.tile);
       add('advice', decision.computedAtMs - sourceStart, frame.frameIndex, label,
-        recommended?.reasons?.[0] ?? null, { slotId: decision.recommendedSlotId });
+        recommended.reasons?.[0] ?? null, { slotId: decision.recommendedSlotId });
     }
     return projection();
   }

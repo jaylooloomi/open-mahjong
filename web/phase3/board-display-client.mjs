@@ -8,6 +8,9 @@ let capturePending = false;
 let captureError = null;
 let windowsConnection = null;
 let windowsDisplayMode = 'attached';
+let lastLivePreview = null;
+const temporaryCapturePauses = new Set(['capture-region-occluded', 'window-not-foreground', 'window-hidden-or-minimized',
+  'capture-geometry-changed', 'overlay-pixels-still-present', '擷取已暫停。']);
 
 async function sendCommand(state) {
   if (windowsBoard) {
@@ -25,7 +28,7 @@ async function command(state) {
   try {
     await sendCommand(state);
   } catch (error) {
-    if (current) paint({ ...current, status: 'paused', blockedReason: error.message });
+    if (current) paint({ ...current, status: 'paused', blockedReason: error.message, adviceState: 'blocked', decision: null });
   }
 }
 
@@ -98,13 +101,16 @@ function setupLayout() {
       return response.ok ? await response.json() : null;
     } catch { return null; }
   }
-  void loadLayout().then(initialLayout => mountPanelLayout({ grid, toolbar, initialLayout,
-    async onSave(layout) {
-      const response = await fetch('./layout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(layout), signal: AbortSignal.timeout(3000) });
-      if (!response.ok) throw new Error('無法儲存布局，請再試一次。');
-    },
-  }));
+  void loadLayout().then(initialLayout => {
+    mountPanelLayout({ grid, toolbar, initialLayout,
+      async onSave(layout) {
+        const response = await fetch('./layout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(layout), signal: AbortSignal.timeout(3000) });
+        if (!response.ok) throw new Error('無法儲存布局，請再試一次。');
+      },
+    });
+    grid.dataset.layoutReady = '';
+  });
 }
 
 setupLayout();
@@ -112,7 +118,21 @@ setupLayout();
 function paint(model) {
   if (windowsBoard) model = { ...model, mode: windowsDisplayMode };
   current = model;
-  panel.render(model, model.frameIndex === null ? null : './frame/' + model.frameIndex + '.bmp', { capturePending, captureError });
+  let previewFrame = model.frameIndex;
+  if (model.captureControls?.hasTarget && !model.captureControls.selecting && !model.captureControls.paused &&
+      model.status === 'table' && model.runId && model.board && model.frameIndex != null) {
+    const { runId, frameIndex, width, height, board, turnDirection, seats, publicView, decision } = model;
+    lastLivePreview = { runId, frameIndex, width, height, board, turnDirection, seats, publicView, decision };
+  } else if (lastLivePreview && model.captureControls?.hasTarget && !model.captureControls.selecting &&
+      model.status === 'paused' && model.runId === lastLivePreview.runId && temporaryCapturePauses.has(model.blockedReason)) {
+    const { frameIndex, width, height, board, turnDirection, seats, publicView, decision } = lastLivePreview;
+    previewFrame = frameIndex;
+    model = { ...model, width, height, board, turnDirection, seats, publicView, analysisPaused: true,
+      lastPreviewDecision: decision, decision: null };
+  } else {
+    lastLivePreview = null;
+  }
+  panel.render(model, previewFrame == null ? null : './frame/' + previewFrame + '.bmp', { capturePending, captureError });
 }
 
 function disconnect(reason = '即時來源已中斷') {

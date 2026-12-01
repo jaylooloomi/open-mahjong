@@ -1,7 +1,7 @@
 import { phaseTwoAdviceDeadline } from '../phase2/phase2-contract.mjs';
+import { practiceSeatName } from './practice-display-model.mjs';
 import { practiceControlGuardRegions, practiceDiscardGuardRegions } from './practice-pixel-guard.mjs';
 
-const positionName = { left: '左家', top: '對家', right: '右家' };
 const seatBoxes = { left: [0.12, 0.23, 0.29, 0.043], top: [0.36, 0.14, 0.28, 0.043], right: [0.59, 0.23, 0.29, 0.043] };
 const riskName = { low: '低', medium: '中', moderate: '中', high: '高', severe: '很高', critical: '很高' };
 const wind = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
@@ -17,13 +17,18 @@ function suggestions(model, board) {
     const extra = seat.groups.length > 1 ? ' ＋' + (seat.groups.length - 1) + '組' : '';
     result.push({ x: board.x + Math.round(x * board.width), y: board.y + Math.round(y * board.height),
       width: Math.round(w * board.width), height: Math.round(h * board.height),
-      label: positionName[seat.position] + ' ' + text + extra, role: 'seat', anchor: seat.position });
+      label: practiceSeatName(seat.position, model.turnDirection) + ' ' + text + extra, role: 'seat', anchor: seat.position });
   }
   const pick = model.decision?.candidates.find(candidate => candidate.slotId === model.decision.recommendedSlotId);
   if (pick?.bounds && pick.tile) {
     const [x, y, width, height] = pick.bounds;
     const risk = riskName[pick.dealInRisk?.level] ?? '未知';
-    result.push({ x, y, width, height, label: '打 ' + face(pick.tile) + ' · 風險' + risk, recommended: true });
+    const leadingSlots = new Set(model.decision.recommendationGroups?.overall ?? []);
+    const leadingTiles = new Set(model.decision.candidates.filter(candidate => candidate.legal === 'valid' &&
+      candidate.tile && leadingSlots.has(candidate.slotId)).map(candidate => candidate.tile));
+    const label = leadingTiles.size > 1 ? '並列打 ' + [...leadingTiles].map(face).join('、')
+      : '打 ' + face(pick.tile) + ' · 風險' + risk;
+    result.push({ x, y, width, height, label, recommended: true });
   }
   return { marks: result, pick };
 }
