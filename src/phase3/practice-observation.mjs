@@ -32,7 +32,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const settlement = view.family === 'settlement' ? readPracticeSettlement(pixels, board, view.controls) : null;
     const drawOverlay = settlement?.outcome === 'draw';
     const activeSeat = table || drawOverlay ? readPracticeActiveSeat(pixels, board) : null;
-    if (view.family === 'start' || settled && table) river.reset();
+    const roundStartVisible = view.family === 'start' && view.controls.some(control =>
+      control.action === 'start' && control.state === 'enabled');
+    if (roundStartVisible || settled && table) river.reset();
     if (settlement) settled = true;
     else if (table) settled = false;
 
@@ -63,7 +65,7 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
           actionPrompts: prompt ? { visible: true } : null, seats: hands, issues: hands.flatMap(noteIssues) },
         handSlots: ownRack?.slots ?? null,
         signals: { boardVisible: table, gap: !table && !settlement, discardEligibilityUnknown: !ready,
-          observedLocalDiscardWindow: ready, orderedVisibleDiscards: observedRiver?.ordered ?? null,
+          observedLocalDiscardWindow: ready, roundStartVisible, orderedVisibleDiscards: observedRiver?.ordered ?? null,
           ...(Array.isArray(observedRiver?.history) && { confirmedVisibleDiscards: observedRiver.history,
             discardHistoryComplete: observedRiver.historyComplete === true }),
           ...(observedRiver?.animation && { discardAnimation: observedRiver.animation }) },

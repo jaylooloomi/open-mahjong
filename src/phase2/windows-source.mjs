@@ -4,6 +4,9 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const ageLimitMs = 300;
+// Guarded practice actions recapture and compare the protected pixels before
+// input. Leave room for physical capture, recognition and the durable log.
+const guardedPracticeAgeLimitMs = 500;
 const overlayAgeLimitMs = 850;
 export const windowsRegionReselectionRequired = 'capture-region-reselection-required';
 const validInteger = value => Number.isSafeInteger(value) && value >= 0;
@@ -209,7 +212,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
     const regions = guardRegions === undefined ? null : guardRegionsAt(guardRegions, frame, targetX, targetY);
     if (guardRegions !== undefined && (!stepScoped || !regions))
       return unavailable('invalid-click-pixel-guard');
-    const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + ageLimitMs);
+    const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + (regions ? guardedPracticeAgeLimitMs : ageLimitMs));
     if (!Number.isFinite(deadlineAtMs) || now() >= cutoff) return unavailable('click-deadline-passed');
     const key = JSON.stringify(evidenceIds);
     if (usedActions.has(key)) return unavailable('already-clicked');

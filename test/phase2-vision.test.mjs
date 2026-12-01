@@ -192,6 +192,27 @@ test('late settlement evidence shares its identity and unresolved gaps invalidat
   assert.equal(fresh.turn.canDiscard, true);
 });
 
+test('a visible practice start opens a new round after settlement with no readable wall count', () => {
+  const engine = createPhaseTwoVision(context);
+  const settled = engine.push(sample(100, { observation: 'settlement', settlement: { outcome: 'draw' } })).at(-1);
+  const emptyTable = time => sample(time, { activeSeat: 'bottom', remainingTiles: null, countdownSeconds: null });
+  assert.equal(engine.push(emptyTable(200)).at(-1).turn.canDiscard, null);
+  assert.equal(engine.push(emptyTable(330)).at(-1).roundId, settled.roundId);
+  const start = sample(400, { observation: 'unknown' });
+  start.observation.signals = { roundStartVisible: true };
+  engine.push(start);
+  engine.push(sample(450, { observation: 'unknown' }));
+  const withOldWall = time => sample(time, { activeSeat: 'bottom', remainingTiles: 8 });
+  assert.equal(engine.push(withOldWall(510)).at(-1).roundId, settled.roundId);
+  assert.equal(engine.push(withOldWall(645)).at(-1).roundId, settled.roundId);
+  assert.equal(engine.push(emptyTable(700)).at(-1).turn.canDiscard, null);
+  const newRound = engine.push(emptyTable(825)).at(-1);
+  assert.equal(newRound.roundId, 'round-2');
+  assert.equal(newRound.turnId, 'round-2/turn-1');
+  assert.equal(newRound.turn.canDiscard, true);
+  assert.equal(engine.push(emptyTable(960)).at(-1).roundId, newRound.roundId);
+});
+
 test('a claim can remove the known claimed tile without erasing history or unrelated river evidence', () => {
   const engine = createPhaseTwoVision(context);
   const events = [];

@@ -341,6 +341,24 @@ test('guarded practice controls retain the full hash and require a matching work
   assert.equal(sent.length, 2);
 });
 
+test('guarded input can finish a slower recheck without extending the turn or unguarded limits', async t => {
+  const { source, sent, advance } = setup(t, { practiceControls: true, recordActionIntent() {},
+    finishClick: command => ({ x: -77, y: 106, tickMs: 9310,
+      pixelGuardRgbSha256Base64: command.pixelGuard.rgbSha256Base64 }) });
+  const frame = await source.capture();
+  advance(310);
+  assert.equal((await source.clickControl(frame, controlEvidence)).reason, 'click-deadline-passed');
+  const action = { ...controlEvidence, guardRegions: orderedGuardRegions, deadlineAtMs: 2440 };
+  assert.equal((await source.clickControl(frame, action)).inputStatus, 'sent');
+  assert.equal(sent[0].until, 9440);
+
+  const delayed = await source.capture();
+  advance(500);
+  assert.equal((await source.clickControl(delayed, { ...action, stepId: 'delayed', deadlineAtMs: 4000 })).reason,
+    'click-deadline-passed');
+  assert.equal(sent.length, 1);
+});
+
 test('guard rectangles require practice step scope, window delivery and coverage of the target point', async t => {
   const legacy = setup(t);
   const ordinary = await legacy.source.capture();

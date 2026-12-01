@@ -77,7 +77,7 @@ function createRound(number, discardHistoryComplete) {
     orderedRiver: { last: null, candidate: null },
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
     ownMeldCount: null, ownCall: null,
-    result: null, settled: false,
+    result: null, settled: false, sawRoundStart: false,
   };
 }
 
@@ -411,8 +411,12 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     const rows = state.seats.map((_, index) => riverAt(state, index));
     const empty = board && rows.every(row => row !== null && row.length === 0);
     const landed = rows.reduce((sum, row) => sum + (row?.length ?? 0), 0);
-    const fresh = round && empty && Number.isSafeInteger(wall) && wall >= 55 &&
-      (round.settled || round.wallAfterPlay !== null && wall - round.wallAfterPlay >= 12);
+    if (round?.settled && observation.signals?.roundStartVisible === true) round.sawRoundStart = true;
+    // A visible start prompt after settlement can corroborate a visibly empty
+    // table even when the practice client's wall digits are unreadable.
+    const fresh = round && empty && ((Number.isSafeInteger(wall) && wall >= 55 &&
+      (round.settled || round.wallAfterPlay !== null && wall - round.wallAfterPlay >= 12)) ||
+      (wall === null && round.sawRoundStart));
     if (fresh) round.resetSinceMs ??= source.timeMs;
     else if (round) round.resetSinceMs = null;
     if ((!round && (board || resultVisible)) || fresh && source.timeMs - round.resetSinceMs >= 120) {
