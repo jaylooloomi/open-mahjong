@@ -15,6 +15,22 @@ const statuses = {
   table: '牌桌已辨識', settlement: '結算',
 };
 const callNames = { chi: '吃', pon: '碰', peng: '碰', kong: '槓', hu: '胡' };
+const captureStatuses = {
+  required: '請先框選牌桌區域。', selecting: '請在目標視窗框選牌桌區域。', selected: '已設定牌桌區域。',
+  cancelled: '已取消框選。', failed: '框選未完成，請重試。',
+};
+const strategyModes = { offense: '偏進攻', defense: '偏防守' };
+const inputRefusals = {
+  'already-clicked': '這一巡已點牌。', 'click-deadline-passed': '候選畫面已過期，等待新影格。',
+  'click-frame-pixels-changed': '目標畫面已變，正在重驗。', 'click-target-not-current': '目標不在前景或位置已變。',
+  'window-click-target-unavailable': '目標視窗目前無法接收無障礙點擊。',
+  'window-click-not-delivered': '目標視窗未收到無障礙點擊。', 'window-click-unconfirmed': '本巡尚無法確認點擊結果。',
+};
+const riskEvidence = {
+  'passed-win': '有過水證據', 'visible-wait': '符合可確認的牌形等待', 'visible-non-wait': '未列在可確認的牌形等待',
+  'visible-blocked-shape': '可見牌數排除成牌形狀', 'declared-and-compatible-shape': '已宣告且可見牌數未排除牌形',
+  'reading-discard': '牌河可見同牌',
+};
 
 const array = value => Array.isArray(value) ? value : [];
 const nonempty = value => typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -110,8 +126,12 @@ function markBounds(bounds, board) {
  * Render the live board or a recorded model in the same interface.
  * The host provides the image in the model's capture coordinates.
  */
-export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {}) {
+export function mountBoardDisplay(root, {
+  onMode, onAuto, onCapturePaused, onSelectTarget, onClickMode, onOverlay, onStrategyMode, onStrategyStyle, readOnly = false,
+} = {}) {
   const doc = root.ownerDocument;
+  const canControlCapture = !readOnly && typeof onCapturePaused === 'function' && typeof onSelectTarget === 'function';
+  const canShowWindows = !readOnly && [onClickMode, onOverlay, onStrategyMode, onStrategyStyle].some(handler => typeof handler === 'function');
   root.classList.add('board-display');
   root.innerHTML = `
     <header class="display-header">
@@ -122,6 +142,14 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
           <button type="button" class="display-mode" data-mode-choice="side">側邊板</button>
         </div>
         <label class="display-auto"><input type="checkbox" ${readOnly ? '' : 'role="switch" '}data-board-auto> 自動點牌</label>
+        ${canControlCapture ? `<div class="display-capture-controls" role="group" aria-label="視窗擷取控制" hidden>
+          <button type="button" class="display-capture-control" data-capture-pause disabled>暫停擷取</button>
+          <button type="button" class="display-capture-control" data-capture-select disabled>重新框選</button>
+        </div>` : ''}
+        ${canShowWindows ? `<div class="display-windows-input" role="group" aria-label="視窗點擊與標註" hidden>
+          <label class="display-auto" title="無障礙點擊保留實體游標位置。"><input type="checkbox" role="switch" data-windows-cursor disabled> 保留游標</label>
+          <label class="display-auto"><input type="checkbox" role="switch" data-windows-overlay disabled> 標註原視窗</label>
+        </div>` : ''}
       </div>
     </header>
     <div class="display-status" aria-label="擷取狀態">
@@ -129,6 +157,9 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       <span data-board-scope></span>
       <time data-board-clock></time>
       <span class="display-blocked" data-board-blocked hidden></span>
+      ${canControlCapture ? '<span class="display-capture-notice" data-capture-notice role="status" hidden></span>' : ''}
+      ${canShowWindows ? `<div class="display-windows-evidence" data-windows-evidence hidden></div>
+      <span class="display-capture-notice" data-windows-notice role="status" hidden></span>` : ''}
     </div>
     <div class="display-layout">
       <div class="display-board-column">
@@ -149,12 +180,22 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       <div class="display-side">
         <section class="display-panel display-decision">
           <div class="display-heading"><h2>總推薦</h2><small data-board-deadline></small></div>
+          ${canShowWindows ? `<div class="display-strategy" data-windows-strategy hidden>
+            <div class="display-strategy-controls">
+              <label>攻守 <select data-windows-strategy-mode disabled><option value="offense">偏進攻</option><option value="defense">偏防守</option></select></label>
+              <label hidden>打法 <select data-windows-style disabled></select></label>
+            </div>
+            <p class="display-strategy-notes" data-windows-strategy-notes hidden></p>
+          </div>` : ''}
           <div class="display-hero">
             <div class="display-recommended-tiles"></div>
             <div><div class="display-choice"></div><small data-recommended-slot></small></div>
           </div>
           <p class="display-reason"></p>
           <div class="display-pills"></div>
+          ${canShowWindows ? `<details class="display-risk-details" data-windows-risk-details hidden>
+            <summary></summary><ul></ul>
+          </details>` : ''}
         </section>
         ${readOnly ? `<details class="display-panel display-comparison" open>
           <summary>全部候選牌位 <small data-candidate-count></small></summary>` :
@@ -180,6 +221,20 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
   const query = selector => root.querySelector(selector);
   const modeButtons = [...root.querySelectorAll('[data-mode-choice]')];
   const auto = query('[data-board-auto]');
+  const captureButtons = query('.display-capture-controls');
+  const pauseCapture = query('[data-capture-pause]');
+  const selectCapture = query('[data-capture-select]');
+  const captureNotice = query('[data-capture-notice]');
+  const windowsInput = query('.display-windows-input');
+  const keepCursor = query('[data-windows-cursor]');
+  const targetOverlay = query('[data-windows-overlay]');
+  const windowsEvidence = query('[data-windows-evidence]');
+  const windowsNotice = query('[data-windows-notice]');
+  const strategyBox = query('[data-windows-strategy]');
+  const strategyMode = query('[data-windows-strategy-mode]');
+  const strategyStyle = query('[data-windows-style]');
+  const strategyNotes = query('[data-windows-strategy-notes]');
+  const riskDetails = query('[data-windows-risk-details]');
   const blocked = query('[data-board-blocked]');
   const image = query('[data-board-image]');
   const preview = query('.display-preview');
@@ -193,6 +248,11 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
   const ownWaitTiles = query('[data-board-own-tiles]');
   let mode = 'attached';
   let autoEnabled = false;
+  let capturePaused = false;
+  let windowsSnapshot;
+  let turnDirection;
+  let stylesKey;
+  let riskKey;
   let inspecting = null;
   let lastTurn = null;
   if (readOnly) query('h1').textContent = '牌局回放';
@@ -210,6 +270,104 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     return position === downstream ? '下家' : '上家';
   }
 
+  function showWindows(state, { controlsLocked, captureUnavailable, error }) {
+    if (!windowsInput) return;
+    const clickMode = state?.clickMode;
+    const overlay = state?.overlay;
+    const overlayEnabled = state?.overlayEnabled ?? overlay?.enabled;
+    const hasCursor = typeof onClickMode === 'function' && ['window', 'pointer'].includes(clickMode);
+    const hasOverlay = typeof onOverlay === 'function' && typeof overlayEnabled === 'boolean';
+    windowsInput.hidden = !hasCursor && !hasOverlay;
+    keepCursor.parentElement.hidden = !hasCursor;
+    keepCursor.checked = clickMode === 'window';
+    keepCursor.disabled = !hasCursor || controlsLocked;
+    targetOverlay.parentElement.hidden = !hasOverlay;
+    targetOverlay.checked = overlayEnabled === true;
+    targetOverlay.disabled = !hasOverlay || controlsLocked || captureUnavailable || state?.observing === false;
+
+    const strategy = state?.strategy;
+    const selectableMode = typeof onStrategyMode === 'function' && Object.hasOwn(strategyModes, strategy?.mode);
+    const styles = array(state?.styles).map(nonempty).filter(Boolean);
+    const selectableStyle = typeof onStrategyStyle === 'function' && styles.length > 0;
+    strategyBox.hidden = !strategy && !selectableStyle;
+    strategyMode.parentElement.hidden = !selectableMode;
+    strategyMode.disabled = !selectableMode || controlsLocked;
+    strategyMode.value = strategy?.mode ?? '';
+    strategyStyle.parentElement.hidden = !selectableStyle;
+    strategyStyle.disabled = !selectableStyle || controlsLocked;
+    const nextStylesKey = JSON.stringify(styles);
+    if (nextStylesKey !== stylesKey) {
+      stylesKey = nextStylesKey;
+      strategyStyle.replaceChildren(...styles.map(style => {
+        const option = node('option', style);
+        option.value = style;
+        return option;
+      }));
+    }
+    strategyStyle.value = strategy?.requestedStyle ?? strategy?.styleName ?? styles[0] ?? '';
+    const nextMode = strategyModes[strategy?.nextMode];
+    const notes = [nonempty(strategy?.styleName), nonempty(strategy?.reason), nextMode ? '下局' + nextMode : null,
+      nonempty(strategy?.nextReason)].filter(Boolean);
+    const strategyText = [...new Set(notes)].join(' · ');
+    if (strategyNotes.textContent !== strategyText) strategyNotes.textContent = strategyText;
+    strategyNotes.hidden = !notes.length;
+
+    const evidence = state?.boardEvidence;
+    const count = coverage => Number.isSafeInteger(coverage?.read) && Number.isSafeInteger(coverage?.seen)
+      ? (coverage.partial ? '已辨識 ' + coverage.read + ' 張' : coverage.read + '/' + coverage.seen + ' 張') : unknown;
+    const rivers = array(evidence?.rivers).filter(river => seats.has(river?.position)).map(({ position, coverage }) =>
+      seatHeading(position, turnDirection) + ' ' + count(coverage));
+    const result = state?.lastResult;
+    const outcome = { draw: '流局', win: '胡牌' }[result?.outcome];
+    const activeSeat = state?.activeSeat ?? state?.turn?.activeSeat;
+    const countdown = state?.countdownSeconds ?? state?.turn?.countdownSeconds;
+    const rows = [
+      typeof state?.foreground === 'boolean' && !captureUnavailable && state.observing !== false ? '目標在' + (state.foreground ? '前景' : '背景') : null,
+      seats.has(activeSeat) ? '輪到' + seatHeading(activeSeat, turnDirection) : null,
+      Number.isSafeInteger(countdown) ? '畫面倒數 ' + countdown + ' 秒' : null,
+      Number.isSafeInteger(evidence?.remainingTiles) ? '牌牆剩餘 ' + evidence.remainingTiles + ' 張' : null,
+      evidence?.hand ? '手牌辨識 ' + count(evidence.hand) : null,
+      rivers.some(label => !label.endsWith(unknown)) ? '牌河 ' + rivers.join('／') : null,
+      outcome ? '最近結算 ' + outcome + (Number.isFinite(result.netDelta) ? ' · 本人 ' + result.netDelta : '') : null,
+      overlay?.visible && Number.isSafeInteger(overlay.markers) ? '原視窗標註 ' + overlay.markers + ' 個' : null,
+    ].filter(Boolean);
+    const evidenceKey = JSON.stringify(rows);
+    if (windowsEvidence.dataset.key !== evidenceKey) {
+      windowsEvidence.dataset.key = evidenceKey;
+      windowsEvidence.replaceChildren(...rows.map(value => node('span', value)));
+    }
+    windowsEvidence.hidden = !rows.length;
+
+    const refusal = nonempty(state?.refusedReason) ?? nonempty(state?.refusal);
+    const notice = !state ? null : nonempty(error) ?? (state.journalFailed ? '事件紀錄無法寫入。' :
+      state.controller === false ? '另一個分頁正在控制。' : refusal ? inputRefusals[refusal] ?? refusal : null);
+    if (windowsNotice.textContent !== (notice ?? '')) windowsNotice.textContent = notice ?? '';
+    windowsNotice.hidden = notice === null;
+  }
+
+  function showCandidateRisk(candidate) {
+    if (!riskDetails) return;
+    const opponents = windowsSnapshot ? array(candidate?.dealInRisk?.bySeat).filter(seat => seats.has(seat?.position)) : [];
+    riskDetails.hidden = !opponents.length;
+    if (!opponents.length) return;
+    const labels = opponents.map(({ position, evidence, tenpai, ...risk }) => {
+      const ready = { ready: '已聽牌', 'not-ready': '未聽牌', declared: '已宣告聽牌' }[tenpai?.state] ?? '聽牌狀態未知';
+      const waits = Array.isArray(tenpai?.waits) ? tenpai.waits.map(tileLabel).join('、') || '無' : unknown;
+      return { seat: seatHeading(position, turnDirection), detail: [ready, '牌形等待 ' + waits, '放槍 ' + riskLabel(risk),
+        ...array(evidence).map(value => riskEvidence[value]).filter(Boolean)].join(' · ') };
+    });
+    const title = tileLabel(candidate.tile) + ' ' + slotLabel(candidate.slotId) + ' · 放槍明細';
+    const key = JSON.stringify([title, labels]);
+    if (riskKey === key) return;
+    riskKey = key;
+    riskDetails.querySelector('summary').textContent = title;
+    riskDetails.querySelector('ul').replaceChildren(...labels.map(({ seat, detail }) => {
+      const item = node('li', undefined);
+      item.append(node('strong', seat), node('span', detail));
+      return item;
+    }));
+  }
+
   for (const button of modeButtons) {
     button.disabled = readOnly || typeof onMode !== 'function';
     if (!button.disabled) button.addEventListener('click', () => {
@@ -217,6 +375,16 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       if (mode !== choice) onMode(choice);
     });
   }
+  pauseCapture?.addEventListener('click', () => {
+    if (!pauseCapture.disabled) onCapturePaused(!capturePaused);
+  });
+  selectCapture?.addEventListener('click', () => {
+    if (!selectCapture.disabled) onSelectTarget();
+  });
+  keepCursor?.addEventListener('change', () => onClickMode?.(keepCursor.checked ? 'window' : 'pointer'));
+  targetOverlay?.addEventListener('change', () => onOverlay?.(targetOverlay.checked));
+  strategyMode?.addEventListener('change', () => onStrategyMode?.(strategyMode.value));
+  strategyStyle?.addEventListener('change', () => onStrategyStyle?.(strategyStyle.value));
   auto.disabled = readOnly || typeof onAuto !== 'function';
   if (!auto.disabled) auto.addEventListener('change', () => {
     const requested = auto.checked;
@@ -352,6 +520,7 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
       node('span', tileLabel(tile) + (Number.isSafeInteger(remaining) ? ' ×' + remaining : ''), 'display-pill')) : [];
     if (!values.length) values.push(node('span', Array.isArray(waits) ? '尚未聽牌' : unknown, 'display-pill'));
     ownWaitTiles.replaceChildren(...values);
+    showCandidateRisk(candidate);
   }
 
   function showSeat(name, seat, position = null) {
@@ -375,8 +544,9 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
   }
 
   function showEvents(stream) {
-    const ordered = array(stream).filter(Boolean).slice().sort((a, b) =>
-      (Number.isFinite(b.timeMs) ? b.timeMs : -1) - (Number.isFinite(a.timeMs) ? a.timeMs : -1));
+    const ordered = array(stream).filter(Boolean).sort((a, b) =>
+      Number.isSafeInteger(a.sequence) && Number.isSafeInteger(b.sequence) ? b.sequence - a.sequence :
+        (Number.isFinite(b.timeMs) ? b.timeMs : -1) - (Number.isFinite(a.timeMs) ? a.timeMs : -1));
     const rows = ordered.map(event => {
       const row = node('li');
       if (event.id != null) row.dataset.eventId = String(event.id);
@@ -392,12 +562,37 @@ export function mountBoardDisplay(root, { onMode, onAuto, readOnly = false } = {
     if (scrollTop) events.scrollTop = scrollTop;
   }
 
-  function render(model = {}, imageUrl) {
+  function render(model = {}, imageUrl, { capturePending = false, captureError = null } = {}) {
     model ??= {};
     mode = model.mode === 'side' ? 'side' : 'attached';
+    turnDirection = model.turnDirection;
+    windowsSnapshot = canShowWindows && model.windowsControls;
+    const controls = model.captureControls;
+    const captureAvailable = canControlCapture && typeof controls?.paused === 'boolean' && typeof controls?.selecting === 'boolean';
+    capturePaused = captureAvailable && controls.paused;
+    const selecting = captureAvailable && controls.selecting;
+    const selectionStatus = nonempty(controls?.targetSelectionStatus);
+    const needsTarget = captureAvailable && (selectionStatus === 'required' || controls.hasTarget === false);
+    const controlsLocked = capturePending || selecting || Boolean(windowsSnapshot &&
+      (windowsSnapshot.controller !== true || windowsSnapshot.selecting === true));
+    const captureUnavailable = capturePaused || needsTarget;
+    if (captureButtons) {
+      captureButtons.hidden = !captureAvailable;
+      selectCapture.hidden = captureAvailable && controls.canReselect === false;
+      selectCapture.disabled = !captureAvailable || controlsLocked || selectCapture.hidden;
+      pauseCapture.disabled = !captureAvailable || controlsLocked || needsTarget;
+      pauseCapture.textContent = capturePaused ? '繼續擷取' : '暫停擷取';
+      selectCapture.textContent = selecting ? '框選中…' : needsTarget ? '框選牌桌' : '重新框選';
+      const selectionNotice = Object.hasOwn(captureStatuses, selectionStatus) ? captureStatuses[selectionStatus] : selectionStatus;
+      const notice = captureAvailable ? (windowsSnapshot ? selectionNotice : nonempty(captureError) ?? selectionNotice) : null;
+      if (captureNotice.textContent !== (notice ?? '')) captureNotice.textContent = notice ?? '';
+      captureNotice.hidden = notice === null;
+    }
+    showWindows(windowsSnapshot, { controlsLocked, captureUnavailable, error: captureError });
     autoEnabled = model.autoEnabled === true;
-    auto.disabled = readOnly || typeof onAuto !== 'function' || model.autoAllowed === false;
-    if (!readOnly) auto.parentElement.title = nonempty(model.autoHint) ?? (auto.disabled ? '此工作階段未啟用自動點牌。' : '');
+    auto.disabled = readOnly || typeof onAuto !== 'function' || model.autoAllowed === false || controlsLocked || captureUnavailable || windowsSnapshot?.journalFailed === true;
+    if (!readOnly) auto.parentElement.title = capturePaused || selecting ? '擷取恢復後才能開啟自動點牌。'
+      : nonempty(model.autoHint) ?? (auto.disabled ? '此工作階段未啟用自動點牌。' : '');
     root.dataset.mode = mode;
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;

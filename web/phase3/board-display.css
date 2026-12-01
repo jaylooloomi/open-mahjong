@@ -109,6 +109,40 @@ body { margin: 0; }
 .live-board-display .display-auto:hover:has(input:enabled) { border-color: var(--accent); }
 .live-board-display .display-auto:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .live-board-display .display-auto input:focus-visible { outline: none; }
+.display-capture-controls, .display-windows-input, .display-strategy-controls { display: flex; flex-wrap: wrap; gap: 5px; }
+.display-capture-control {
+  min-height: var(--toolbar-height, 34px);
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.display-capture-control:hover:enabled { border-color: var(--accent); }
+.display-capture-control:disabled { color: var(--muted); cursor: default; }
+.display-strategy { margin: 7px 0; }
+.display-strategy-controls label { display: inline-flex; min-width: 0; align-items: center; gap: 5px; }
+.display-strategy-controls select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+}
+.display-strategy-controls select:disabled { color: var(--muted); }
+.board-display .display-strategy-notes { margin-top: 5px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.display-risk-details { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.display-risk-details summary { color: var(--accent); cursor: pointer; }
+.display-risk-details ul { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.display-risk-details li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere; }
+.display-risk-details li strong { color: var(--text); }
 .display-inspect-slot { padding: 0; border: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
 
 .display-status {
@@ -125,7 +159,8 @@ body { margin: 0; }
 
 .display-status strong { color: var(--accent); }
 .display-status time { color: var(--muted); }
-.display-blocked { flex-basis: 100%; color: var(--accent); }
+.display-blocked, .display-capture-notice { flex-basis: 100%; color: var(--accent); }
+.display-windows-evidence { display: flex; flex-basis: 100%; flex-wrap: wrap; gap: 3px 12px; color: var(--muted); }
 
 .display-layout {
   display: grid;

@@ -15,6 +15,7 @@
     "accept:phase2:canvas": "node scripts/verify-windows-canvas.mjs",
     "phase2:dashboard": "node scripts/phase2-windows-dashboard.mjs",
     "phase3:baseline": "node scripts/phase3-practice-baseline.mjs",
+    "phase3:monitor": "node scripts/phase3-windows-practice.mjs --board-display --pick",
     "phase3:window": "node scripts/phase3-windows-practice.mjs",
     "phase3:board-replay": "node scripts/render-phase3-board-replay.mjs",
     "accept:phase3": "node scripts/phase3-acceptance.mjs",

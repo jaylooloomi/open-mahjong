@@ -2,22 +2,59 @@ import { mountBoardDisplay } from './board-display.mjs';
 import { mountPanelLayout } from './panel-layout.mjs';
 
 const root = document.getElementById('board-display');
-const messages = new EventSource('./events');
+const windowsBoard = location.pathname === '/board/';
 let current = null;
+let capturePending = false;
+let captureError = null;
+let windowsConnection = null;
+let windowsDisplayMode = 'attached';
+
+async function sendCommand(state) {
+  if (windowsBoard) {
+    if (!windowsConnection) throw new Error('正在連接 Windows 監控。');
+    return windowsConnection.command(state);
+  }
+  const response = await fetch('./control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null))?.error;
+    throw new Error(typeof error === 'string' && error ? error : '無法連線到擷取控制。');
+  }
+}
 
 async function command(state) {
   try {
-    const response = await fetch('./control', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
-    if (!response.ok) throw new Error((await response.json()).error);
+    await sendCommand(state);
   } catch (error) {
     if (current) paint({ ...current, status: 'paused', blockedReason: error.message });
   }
 }
 
+async function captureCommand(state) {
+  if (!current?.captureControls || current.captureControls.selecting || capturePending) return;
+  capturePending = true;
+  captureError = null;
+  paint(current);
+  try { await sendCommand(state); }
+  catch (error) { captureError = '擷取控制失敗 · ' + error.message; }
+  finally {
+    capturePending = false;
+    if (current) paint(current);
+  }
+}
+
 const panel = mountBoardDisplay(root, {
-  onMode: mode => command({ mode }),
-  onAuto: autoEnabled => command({ autoEnabled }),
+  onMode(mode) {
+    if (!windowsBoard) return command({ mode });
+    windowsDisplayMode = mode;
+    if (current) paint(current);
+  },
+  onAuto: autoEnabled => windowsBoard ? captureCommand({ autoEnabled }) : command({ autoEnabled }),
+  onCapturePaused: capturePaused => captureCommand({ capturePaused }),
+  onSelectTarget: () => captureCommand({ selectTarget: true }),
+  onClickMode: clickMode => captureCommand({ clickMode }),
+  onOverlay: overlayEnabled => captureCommand({ overlayEnabled }),
+  onStrategyMode: strategyMode => captureCommand({ strategyMode }),
+  onStrategyStyle: strategyStyle => captureCommand({ strategyStyle }),
 });
 
 function setupLayout() {
@@ -77,14 +114,23 @@ function setupLayout() {
 setupLayout();
 
 function paint(model) {
+  if (windowsBoard) model = { ...model, mode: windowsDisplayMode };
   current = model;
-  panel.render(model, model.frameIndex === null ? null : './frame/' + model.frameIndex + '.bmp');
+  panel.render(model, model.frameIndex === null ? null : './frame/' + model.frameIndex + '.bmp', { capturePending, captureError });
 }
 
-messages.onmessage = message => paint(JSON.parse(message.data));
-messages.onerror = () => {
-  if (current) paint({ ...current, status: 'paused', blockedReason: '即時來源已中斷', decision: null,
-    frameIndex: null, board: null, overlay: null });
-};
+function disconnect(reason = '即時來源已中斷') {
+  paint({ ...current, status: 'disconnected', blockedReason: reason, decision: null, events: current?.events ?? [],
+    frameIndex: null, board: null, overlay: null, captureControls: null, windowsControls: null, autoAllowed: false,
+    autoEnabled: false });
+}
 
-window.addEventListener('pagehide', () => messages.close());
+if (windowsBoard) {
+  const { connectWindowsBoard } = await import('./windows-board-transport.mjs');
+  windowsConnection = connectWindowsBoard({ onModel: paint, onDisconnect: disconnect });
+} else {
+  const messages = new EventSource('./events');
+  messages.onmessage = message => paint(JSON.parse(message.data));
+  messages.onerror = () => disconnect();
+  window.addEventListener('pagehide', () => messages.close());
+}

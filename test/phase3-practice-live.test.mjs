@@ -46,3 +46,23 @@ test('the Windows practice pipeline consumes frame pixels and sends an opted-in 
   assert.equal(clicks.length, 1);
   assert.equal(repeated.action.reason, 'practice-waiting-for-visible-change');
 });
+
+test('a replacement practice source keeps globally unique frame and table evidence indices', async t => {
+  let tickMs = 100;
+  const live = createPracticeWindowLive({ handle: 60, processId: 11, region, initialFrameIndex: 37,
+    worker: {
+      async request() {
+        return { tickMs: tickMs++, rgb,
+          geometry: { processId: 11, version: 'board', foreground: true, width: region.width, height: region.height } };
+      },
+      close() {},
+    },
+    observe: () => ({ observation, river: null, view: { family: 'unknown', board: null, controls: [] } }),
+  });
+  t.after(() => live.close());
+  for (const index of [37, 38]) {
+    const { frame, table } = await live.tick();
+    assert.equal(frame.frameIndex, index);
+    assert.equal(table.source.frameIndex, index);
+  }
+});

@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { panelLayoutPreferences, servePanelLayout } from '../shared/panel-layout-preferences.mjs';
+import { boardDisplayBitmap, readBoardDisplayAssets } from '../phase3/practice-display-server.mjs';
 import { phaseTwoAdviceDeadline } from './phase2-contract.mjs';
 import { DEFAULT_STRATEGY_PROFILE } from './phase2-strategy.mjs';
+import { windowsBoardDisplayModel } from './windows-board-display-model.mjs';
 import { createWindowsPhaseTwoLive } from './windows-live.mjs';
 import { createWindowsEventTimeline } from './windows-event-timeline.mjs';
 
@@ -49,7 +51,9 @@ function summarizeBoardEvidence(state) {
 
 export async function serveWindowsDashboard({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   port = 43183, record, calibrationModel, selectTarget, initialClickMode = 'pointer', createLive = createWindowsPhaseTwoLive,
-  layoutStore = panelLayoutPreferences('windows-dashboard') } = {}) {
+  layoutStore = panelLayoutPreferences('windows-dashboard'), boardLayoutStore = panelLayoutPreferences('board-display') } = {}) {
+  const boardAssets = await readBoardDisplayAssets();
+  const styles = Object.keys(profile.styles);
   const recordActionIntent = record ? intent => record([{ type: 'action-intent', intent }], { durable: true }) : undefined;
   let clickMode = initialClickMode;
   const openTarget = (target, style) => createLive({ ...target, style, profile, calibrationModel, recordActionIntent, clickMode });
@@ -122,7 +126,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
   function flushViewer(id, viewer) {
     if (viewer.response.destroyed || viewer.response.writableEnded || viewer.writeBlocked || viewer.sentRevision === revision) return;
     viewer.sentRevision = revision;
-    viewer.writeBlocked = !viewer.response.write(`data: ${JSON.stringify(snapshot(id))}\n\n`);
+    const state = snapshot(id);
+    const model = viewer.boardView ? windowsBoardDisplayModel(state, { table: current?.table,
+      events: timeline.read(Math.max(0, timeline.latest() - 100)).events,
+      canReselect: typeof selectTarget === 'function', styles }) : state;
+    viewer.writeBlocked = !viewer.response.write(`data: ${JSON.stringify(model)}\n\n`);
   }
 
   function publish() {
@@ -221,6 +229,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       if (!stillOwnsSelection()) return;
       if (!target) {
         selectionNotice = 'cancelled';
+        await writeJournal([{ type: 'target-selection', at: new Date().toISOString(), status: 'cancelled' }]);
         return;
       }
       const replacement = openTarget(target, live.strategyStatus().requestedStyle);
@@ -228,7 +237,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       live = replacement;
       const before = timeline.latest();
       timeline.target();
-      await writeJournal(timeline.read(before).events.map(timelineJournalEntry));
+      await writeJournal([{ type: 'target-selection', at: new Date().toISOString(), status: 'selected', target },
+        ...timeline.read(before).events.map(timelineJournalEntry)]);
       lastResult = null;
       lastAction = null;
       paused = false;
@@ -237,8 +247,11 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     publish();
     try {
       await request.task;
-    } catch {
-      if (stillOwnsSelection()) selectionNotice = 'failed';
+    } catch (error) {
+      if (stillOwnsSelection()) {
+        selectionNotice = 'failed';
+        await writeJournal([{ type: 'target-selection', at: new Date().toISOString(), status: 'failed', reason: error.message }]);
+      }
     } finally {
       if (selection === request) {
         selection = null;
@@ -272,7 +285,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
             } else {
               const { frame, messages, decision, action } = outcome;
               const index = previewIndex++;
-              previews.set(index, Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength));
+              previews.set(index, { frame, bitmap: null });
               if (previews.size > 3) previews.delete(previews.keys().next().value);
               current = { preview: { index, width: frame.width, height: frame.height }, table,
                 foreground: frame.geometry.foreground, decision, refusal: action?.reason ?? null,
@@ -324,20 +337,37 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
     try {
       if (request.headers.host !== new URL(origin).host) return json(response, 403, { error: 'local-origin-required' });
       const url = new URL(request.url, origin);
+      if (url.pathname.startsWith('/board/')) {
+        const path = url.pathname.slice('/board/'.length);
+        if (request.method === 'GET' && Object.hasOwn(boardAssets, path)) {
+          response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+          const { body, mime } = boardAssets[path];
+          return send(response, 200, body, mime);
+        }
+        const index = /^frame\/([0-9]+)\.bmp$/u.exec(path)?.[1];
+        if (request.method === 'GET' && index !== undefined) {
+          const preview = previews.get(Number(index));
+          if (!preview) return json(response, 404, { error: 'expired' });
+          preview.bitmap ??= boardDisplayBitmap(preview.frame);
+          return send(response, 200, preview.bitmap, 'image/bmp');
+        }
+      }
       if (request.method === 'GET' && Object.hasOwn(staticFiles, url.pathname)) {
         const [file, type] = staticFiles[url.pathname];
         return send(response, 200, await readFile(new URL(file, assets)), type);
       }
-      if (url.pathname === '/layout' && ['GET', 'POST'].includes(request.method)) {
+      if (['/layout', '/board/layout'].includes(url.pathname) && ['GET', 'POST'].includes(request.method)) {
         if (request.method === 'POST') {
           if (request.headers.origin !== origin) return json(response, 403, { error: 'local-origin-required' });
           if (request.headers['content-type'] !== 'application/json') return json(response, 415, { error: 'json-required' });
         }
-        return await servePanelLayout(request, response, layoutStore);
+        return url.pathname === '/board/layout'
+          ? await servePanelLayout(request, response, boardLayoutStore, { surface: 'board-display' })
+          : await servePanelLayout(request, response, layoutStore);
       }
       if (request.method === 'GET' && url.pathname === '/config') return json(response, 200, {
         key, leaseMs, canReselect: typeof selectTarget === 'function',
-        strategy: { profileVersion: profile.version, styles: Object.keys(profile.styles) },
+        strategy: { profileVersion: profile.version, styles },
       });
       if (request.method === 'GET' && url.pathname === '/events') {
         if (url.searchParams.get('key') !== key) return json(response, 403, { error: 'viewer-authentication' });
@@ -349,7 +379,8 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       }
       if (request.method === 'GET' && url.pathname.startsWith('/preview/')) {
         const preview = previews.get(Number(url.pathname.slice('/preview/'.length)));
-        return preview ? send(response, 200, preview, 'application/octet-stream') : json(response, 404, { error: 'expired' });
+        return preview ? send(response, 200, Buffer.from(preview.frame.data.buffer, preview.frame.data.byteOffset,
+          preview.frame.data.byteLength), 'application/octet-stream') : json(response, 404, { error: 'expired' });
       }
       if (url.pathname !== '/stream' && url.pathname !== '/control') return json(response, 404, { error: 'unknown-resource' });
       const id = url.searchParams.get('id');
@@ -358,7 +389,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
         if (viewers.size >= 8 || viewers.has(id)) return json(response, 409, { error: 'viewer-already-connected' });
         response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
         response.flushHeaders();
-        const viewer = { response, writeBlocked: false, sentRevision: -1 };
+        const viewer = { response, writeBlocked: false, sentRevision: -1, boardView: url.searchParams.get('view') === 'board' };
         viewers.set(id, viewer);
         if (!controller) {
           controller = id;
@@ -422,6 +453,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
       } else if (command === 'style' && typeof value === 'string' && Object.hasOwn(profile.styles, value)) {
         live.setStyle(value);
         invalidate(paused ? 'paused' : 'starting');
+        await recordControl({ style: value });
       } else if (command !== 'heartbeat') return json(response, 400, { error: 'unknown-control' });
       if (response.destroyed || abort.signal.aborted) return;
       publish();
@@ -443,6 +475,7 @@ export async function serveWindowsDashboard({ handle, region, processId, layout,
 
   return Object.freeze({
     url: origin + '/',
+    boardUrl: origin + '/board/',
     async close() {
       const selecting = selection?.task;
       abort.abort();

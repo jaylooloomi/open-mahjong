@@ -9,6 +9,7 @@ const assets = {
   'board-display.css': ['board-display.css', 'text/css; charset=utf-8'],
   'board-display.mjs': ['board-display.mjs', 'text/javascript; charset=utf-8'],
   'board-display-client.mjs': ['board-display-client.mjs', 'text/javascript; charset=utf-8'],
+  'windows-board-transport.mjs': ['windows-board-transport.mjs', 'text/javascript; charset=utf-8'],
   'panel-layout.mjs': ['../shared/panel-layout.mjs', 'text/javascript; charset=utf-8'],
   'panel-layout.css': ['../shared/panel-layout.css', 'text/css; charset=utf-8'],
 };
@@ -18,7 +19,7 @@ const headers = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
 };
 
-function imageBytes(frame) {
+export function boardDisplayBitmap(frame) {
   const { width, height, data } = frame;
   const stride = Math.ceil(width * 3 / 4) * 4;
   const output = Buffer.alloc(54 + stride * height);
@@ -43,12 +44,16 @@ function imageBytes(frame) {
   return output;
 }
 
+export async function readBoardDisplayAssets() {
+  return Object.fromEntries(await Promise.all(Object.entries(assets).map(async ([path, [file, mime]]) =>
+    [path, { body: await readFile(new URL(file, assetRoot)), mime }])));
+}
+
 export async function servePracticeDisplay({ port = 0, command, initial, layoutStore = panelLayoutPreferences('board-display') }) {
   const prefix = '/' + randomBytes(24).toString('base64url') + '/';
   const subscribers = new Set();
   const pictures = new Map();
-  const bundled = Object.fromEntries(await Promise.all(Object.entries(assets).map(async ([path, [file, mime]]) =>
-    [path, { body: await readFile(new URL(file, assetRoot)), mime }])));
+  const bundled = await readBoardDisplayAssets();
   let latest = initial;
   let origin;
 
@@ -100,7 +105,7 @@ export async function servePracticeDisplay({ port = 0, command, initial, layoutS
       const index = /^frame\/([0-9]+)\.bmp$/u.exec(key)?.[1];
       const picture = index === undefined ? null : pictures.get(Number(index));
       if (picture) {
-        picture.bytes ??= imageBytes(picture.frame);
+        picture.bytes ??= boardDisplayBitmap(picture.frame);
         return dispatchResponse(res, 200, picture.bytes, 'image/bmp');
       }
     }

@@ -10,7 +10,8 @@ import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const usage = `npm run phase2:dashboard -- [--open] [--profile-source <MP4>] [--profile <MD>] [--calibration <JSON>] [--events <new.ndjson>] [--port <port>]
   不指定視窗即開啟框選工具。
-  --open 框選後自動開啟分析面板，預設將日誌寫入 output/windows-sessions/。
+  框選後使用三欄即時面板，預設將日誌寫入 output/windows-sessions/。
+  --open 框選後自動開啟分析面板。
   --open 使用預設連接埠時，如遭占用會自動改用可用的本機連接埠。
   --list-windows 可列出可選視窗。
   --title <完整視窗標題> 或 --handle=<HWND>，搭配 --region <x,y,width,height> 或 --whole-client。
@@ -125,8 +126,8 @@ async function main() {
   if (!explicitTarget && (shapeSpecified || values['process-id'] !== undefined) ||
       values.region !== undefined && !/^\d+,\d+,\d+,\d+$/u.test(values.region) ||
       port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) throw new Error(usage);
-  const logPath = values.events !== undefined ? resolve(values.events) : values.open ? await defaultJournalPath() : null;
-  const log = logPath === null ? null : await openWindowsEventJournal(logPath);
+  const logPath = values.events !== undefined ? resolve(values.events) : await defaultJournalPath();
+  const log = await openWindowsEventJournal(logPath);
   let dashboard;
   let stage = 'session-start';
   try {
@@ -163,7 +164,9 @@ async function main() {
     await log?.close();
     throw error;
   }
-  console.log(dashboard.url);
+  const panelUrl = dashboard.boardUrl;
+  console.log(panelUrl);
+  if (!values.open) console.log(`日誌 ${logPath}`);
   const stop = async () => {
     process.off('SIGINT', stop);
     try {
@@ -178,10 +181,10 @@ async function main() {
   process.on('SIGINT', stop);
   if (values.open) {
     try {
-      await openWindowsPanel(dashboard.url);
+      await openWindowsPanel(panelUrl);
     } catch (error) {
       await recordSessionError(log, 'open-browser', error);
-      console.warn(`無法自動開啟分析面板。可在瀏覽器開啟 ${dashboard.url}。 ${error.message}`);
+      console.warn(`無法自動開啟分析面板。可在瀏覽器開啟 ${panelUrl}。 ${error.message}`);
     }
   }
 }

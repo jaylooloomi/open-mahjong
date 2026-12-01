@@ -12,7 +12,10 @@ import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-ove
 import { servePracticeDisplay } from '../src/phase3/practice-display-server.mjs';
 import { createPracticeWindowLive, locateWindowsPracticeTarget } from '../src/phase3/practice-live.mjs';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
+import { openPracticeMonitorLog } from '../src/phase3/practice-monitor-log.mjs';
+import { runPracticeMonitor } from '../src/phase3/practice-monitor.mjs';
 import { createPracticeObservationReader } from '../src/phase3/practice-observation.mjs';
+import { chooseWindowsTarget } from './windows-target-picker.mjs';
 
 const captureTargetMs = 100;
 
@@ -21,13 +24,14 @@ const { values } = parseArgs({ options: {
   output: { type: 'string' }, help: { type: 'boolean' }, auto: { type: 'boolean' }, rounds: { type: 'string' },
   'gate-report': { type: 'string' }, exercise: { type: 'string' },
   'board-display': { type: 'boolean' }, 'display-port': { type: 'string' }, 'display-mode': { type: 'string' },
-  'allow-auto': { type: 'boolean' },
+  'allow-auto': { type: 'boolean' }, pick: { type: 'boolean' },
 } });
 if (values.help) {
   console.log('Usage: node scripts/phase3-windows-practice.mjs [--handle <HWND> --region <x,y,w,h> [--pid <PID>]] [--seconds <number>] [--output <new-directory>] [--auto --gate-report <file> [--rounds <count> | --exercise <sequence.json>]]');
   console.log('Observes the selected Windows practice table by default. Automatic input requires passing the first six acceptance checks.');
   console.log('--board-display starts the private local board-first panel and records display.ndjson. --display-mode side starts with the separate panel.');
   console.log('--allow-auto permits the panel to arm input using the same prerequisites as --auto, with input initially disabled.');
+  console.log('--board-display --pick opens the board panel without a source. Select a window region in the panel. This mode watches only, records monitor.ndjson, and runs until Ctrl+C unless --seconds is supplied.');
   process.exit(0);
 }
 
@@ -39,20 +43,25 @@ const processId = Number(values.pid ?? 0);
 let automatic = values.auto === true;
 const autoAllowed = automatic || values['allow-auto'] === true;
 const boardDisplay = values['board-display'] === true;
+const pick = values.pick === true;
 const displayPort = Number(values['display-port'] ?? 0);
 const displayMode = values['display-mode'] ?? 'attached';
-const seconds = Number(values.seconds ?? (boardDisplay ? 1200 : automatic ? 300 : 20));
+const seconds = pick && values.seconds === undefined ? null : Number(values.seconds ?? (boardDisplay ? 1200 : automatic ? 300 : 20));
+const explicitTarget = values.handle !== undefined || values.region !== undefined || values.pid !== undefined;
+assert.ok(!pick || boardDisplay && !explicitTarget && !autoAllowed && values['gate-report'] === undefined &&
+  values.exercise === undefined && values.rounds === undefined,
+  '--pick requires --board-display and cannot be combined with a fixed source or automatic input options.');
 const roundLimit = Number(values.rounds ?? 1);
 assert.ok(values.exercise === undefined || automatic && values.rounds === undefined,
   'Use a control exercise with --auto and without a round limit.');
 const exercise = values.exercise === undefined ? null : createPracticeControlExercise(JSON.parse(await readFile(resolve(values.exercise), 'utf8')));
-const explicitTarget = values.handle !== undefined || values.region !== undefined || values.pid !== undefined;
 if (explicitTarget || autoAllowed) assert.ok(isWindowsWindowHandle(handle) && coordinates.length === 4 && isWindowsCaptureRegion(region),
   'Specify the selected practice window and physical-pixel client capture region for this run.');
 assert.ok(Number.isInteger(displayPort) && displayPort >= 0 && displayPort <= 65535 && ['attached', 'side'].includes(displayMode) &&
   (boardDisplay || values['display-port'] === undefined && values['display-mode'] === undefined && values['allow-auto'] === undefined),
   'Display options require --board-display and a valid mode or port.');
-assert.ok(Number.isSafeInteger(processId) && processId >= 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 1200,
+assert.ok(Number.isSafeInteger(processId) && processId >= 0 &&
+  (seconds === null || Number.isFinite(seconds) && seconds > 0 && seconds <= 1200),
   'Invalid process identity or capture duration.');
 if (autoAllowed) {
   assert.ok(Number.isSafeInteger(roundLimit) && roundLimit >= 1 && roundLimit <= 4, 'Specify a bounded number of practice rounds.');
@@ -63,6 +72,23 @@ if (autoAllowed) {
 }
 
 const output = resolve(values.output ?? join('output', 'phase3-windows-practice', new Date().toISOString().replace(/[:.]/gu, '-')));
+if (pick) {
+  const log = await openPracticeMonitorLog(output);
+  const stop = new AbortController();
+  const signal = seconds === null ? stop.signal : AbortSignal.any([stop.signal, AbortSignal.timeout(Math.ceil(seconds * 1000))]);
+  const interrupt = () => stop.abort();
+  process.once('SIGINT', interrupt);
+  try {
+    await runPracticeMonitor({ log, signal, chooseTarget: chooseWindowsTarget, displayPort, displayMode,
+      onReady: urls => console.log(JSON.stringify({ ...urls, output })),
+      openTarget: (target, options) => createPracticeWindowLive({ ...target, ...options,
+        observe: createPracticeObservationReader({ readMelds: readPracticeMelds }) }),
+    });
+  } finally {
+    process.removeListener('SIGINT', interrupt);
+  }
+  process.exit(0);
+}
 const frames = join(output, 'frames');
 await mkdir(frames, { recursive: true });
 const journal = await openWindowsEventJournal(join(output, 'frames.ndjson'));

@@ -40,10 +40,11 @@ function liveFixture({ handle, style, layout }) {
   };
 }
 
-async function controller(dashboard) {
+async function controller(dashboard, boardView = false) {
   const base = new URL(dashboard.url);
   const { key } = await (await fetch(new URL('/config', base))).json();
   const query = new URLSearchParams({ id: randomUUID(), key });
+  if (boardView) query.set('view', 'board');
   const stream = await fetch(new URL('/stream?' + query, base), { signal: AbortSignal.timeout(5000) });
   assert.equal(stream.status, 200);
   const reader = stream.body.getReader();
@@ -72,6 +73,56 @@ async function controller(dashboard) {
     close: () => reader.cancel(),
   };
 }
+
+test('the six-card board uses the original Windows controller, capture and diagnostic journal', async () => {
+  const sources = [];
+  const records = [];
+  const dashboard = await serveWindowsDashboard({
+    handle: 1, region, port: 0, profile,
+    createLive(options) {
+      const source = liveFixture(options);
+      source.setClickMode = mode => { source.clickMode = mode; };
+      sources.push(source);
+      return source;
+    },
+    selectTarget: async () => ({ handle: 2, region }),
+    async record(entries) { records.push(...entries); },
+  });
+  const view = await controller(dashboard, true);
+  try {
+    assert.match(await (await fetch(dashboard.boardUrl)).text(), /board-display-client\.mjs/u);
+    const first = await view.state(state => state.frameIndex !== null);
+    assert.equal(first.windowsControls.controller, true);
+    assert.equal(first.captureControls.canReselect, true);
+    assert.deepEqual(first.windowsControls.styles, ['均衡', '保守']);
+    assert.equal(first.seats.length, 4);
+    const image = await fetch(new URL(`frame/${first.frameIndex}.bmp`, dashboard.boardUrl));
+    assert.equal(image.headers.get('content-type'), 'image/bmp');
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    assert.deepEqual([...bytes.slice(54, 57)], [0, 0, 1]);
+
+    assert.equal((await view.post({ command: 'click-mode', value: 'window' })).status, 200);
+    assert.equal(sources[0].clickMode, 'window');
+    assert.equal((await view.post({ command: 'auto', enabled: true })).status, 200);
+    assert.equal(sources[0].auto, true);
+    assert.equal((await view.post({ command: 'pause', enabled: true })).status, 200);
+    const paused = await view.state(state => state.captureControls?.paused === true);
+    assert.equal(paused.frameIndex, null);
+    assert.equal(paused.autoEnabled, false);
+    assert.equal(sources[0].auto, false);
+
+    assert.equal((await view.post({ command: 'select-target' })).status, 200);
+    const next = await view.state(state => state.frameIndex !== null && state.captureControls?.targetSelectionStatus === 'selected');
+    const replacement = await fetch(new URL(`frame/${next.frameIndex}.bmp`, dashboard.boardUrl));
+    assert.deepEqual([...new Uint8Array(await replacement.arrayBuffer()).slice(54, 57)], [0, 0, 2]);
+    assert.equal(sources[0].closed, true);
+    assert.ok(records.some(event => event.type === 'control' && event.command === 'pause'));
+    assert.ok(records.some(event => event.type === 'target-selection' && event.status === 'selected' && event.target.handle === 2));
+  } finally {
+    await view.close();
+    await dashboard.close();
+  }
+});
 
 test('a large SSE snapshot does not publish itself again when the socket drains', async () => {
   const source = liveFixture({ handle: 1 });

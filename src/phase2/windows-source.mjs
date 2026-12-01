@@ -172,7 +172,7 @@ export function openWindowsWindowWorker() {
 
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
 export function createWindowsWindowSource({ handle, region, processId = 0, layout,
-  now = () => performance.now(), worker, recordActionIntent, practiceControls = false } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, practiceControls = false, initialFrameIndex = 0 } = {}) {
   if (!isWindowsWindowHandle(handle) || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
@@ -180,6 +180,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
   if (recordActionIntent !== undefined && typeof recordActionIntent !== 'function') {
     throw new TypeError('Action intent recorder must be a function.');
   }
+  if (!validInteger(initialFrameIndex)) throw new TypeError('Initial frame index must be a nonnegative safe integer.');
   const rectangle = { x: region.x, y: region.y, width: region.width, height: region.height };
   if (layout !== undefined) {
     if (!validLayoutValue(layout?.clientWidth, 0x7fffffff) || !validLayoutValue(layout.clientHeight, 0x7fffffff) ||
@@ -191,7 +192,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
   }
   const transport = worker ?? openWindowsWindowWorker();
   const usedActions = new Set();
-  let sequence = 0;
+  let sequence = initialFrameIndex;
   let live;
   let auto = false;
   let closed = false;

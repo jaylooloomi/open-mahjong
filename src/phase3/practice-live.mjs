@@ -65,9 +65,9 @@ export async function locateWindowsPracticeTarget() {
 
 export function createPracticeWindowLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   observe = createPracticeObservationReader(), selectControl = defaultControl, exercise,
-  now = () => performance.now(), worker, recordActionIntent, onObservation } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, onObservation, initialFrameIndex } = {}) {
   const source = createWindowsWindowSource({ handle, region, processId, layout, now, worker,
-    recordActionIntent, practiceControls: true });
+    recordActionIntent, practiceControls: true, initialFrameIndex });
   const runId = randomUUID();
   const matchId = `practice:${runId}`;
   const vision = createPhaseTwoVision({ runId, mediaId: matchId, matchId });
