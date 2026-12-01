@@ -16,7 +16,7 @@ const statuses = {
 };
 const callNames = { chi: '吃', pon: '碰', peng: '碰', kong: '槓', hu: '胡' };
 const captureStatuses = {
-  required: '請先框選牌桌區域。', selecting: '從視窗清單選擇目標，拖曳框選後按 Enter。', selected: '已設定牌桌區域。',
+  required: '請先框選牌桌區域。', selecting: '從視窗清單選擇目標，拖曳框選後放開滑鼠。', selected: '已設定牌桌區域。',
   recovering: '正在重新定位牌桌。',
   cancelled: '已取消框選。', failed: '框選未完成，請重試。',
 };

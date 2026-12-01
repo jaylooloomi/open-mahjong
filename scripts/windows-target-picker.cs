@@ -102,7 +102,7 @@ public static class MahjongTargetPicker
             MinimizeBox = false;
             var instruction = new Label {
                 AutoSize = false, Bounds = new Rectangle(16, 16, 518, 44),
-                Text = "選擇要擷取的視窗。切到該視窗後，拖曳選取整個牌桌並按 Enter。\n按 Esc 可返回。",
+                Text = "選擇要擷取的視窗。拖曳框住整個牌桌，放開滑鼠即可確認。\n按 Esc 可返回。",
             };
             windows = new ListBox {
                 Bounds = new Rectangle(16, 63, 518, 204), IntegralHeight = false,
@@ -311,13 +311,24 @@ public static class MahjongTargetPicker
 
         protected override void OnMouseUp(MouseEventArgs args)
         {
-            if (dragging && args.Button == MouseButtons.Left)
+            var finishedDrag = dragging && args.Button == MouseButtons.Left;
+            if (finishedDrag)
             {
                 UpdateRegion(args.Location);
                 dragging = false;
                 Capture = false;
             }
             base.OnMouseUp(args);
+            if (finishedDrag) TryConfirmSelection();
+        }
+
+        private bool TryConfirmSelection()
+        {
+            var region = SelectionBounds;
+            if (dragging || region.Width < 32 || region.Height < 32 || (long)region.Width * region.Height > 4200000)
+                return false;
+            DialogResult = DialogResult.OK;
+            return true;
         }
 
         private void UpdateRegion(Point end)
@@ -345,10 +356,7 @@ public static class MahjongTargetPicker
             }
             if (keyData == Keys.Enter)
             {
-                var region = SelectionBounds;
-                if (!dragging && region.Width >= 32 && region.Height >= 32 && (long)region.Width * region.Height <= 4200000)
-                    DialogResult = DialogResult.OK;
-                else System.Media.SystemSounds.Beep.Play();
+                if (!TryConfirmSelection()) System.Media.SystemSounds.Beep.Play();
                 return true;
             }
             return base.ProcessCmdKey(ref message, keyData);

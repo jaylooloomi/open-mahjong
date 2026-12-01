@@ -114,10 +114,12 @@ public static class PickerInputFixture
             throw new InvalidOperationException("The selected foreground must be the dedicated board fixture.");
         UseWindowList(picker, pid, board, boardPid);
         var crop = FindPicker(pid, true);
+        // A short drag must leave the selector available for the next drag.
+        Post(crop, pid, true, 0x201, 1, (20 << 16) | 10);
+        Post(crop, pid, true, 0x202, 0, (22 << 16) | 14);
         Post(crop, pid, true, 0x201, 1, (175 << 16) | 260);
         Post(crop, pid, true, 0x200, 1, (20 << 16) | 10);
         Post(crop, pid, true, 0x202, 0, (20 << 16) | 10);
-        Post(crop, pid, true, 0x100, 13);
     }
 }
 '@

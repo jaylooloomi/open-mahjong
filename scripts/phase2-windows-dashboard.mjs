@@ -175,7 +175,7 @@ export async function startWindowsDashboard(serve, options, { open, log } = {}) 
 
 async function chooseInitialTarget(resolveWindowsTarget, explicitTarget, values) {
   if (!explicitTarget) {
-    if (values.open) console.log('請從視窗清單選擇影片或牌桌，再拖曳框住畫面後按 Enter。');
+    if (values.open) console.log('請從視窗清單選擇影片或牌桌，拖曳框住畫面後放開滑鼠。');
     return chooseWindowsTarget();
   }
   const [x, y, width, height] = values.region?.split(',').map(Number) ?? [];

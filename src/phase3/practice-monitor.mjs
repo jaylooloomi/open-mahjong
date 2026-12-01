@@ -67,7 +67,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
 
   function projection(model, visual = null) {
     const selecting = change?.kind === 'selectTarget';
-    const blockedReason = selecting ? '請從視窗清單選擇牌桌，再拖曳框選並按 Enter。'
+    const blockedReason = selecting ? '請從視窗清單選擇牌桌，拖曳框選後放開滑鼠。'
       : paused ? '擷取已暫停。'
       : recovery ? '偵測到視窗大小變更，正在重新定位牌桌。'
       : !live ? targetBlockedReason ?? '等待框選牌桌。'
