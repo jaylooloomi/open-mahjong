@@ -321,7 +321,7 @@ test('guard rectangles may not be supplied by legacy calls, controls, or a crop 
   assert.equal((await practice.source.clickControl(frame, { ...controlEvidence, guardRegions: orderedGuardRegions })).reason,
     'invalid-click-pixel-guard');
   for (const guardRegions of [[], [[0, 0, 10, 1]], [[-1, 0, 10, 12]], [[0, 0, 11, 12]],
-    [[0, 0, 10, 12], [2, 4, 1, 1]], Array.from({ length: 49 }, () => [3, 6, 1, 1])]) {
+    [[0, 0, 10, 12], [2, 4, 1, 1]], Array.from({ length: 33 }, () => [3, 6, 1, 1])]) {
     assert.equal((await practice.source.click(frame, { ...clickEvidence, stepId: 'discard', guardRegions })).reason,
       'invalid-click-pixel-guard');
   }
