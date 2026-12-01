@@ -34,11 +34,11 @@ test('reads the tile next to native click focus, and preserves an unknown face b
   const image = frame();
   const matchTile = createMajiangTaiwanTileMatcher(fixture.atlas);
   const expected = ['3s', '5s', '7s', '1m', '5m', '6m', '8m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '4p'];
-  function applyCrop({ rect: [x, y, width, height], rgb }) {
+  function applyCrop({ rect: [x, y, width, height], rgb }, offsetX = 0) {
     const pixels = inflateSync(Buffer.from(rgb, 'base64'));
     const stride = width * 3;
     for (let row = 0; row < height; row++) {
-      image.rgb.set(pixels.subarray(row * stride, (row + 1) * stride), ((y + row) * image.width + x) * 3);
+      image.rgb.set(pixels.subarray(row * stride, (row + 1) * stride), ((y + row) * image.width + x + offsetX) * 3);
     }
   }
   fill(image, [40, 711, 30, 25], [20, 50, 180]);
@@ -71,6 +71,17 @@ test('reads the tile next to native click focus, and preserves an unknown face b
   const covered = readPracticeRack(image, board, { matchTile });
   assert.deepEqual(covered.slots.map(slot => slot.tile), [null, ...expected.slice(1)]);
   assert.equal(covered.ready, false);
+
+  fill(image, [95, 706, 620, 45], [75, 75, 75]);
+  applyCrop(fixture.clean, 11);
+  applyCrop(fixture.wideFace);
+  const wide = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(wide.slots.map(slot => slot.tile), ['3s', '8s', ...expected.slice(2)]);
+  assert.deepEqual(wide.slots[1].bounds, [188, 711, 28, 38]);
+  assert.equal(wide.ready, true);
+
+  fill(image, [211, 718, 4, 25], [30, 31, 32]);
+  assert.equal(readPracticeRack(image, board, { matchTile }).ready, false);
 });
 
 test('visible tile flight is kept separate from a settled river', () => {
