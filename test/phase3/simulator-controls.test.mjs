@@ -6,7 +6,8 @@ import { locateSimulatorBoard, locateSimulatorControls } from '../../src/phase3/
 
 const evidence = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-crops.json', import.meta.url)));
 const windowsClaim = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-windows-claim.json', import.meta.url)));
-const cases = new Map([...evidence.cases, windowsClaim].map(row => [row.name, row]));
+const windowsVariants = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-windows-variants.json', import.meta.url)));
+const cases = new Map([...evidence.cases, windowsClaim, windowsVariants].map(row => [row.name, row]));
 
 function recoverFrame({ width, height, regions }) {
   const rgb = Buffer.alloc(width * height * 3, 0xaa);
@@ -144,6 +145,23 @@ test('a native glyph matches its text rather than the expected slot', () => {
   assert.equal(result.controls[1].action, 'unknown');
   assert.equal(result.controls[1].clickPoint, null);
   assert.equal(result.controls.filter(control => control.action === 'hu').length, 1);
+});
+
+test('unclear native chow art does not inherit a variant name from its slot', () => {
+  const frame = recoverFrame(windowsVariants);
+  const variant = locateSimulatorControls(frame).controls.find(control => control.label === '456筒');
+  assert.ok(variant.clickPoint);
+  const { x, y, width, height } = variant.bounds;
+  const activeFill = [249, 231, 190];
+  for (let row = y + 4; row < y + height - 4; row++) {
+    for (let col = x + 5; col < x + width - 5; col++) {
+      frame.rgb.set(activeFill, 3 * (row * frame.width + col));
+    }
+  }
+  const observed = locateSimulatorControls(frame);
+  assert.equal(observed.family, 'variants');
+  assert.deepEqual(observed.controls.filter(control => control.action === 'claim-variant').map(control => control.label), ['345筒']);
+  assert.equal(observed.controls[1].clickPoint, null);
 });
 
 test('refuses arbitrary frames and supplied bounds outside the capture', () => {
