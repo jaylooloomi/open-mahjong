@@ -254,7 +254,33 @@ function presentationFor(entry, expected, request, outcome, images) {
     latencyMs: Math.ceil(confirmedAt - openedAt), seatLabelCount: 3, candidateCount: decision.candidates.length };
 }
 
-function visualEffect(frames, step, entry, before) {
+function visualRackDiscard(frames, step, evidence, before, current, outcome) {
+  const first = frames.get(evidence.firstFrameIndex);
+  const own = source => source?.table.state?.seats?.find(seat => seat.position === 'bottom');
+  const start = own(before);
+  const next = own(first);
+  const later = own(current);
+  const handKnown = seat => Array.isArray(seat?.hand) && seat.hand.every(tile => faces.includes(tile));
+  const startedAt = time(outcome.at);
+  const end = time(current.row.frame.observedAt);
+  const begin = time(first?.row.frame.observedAt);
+  if (evidence.tile !== step.tile || !before.table.roundId || !first || first.row.frame.index <= step.frameIndex ||
+      current.row.frame.index !== first.row.frame.index + 1 || ![startedAt, begin, end].every(Number.isFinite) ||
+      begin < startedAt || end < begin || end > startedAt + limits ||
+      before.table.turn?.canDiscard !== true || ![first, current].every(source => source.table.roundId === before.table.roundId &&
+        source.table.state?.observation === 'table' && source.table.turn?.canDiscard !== true) ||
+      ![start, next, later].every(handKnown) || !Array.isArray(start.melds) ||
+      !same(next.melds, start.melds) || !same(later.melds, start.melds) ||
+      start.hand.length !== before.table.turn.candidateSlots?.length) return false;
+  const remaining = start.hand.slice();
+  const tile = remaining.indexOf(step.tile);
+  if (tile < 0) return false;
+  remaining.splice(tile, 1);
+  remaining.sort();
+  return same(remaining, [...next.hand].sort()) && same(remaining, [...later.hand].sort());
+}
+
+function visualEffect(frames, step, entry, before, outcome) {
   const current = frames.get(entry.event.frameIndex);
   if (!current || !before || current.row.frame.index <= step.frameIndex) return false;
   const { row, table } = current;
@@ -264,7 +290,9 @@ function visualEffect(frames, step, entry, before) {
   const groups = data => data.table.state?.seats?.find(seat => seat.position === 'bottom')?.melds?.length;
   const grew = integer(groups(before)) && integer(groups(current)) && groups(current) > groups(before);
   switch (step.kind) {
-    case 'discard': return row.events.some(event => event.type === 'discard' && event.roundId === before.table.roundId &&
+    case 'discard': return entry.event.evidence?.kind === 'own-rack-delta'
+      ? visualRackDiscard(frames, step, entry.event.evidence, before, current, outcome)
+      : row.events.some(event => event.type === 'discard' && event.roundId === before.table.roundId &&
       event.source?.frameIndex === row.frame.index && event.discard?.position === 'bottom' && event.discard.tile === step.tile);
     case 'open-table': case 'next-round': return family === 'start' && family !== priorFamily;
     case 'start': return family === 'table' && family !== priorFamily;
@@ -305,7 +333,6 @@ export function verifyPracticeBoardDisplay({ tableRows, nativeRows, displayRows,
       timelineErrors.push('Native step ' + step.stepId + ' has no paired intent and outcome.');
       continue;
     }
-    const click = tableRows[step.clickSeq - 1];
     const effect = tableRows[step.effectSeq - 1];
     const relevant = display.events.filter(({ event }) => event.actionId === step.intentId);
     const sent = relevant.filter(({ event }) => event.type === 'action-sent');
@@ -318,15 +345,16 @@ export function verifyPracticeBoardDisplay({ tableRows, nativeRows, displayRows,
         sentRecord.model.action?.id !== step.intentId || sentRecord.model.action?.status !== 'sent' ||
         sentRecord.model.action.label !== label || sentRecord.event.label !== 'Windows 已送出 · ' + label ||
         sentRecord.model.autoEnabled !== true || sentRecord.model.decision != null || sentRecord.model.overlay?.visible !== false ||
-        time(sentRecord.model.availableAt) < time(outcome.at) || time(sentRecord.model.availableAt) < time(click?.at)) {
+        time(sentRecord.model.availableAt) < time(outcome.at)) {
       timelineErrors.push('Native step ' + step.stepId + ' lacks a causal display entry for sent input.');
     } else if (confirmed.length !== 1 || ack.event.id <= sentRecord.event.id || ack.model.frameIndex !== ack.event.frameIndex ||
         ack.event.label !== '畫面確認 · ' + label ||
-        time(ack.model.availableAt) < time(effect?.at) || !visualEffect(frames, step, ack, frames.get(step.frameIndex))) {
+        time(ack.model.availableAt) < time(effect?.at) || !visualEffect(frames, step, ack, frames.get(step.frameIndex), outcome)) {
       timelineErrors.push('Native step ' + step.stepId + ' lacks a later visual effect matching its independent table result.');
     } else {
       acknowledged.push({ stepId: step.stepId, kind: step.kind, sentFrame: step.frameIndex, confirmedFrame: ack.event.frameIndex,
-        sentEvent: sentRecord.event.id, confirmedEvent: ack.event.id, clickSeq: step.clickSeq, effectSeq: step.effectSeq });
+        sentEvent: sentRecord.event.id, confirmedEvent: ack.event.id, clickSeq: step.clickSeq, effectSeq: step.effectSeq,
+        ...(ack.event.evidence?.kind === 'own-rack-delta' && { visualEvidence: ack.event.evidence }) });
     }
     if (step.kind !== 'discard') continue;
     const expected = legalWindow(tableRows, step);
