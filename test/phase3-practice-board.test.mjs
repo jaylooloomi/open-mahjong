@@ -53,6 +53,20 @@ test('reads the tile next to native click focus, and preserves an unknown face b
   assert.deepEqual(focused, clear);
   assert.deepEqual(focused.slots[1].bounds, [177, 711, 28, 38]);
 
+  applyCrop(fixture.clean);
+  applyCrop(fixture.westPair);
+  const west = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(west.slots.map(slot => slot.tile), [...expected.slice(0, 9), '5p', '6p', ...expected.slice(11)]);
+  assert.deepEqual(west.slots.filter(slot => slot.tile === 'W').map(slot => slot.bounds),
+    [[463, 711, 28, 38], [492, 711, 27, 38]]);
+  assert.equal(west.ready, true);
+
+  fill(image, [468, 718, 19, 25], [26, 33, 38]);
+  const hiddenWest = readPracticeRack(image, board, { matchTile });
+  assert.deepEqual(hiddenWest.slots.filter(slot => slot.tile === 'W').map(slot => slot.bounds), [[492, 711, 27, 38]]);
+  assert.equal(hiddenWest.ready, false);
+
+  applyCrop(fixture.clean);
   applyCrop(fixture.pointer);
   const covered = readPracticeRack(image, board, { matchTile });
   assert.deepEqual(covered.slots.map(slot => slot.tile), [null, ...expected.slice(1)]);
