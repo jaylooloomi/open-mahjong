@@ -488,6 +488,11 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
     }
     if (fits.length && fits.every(fit => fit.tile === fits[0].tile && Math.abs(fit.distance - fits[0].distance) <= 8)) {
       const match = fits[Math.floor(fits.length / 2)];
+      // A ray-based crop may include the ink of an older crossed tile.
+      // A nearby readable contour takes precedence over that synthetic crop.
+      if (detections.some(({ tile, bounds }) => tile && tile !== match.tile &&
+          Math.abs(bounds.x - match.bounds.x) <= 3.5 * scale &&
+          Math.abs(bounds.y - match.bounds.y) <= 3.5 * scale)) continue;
       all.push({ tile: match.tile, bounds: match.bounds, position, count, aligned, tailAnchored });
     }
   }
