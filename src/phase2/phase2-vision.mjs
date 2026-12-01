@@ -8,6 +8,8 @@ const mergeWindowMs = 3000;
 const animationBlinkMs = 180;
 const directDrawEvidenceMs = 400;
 const maxVisibleRiverIntervalMs = 650;
+const practiceReentryWindowMs = 5000;
+const openingConfirmationMs = 120;
 const marker = value => typeof value === 'string' && face.test(value) ? value : null;
 
 function validRect(bounds, geometry) {
@@ -78,7 +80,25 @@ function createRound(number, discardHistoryComplete) {
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
     ownMeldCount: null, ownCall: null,
     result: null, settled: false, sawRoundStart: false,
+    practiceReentryAtMs: null, practiceOpening: null, lastPracticeWall: null, lastPracticeRiverCount: null,
   };
+}
+
+function confirmPracticeOpening(round, practice, timeMs, geometryVersion, activeSeat) {
+  const nearOpeningWall = Number.isSafeInteger(practice?.wall) && practice.wall >= 55 && practice.wall <= 64;
+  const replenished = nearOpeningWall && round.lastPracticeWall !== null && practice.wall - round.lastPracticeWall >= 12;
+  const clearedRiver = (nearOpeningWall || practice?.wall === null) && round.lastPracticeRiverCount >= 6 &&
+    Number.isSafeInteger(practice?.riverCount) && practice.riverCount >= 0 && practice.riverCount <= 3;
+  if (!positions.includes(activeSeat) || (!replenished && !clearedRiver)) {
+    round.practiceOpening = null;
+    return false;
+  }
+
+  const previous = round.practiceOpening;
+  const continues = previous?.geometryVersion === geometryVersion && timeMs - previous.lastAtMs <= maxVisibleRiverIntervalMs;
+  const sinceMs = continues ? previous.sinceMs : timeMs;
+  round.practiceOpening = { sinceMs, lastAtMs: timeMs, geometryVersion };
+  return timeMs - sinceMs >= openingConfirmationMs;
 }
 
 function isPrefix(before, after) {
@@ -413,22 +433,38 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     const rows = state.seats.map((_, index) => riverAt(state, index));
     const empty = board && rows.every(row => row !== null && row.length === 0);
     const landed = rows.reduce((sum, row) => sum + (row?.length ?? 0), 0);
+    const practice = board ? observation.signals?.practiceTable : null;
     if (round?.settled && observation.signals?.roundStartVisible === true) round.sawRoundStart = true;
+    if (round?.settled && practice?.resumedAfterSettlement === true) round.practiceReentryAtMs = source.timeMs;
+    const practiceReentry = round?.settled && round.practiceReentryAtMs !== null &&
+      source.timeMs - round.practiceReentryAtMs <= practiceReentryWindowMs;
+    // An interrupted view may miss both the start button and the empty river.
+    // A recognized settlement followed by renewed public play still anchors a new round.
+    const practiceFresh = practiceReentry &&
+      confirmPracticeOpening(round, practice, source.timeMs, geometry.version, state.activeSeat);
     // A visible start prompt after settlement can corroborate a visibly empty
     // table even when the practice client's wall digits are unreadable.
-    const fresh = round && empty && ((Number.isSafeInteger(wall) && wall >= 55 &&
+    const fresh = round && empty && (!practice || positions.includes(state.activeSeat)) &&
+      ((Number.isSafeInteger(wall) && wall >= 55 &&
       (round.settled || round.wallAfterPlay !== null && wall - round.wallAfterPlay >= 12)) ||
       (wall === null && round.sawRoundStart));
     if (fresh) round.resetSinceMs ??= source.timeMs;
     else if (round) round.resetSinceMs = null;
-    const firstFrameAlreadyHasDiscard = completeHistory && confirmedHistory.length > 0 && round?.settled && round.sawRoundStart;
-    if ((!round && (board || resultVisible)) || firstFrameAlreadyHasDiscard || fresh && source.timeMs - round.resetSinceMs >= 120) {
-      round = createRound(++roundNumber, empty || completeHistory);
+    const firstFrameAlreadyHasDiscard = completeHistory && confirmedHistory.length > 0 && round?.settled &&
+      (round.sawRoundStart || (practice && practiceReentry));
+    if ((!round && (board || resultVisible)) || firstFrameAlreadyHasDiscard || practiceFresh ||
+        fresh && source.timeMs - round.resetSinceMs >= openingConfirmationMs) {
+      const completeOpening = empty || (completeHistory && (!practiceFresh || confirmedHistory.length > 0));
+      round = createRound(++roundNumber, completeOpening);
       // The practice reader can witness an empty starting table and the
       // first flight even when no empty interactive frame was captured.
-      if (completeHistory) round.orderedRiver.last = [];
+      if (completeHistory && completeOpening) round.orderedRiver.last = [];
     }
     if (round && board && landed >= 6 && Number.isSafeInteger(wall)) round.wallAfterPlay = wall;
+    if (round && !round.settled && practice) {
+      if (Number.isSafeInteger(practice.wall)) round.lastPracticeWall = practice.wall;
+      if (Number.isSafeInteger(practice.riverCount)) round.lastPracticeRiverCount = practice.riverCount;
+    }
 
     const output = [];
     function emit(type, payload, root = current) {
@@ -454,6 +490,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       round.ownCall = null;
     }
     if (round && resultVisible) {
+      round.practiceReentryAtMs = null;
+      round.practiceOpening = null;
       if (!round.settled && Array.isArray(confirmedHistory)) {
         if (observation.signals.discardHistoryComplete === false) round.discardHistoryComplete = false;
         updateOrderedRiver(round, confirmedHistory, current, emit, true);

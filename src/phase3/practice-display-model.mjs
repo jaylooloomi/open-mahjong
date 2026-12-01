@@ -1,6 +1,7 @@
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision } from '../phase2/phase2-contract.mjs';
 import { createOpponentWaitTracker } from '../phase2/phase2-opponent-waits.mjs';
 import { createWindowsEventTimeline } from '../phase2/windows-event-timeline.mjs';
+import { createPracticeSeatActivity } from './practice-seat-activity.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const winds = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
@@ -109,6 +110,7 @@ function observeOwnRackChange(pending, { frame, table, view }) {
 export function createPracticeDisplayModel({ now = () => performance.now(), calibrationModel } = {}) {
   const waits = createOpponentWaitTracker({ calibrationModel });
   const tableTimeline = createWindowsEventTimeline();
+  const seatActivity = createPracticeSeatActivity();
   const history = [];
   let cursor = 0;
   let sourceStart = null;
@@ -118,6 +120,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   let priorTurn = null;
   const advisedTurns = new Set();
   let currentDecision = null;
+  let lastTurnAdvice = null;
   let actionState = null;
   let pending = null;
   let blockedReason = null;
@@ -135,10 +138,13 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     const state = currentFrame ? table.state : null;
     const time = Math.max(0, sourceStart === null ? 0 : at - sourceStart, lastSourceTime);
     lastSourceTime = time;
-    const cutoff = currentDecision ? phaseTwoAdviceDeadline(table) : null;
+    const cutoff = currentFrame && (currentDecision || lastTurnAdvice) ? phaseTwoAdviceDeadline(table) : null;
     const awaitingSameWindow = pending && pending.roundId === table?.roundId && pending.turnId === table?.turnId;
     const decision = currentFrame && cutoff !== null && at < cutoff && !awaitingSameWindow
       ? currentDecision : null;
+    const lastPreviewDecision = !decision && cutoff !== null && at >= cutoff && !awaitingSameWindow &&
+      lastTurnAdvice?.turnId === table.turnId && lastTurnAdvice?.roundId === table.roundId
+      ? lastTurnAdvice : null;
     let adviceState = 'unknown';
     if (blockedReason) adviceState = 'blocked';
     else if (view?.family === 'settlement') adviceState = 'settlement';
@@ -157,6 +163,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       width: currentFrame?.width ?? null, height: currentFrame?.height ?? null,
       turnDirection: state?.turnDirection ?? null,
       activeSeat: state?.activeSeat ?? null, adviceState,
+      remainingTiles: state?.remainingTiles ?? null,
       board: currentFrame ? rectangle(view.board) : null, geometryVersion: currentFrame?.geometry.version ?? null,
       remainingMs: decision && cutoff !== Infinity ? Math.max(0, cutoff - at) : null,
       seats: positions.map(position => {
@@ -164,10 +171,10 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
         const assessed = state?.observation === 'table' && forecast?.roundId === table.roundId
           ? forecast.seats.find(item => item.position === position) : null;
         return { position, hand: seat?.hand ?? null, melds: seat?.melds ?? null,
-          discardCount: seat?.discards?.length ?? null, ...groupsFor(assessed) };
+          discardCount: seat?.discards?.length ?? null, activity: seatActivity.rows(position), ...groupsFor(assessed) };
       }),
       publicView: groupsFor(state?.observation === 'table' && forecast?.roundId === table.roundId ? forecast.selfRead : null),
-      decision, action: actionState, events: [...history].reverse(),
+      decision, lastPreviewDecision, action: actionState, events: [...history].reverse(),
     };
   }
 
@@ -176,6 +183,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     const { frame, events, table, decision } = observation;
     sourceStart ??= frame.observedAtMs - table.source.timeMs;
     blockedReason = frame.geometry.foreground ? null : 'window-not-foreground';
+    seatActivity.observe(observation);
     tableTimeline.observe(events, blockedReason);
     while (cursor < tableTimeline.latest()) {
       const change = tableTimeline.read(cursor);
@@ -209,10 +217,12 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     }
     if (table.turnId !== priorTurn) {
       priorTurn = table.turnId;
+      lastTurnAdvice = null;
       if (!pending) actionState = null;
     }
     currentDecision = normalizedDecision(table, decision);
     const recommended = recommendedCandidate(currentDecision);
+    if (recommended) lastTurnAdvice = currentDecision;
     if (recommended && !advisedTurns.has(table.turnId)) {
       advisedTurns.add(table.turnId);
       const recommendedIds = decision.recommendationGroups?.overall ?? [];
@@ -237,6 +247,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       (status === 'sent' ? 'Windows 已送出 · ' : 'Windows 操作暫停 · ') + label, action.reason ?? null,
       { actionId: action.intentId });
     currentDecision = status === 'sent' ? null : currentDecision;
+    if (status === 'sent') lastTurnAdvice = null;
     if (status === 'sent') {
       const own = table.state.seats.find(seat => seat.position === 'bottom');
       pending = { action, frameIndex: frame.frameIndex, timeMs, family: view.family, roundId: table.roundId, turnId: table.turnId,
@@ -248,6 +259,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   function block(reason) {
     if (reason !== blockedReason) add('capture-gap', Math.max(0, now() - (sourceStart ?? now())), null, '畫面暫停', reason);
     blockedReason = reason;
+    seatActivity.interrupt();
     currentDecision = null;
     return projection();
   }

@@ -74,6 +74,41 @@ test('the decision event names tied faces while identifying the single primary s
   assert.equal(state.events[0].slotId, 'slot-2');
 });
 
+test('seat activity keeps confirmed discard order, stable calls and an observed no-chow transition', () => {
+  const display = createPracticeDisplayModel({ now: () => 2100 });
+  const left = result => result.seats.find(seat => seat.position === 'left').activity;
+  const entry = (id, position, tile, timeMs, ordering = 'observed') => ({ id, position, tile, ordering, source: { timeMs } });
+  const rows = [entry('unknown-order', 'left', '1p', 850, 'unknown'), entry('discard-top', 'top', '4s', 900)];
+  function frame(index, timeMs, { active = 'top', wall = 51, groups = [], history = rows, roundId } = {}) {
+    const value = sample(index, timeMs + 200, { waiting: true, active });
+    if (roundId) value.table.roundId = roundId;
+    Object.assign(value.table.state, { remainingTiles: wall, turnDirection: 'counterclockwise', discardHistory: history });
+    for (const seat of value.table.state.seats) seat.melds = seat.position === 'left' ? groups : [];
+    value.river = history.length ? ['4s'] : [];
+    return display.observe(value);
+  }
+  frame(48, 950);
+  frame(49, 1075);
+  const draw = frame(50, 1200, { active: 'left', wall: 50 });
+  assert.deepEqual(left(draw).map(({ kind, tiles }) => [kind, tiles]), [['pass', ['4s']]]);
+  const withDiscards = [...rows, entry('discard-left-1', 'left', '7m', 1300), entry('discard-left-2', 'left', '7m', 1500)];
+  const chow = ['2p', '3p', '4p'];
+  const pung = ['F', 'F', 'F'];
+  const transient = frame(51, 1350, { active: 'left', wall: 50, groups: [chow], history: withDiscards.slice(0, 3) });
+  assert.deepEqual(left(transient).map(({ kind }) => kind), ['pass', 'discard']);
+  frame(52, 1475, { active: 'left', wall: 50, groups: [chow], history: withDiscards.slice(0, 3) });
+  frame(53, 1600, { active: 'left', wall: 50, groups: [chow, pung], history: withDiscards });
+  const afterPung = frame(54, 1725, { active: 'left', wall: 50, groups: [chow, pung], history: withDiscards });
+  assert.deepEqual(left(afterPung).map(({ kind, tiles }) => [kind, tiles]), [
+    ['pass', ['4s']], ['discard', ['7m']], ['chi', chow], ['discard', ['7m']], ['peng', pung],
+  ]);
+  const kong = [...pung, 'F'];
+  frame(55, 1850, { active: 'left', wall: 50, groups: [chow, kong], history: withDiscards });
+  assert.equal(left(frame(56, 1975, { active: 'left', wall: 50, groups: [chow, kong], history: withDiscards })).at(-1).kind, 'kong');
+  assert.deepEqual(left(display.block('window-not-foreground')).map(({ kind }) => kind), ['pass', 'discard', 'chi', 'discard', 'peng', 'kong']);
+  assert.deepEqual(left(frame(57, 2100, { history: [], roundId: 'round-2' })), []);
+});
+
 test('only a later observed discard can confirm sent input, and a gap removes previous advice', () => {
   let now = 1030;
   const display = createPracticeDisplayModel({ now: () => now });
@@ -158,7 +193,10 @@ test('click-through mode changes disarm an in-flight overlay and hold an expired
   resolve({ visible: true });
   assert.equal((await update).visible, false);
   assert.equal(clears, 1);
-  assert.equal(display.snapshot(4001).decision, null);
+  const expired = display.snapshot(4001);
+  assert.equal(expired.decision, null);
+  assert.equal(expired.adviceState, 'expired');
+  assert.equal(expired.lastPreviewDecision.recommendedSlotId, 'slot-2');
 });
 
 test('a large panel update is sent once per subscriber despite socket backpressure', async () => {

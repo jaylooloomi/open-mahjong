@@ -3,6 +3,14 @@ const seats = new Map([['left', '左家'], ['top', '對家'], ['right', '右家'
 const downstreamSeat = direction => direction === 'clockwise' ? 'left' : 'right';
 const honors = { E: '東風', S: '南風', W: '西風', N: '北風', C: '紅中', F: '發財', P: '白板' };
 const suits = { m: '萬', p: '筒', s: '條' };
+const honorFaces = { E: 0x1f000, S: 0x1f001, W: 0x1f002, N: 0x1f003, C: 0x1f004, F: 0x1f005, P: 0x1f006 };
+const suitFaces = { m: 0x1f007, s: 0x1f010, p: 0x1f019 };
+const honorColumns = { E: 0, S: 1, W: 2, N: 3, F: 5, C: 6, P: 7 };
+const suitRows = { s: 0, m: 1, p: 2 };
+const activityKinds = new Map([
+  ['discard', ['捨牌', '打']], ['chi', ['吃牌', '吃']], ['peng', ['碰牌', '碰']], ['kong', ['槓牌', '槓']],
+  ['pass', ['未吃 · 已看到上家正常摸牌，前一張留在牌河', '未吃']], ['meld', ['副露', '露']], ['win', ['胡牌', '胡']],
+]);
 const riskLevels = { low: '低', medium: '中', high: '高', 'very-high': '極高' };
 const recommendationKinds = [['balanced', '攻守兼顧'], ['attack', '進攻首選'], ['defense', '防守首選']];
 const adviceStates = new Map([
@@ -15,6 +23,8 @@ const adviceStates = new Map([
   ['expired', '本巡建議已逾時'],
   ['unknown', '尚未取得可用建議'],
 ]);
+const lateRoundRemainingTiles = 16;
+const minimumWaitGroupProbability = 0.20;
 const statuses = {
   waiting: '等待畫面', observing: '擷取中', live: '擷取中', paused: '已暫停', disconnected: '連線中斷',
   stopped: '已停止', replay: '回放', ready: '可出牌', hidden: '未揭露', unavailable: '證據不足',
@@ -60,6 +70,20 @@ function tileLabel(tile) {
   if (typeof tile === 'string' && /^[1-9][mps]$/u.test(tile)) return tile[0] + suits[tile[1]];
   if (typeof tile === 'string' && /^flower-[1-8]$/u.test(tile)) return '花' + tile.at(-1);
   return unknown;
+}
+
+function tileFace(tile) {
+  if (Object.hasOwn(honorFaces, tile)) return String.fromCodePoint(honorFaces[tile]) + '\uFE0E';
+  if (typeof tile === 'string' && /^[1-9][mps]$/u.test(tile)) return String.fromCodePoint(suitFaces[tile[1]] + Number(tile[0]) - 1);
+  return null;
+}
+
+function tileSprite(tile) {
+  if (Object.hasOwn(honorColumns, tile)) return [honorColumns[tile], 3];
+  if (typeof tile !== 'string') return null;
+  if (/^[1-9][mps]$/u.test(tile)) return [Number(tile[0]) - 1, suitRows[tile[1]]];
+  if (/^flower-[1-8]$/u.test(tile)) return [Number(tile.at(-1)) - 1, 4];
+  return null;
 }
 
 function tileGroup(tiles) {
@@ -279,6 +303,9 @@ export function mountBoardDisplay(root, {
   let slotHighlights = new Map();
   let callout;
   const renderedSeats = new Map();
+  let upstreamActivity;
+  let activityRows = new Map();
+  let activityScope;
   let renderedEvents = new Map();
   let decisionKey;
   let comparisonKey;
@@ -304,6 +331,15 @@ export function mountBoardDisplay(root, {
   function seatHeading(position, direction) {
     if (readOnly || position === 'top' || position === 'bottom') return seats.get(position);
     return position === downstreamSeat(direction) ? '下家' : '上家';
+  }
+
+  function seatWaitDisplay(seat, remainingTiles) {
+    const available = array(seat?.groups);
+    const lateRound = Number.isSafeInteger(remainingTiles) && remainingTiles > 0 && remainingTiles <= lateRoundRemainingTiles;
+    const groups = readOnly ? available : lateRound ? available.filter(group =>
+      Number.isFinite(group?.probability) && group.probability >= minimumWaitGroupProbability && group.probability <= 1) : [];
+    const basis = seat?.status ?? seat?.basis;
+    return { groups, status: !readOnly && !groups.length && basis === 'equal-candidates' ? null : statusLabel(basis) };
   }
 
   function showWindows(state, { controlsLocked, captureUnavailable, error }) {
@@ -453,7 +489,7 @@ export function mountBoardDisplay(root, {
       for (const position of seats.keys()) {
         if (position === 'bottom') continue;
         const seat = bySeat.get(position);
-        const groups = array(seat?.groups);
+        const { groups, status } = seatWaitDisplay(seat, model.remainingTiles);
         const group = groups[0];
         let anchor = seatAnchors.get(position);
         if (!anchor) {
@@ -463,9 +499,10 @@ export function mountBoardDisplay(root, {
           seatAnchors.set(position, anchor);
         }
         const count = groups.length > 1 ? ' · 共 ' + groups.length + ' 組' : '';
-        const hint = group ? tileGroup(group.tiles) + count : statusLabel(seat?.status ?? seat?.basis);
+        const hint = group ? tileGroup(group.tiles) + count : status ?? '';
         setText(anchor.firstElementChild, seatHeading(position, model.turnDirection));
         setText(anchor.lastElementChild, hint);
+        if (anchor.lastElementChild.hidden !== !hint) anchor.lastElementChild.hidden = !hint;
         labels.push(anchor);
       }
       let calloutBounds;
@@ -536,7 +573,8 @@ export function mountBoardDisplay(root, {
     if (lastAdvice) {
       const previous = !selected ? model.lastPreviewDecision : null;
       const previousChoices = recommendations(previous, array(previous?.candidates), 'overall');
-      setText(lastAdvice, previousChoices.length ? '上次建議 · ' + distinctTiles(previousChoices).join('、') : '');
+      const previousLabel = model.adviceState === 'expired' ? '本巡最後建議' : '上次建議';
+      setText(lastAdvice, previousChoices.length ? previousLabel + ' · ' + distinctTiles(previousChoices).join('、') : '');
       lastAdvice.hidden = previousChoices.length === 0;
     }
 
@@ -599,13 +637,14 @@ export function mountBoardDisplay(root, {
     showCandidateRisk(candidate);
   }
 
-  function showSeat(name, seat, position = null) {
+  function showSeat(name, seat, waits, position = null) {
     const publicView = position === null;
     const card = node('article', undefined, publicView ? 'display-seat display-public' : 'display-seat');
     if (!publicView) card.dataset.seatPosition = position;
     const heading = readOnly ? card : node('header', undefined, 'display-seat-heading');
     const body = readOnly ? card : node('div', undefined, 'display-seat-data');
-    heading.append(node('h3', name), node('small', statusLabel(seat?.status ?? seat?.basis)));
+    heading.append(node('h3', name));
+    if (waits.status) heading.append(node('small', waits.status));
     if (!publicView) {
       const hand = Array.isArray(seat?.hand) ? seat.hand.map(tileLabel).join('、') || '0 張' : unknown;
       const melds = Array.isArray(seat?.melds) ? seat.melds.map(group => array(group).map(tileLabel).join('、')).join('／') || '0 組' : unknown;
@@ -614,12 +653,21 @@ export function mountBoardDisplay(root, {
       if (!readOnly) body.append(facts);
     }
     const list = node('ul', undefined, 'display-waits');
-    for (const group of array(seat?.groups)) {
+    for (const group of waits.groups) {
       const line = node('li');
       line.append(node('span', tileGroup(group?.tiles)), node('span', percent(group?.probability)));
       list.append(line);
     }
     if (list.childElementCount) body.append(list);
+    if (!readOnly && name === '上家') {
+      if (!upstreamActivity) {
+        upstreamActivity = node('ol', undefined, 'display-seat-activity');
+        upstreamActivity.setAttribute('aria-label', '上家動作，依時間由早到晚');
+        upstreamActivity.tabIndex = 0;
+        upstreamActivity.hidden = true;
+      }
+      body.append(upstreamActivity);
+    }
     if (!readOnly) card.append(heading, body);
     return card;
   }
@@ -627,23 +675,87 @@ export function mountBoardDisplay(root, {
   function showSeats(model, bySeat) {
     setText(analysisState, model.analysisPaused ? '暫停 · 上次分析' : '等牌組推估');
     function cardFor(position, name, seat) {
-      const key = JSON.stringify([name, seat?.status ?? seat?.basis, seat?.hand, seat?.melds, seat?.discardCount,
-        array(seat?.groups).map(group => [tileGroup(group?.tiles), percent(group?.probability)])]);
+      const waits = seatWaitDisplay(seat, model.remainingTiles);
+      const key = JSON.stringify([name, waits.status, seat?.hand, seat?.melds, seat?.discardCount,
+        waits.groups.map(group => [tileGroup(group?.tiles), percent(group?.probability)])]);
       const previous = renderedSeats.get(position);
       if (previous?.key === key) return previous.card;
-      const card = showSeat(name, seat, position);
+      const card = showSeat(name, seat, waits, position);
       previous?.card.replaceWith(card);
       renderedSeats.set(position, { key, card });
       return card;
     }
 
     const downstream = downstreamSeat(model.turnDirection);
-    const positions = readOnly ? [...seats.keys()] : [downstream, 'top', downstream === 'right' ? 'left' : 'right', 'bottom'];
+    const upstream = downstream === 'right' ? 'left' : 'right';
+    const preserveActivityFocus = upstreamActivity && doc.activeElement === upstreamActivity;
+    const activityScroll = upstreamActivity ? {
+      left: upstreamActivity.scrollLeft,
+      atEnd: upstreamActivity.scrollLeft >= upstreamActivity.scrollWidth - upstreamActivity.clientWidth - 2,
+    } : null;
+    const positions = readOnly ? [...seats.keys()] : [downstream, 'top', upstream, 'bottom'];
     const cards = positions.map(position => cardFor(position, seatHeading(position, model.turnDirection), bySeat.get(position)));
     cards.push(cardFor(null, '別人怎麼讀我', model.publicView));
     cards.forEach((card, index) => {
       if (seatList.children[index] !== card) seatList.insertBefore(card, seatList.children[index] ?? null);
     });
+    if (upstreamActivity) {
+      showSeatActivity(upstream, model.roundId, bySeat.get(upstream)?.activity, activityScroll);
+      if (preserveActivityFocus && doc.activeElement !== upstreamActivity && !upstreamActivity.hidden)
+        upstreamActivity.focus({ preventScroll: true });
+    }
+  }
+
+  function showSeatActivity(position, roundId, activity, scroll) {
+    const list = upstreamActivity;
+    const entries = array(activity).filter(Boolean);
+    list.hidden = !entries.length;
+    const scope = JSON.stringify([position, roundId]);
+    const followLatest = scope !== activityScope || scroll?.atEnd !== false;
+    const nextRows = new Map();
+    entries.forEach((entry, index) => {
+      const tiles = array(entry.tiles);
+      const key = JSON.stringify([entry.id ?? index, entry.roundId, entry.kind, entry.timeMs, tiles]);
+      let ticket = activityRows.get(key);
+      if (!ticket) {
+        const [action, symbol] = entry.kind === 'meld' && !Number.isFinite(entry.timeMs) ? ['已見副露，時間未知', '已露']
+          : activityKinds.get(entry.kind) ?? ['未知動作', '？'];
+        const time = timestamp(entry.timeMs);
+        const names = tiles.map(tile => {
+          const name = tileLabel(tile);
+          return name === unknown ? '未知牌' : name;
+        });
+        ticket = node('li', undefined, 'display-activity-ticket');
+        ticket.title = (time === unknown ? [] : [time]).concat(action, names).join(' · ');
+        ticket.setAttribute('aria-label', ticket.title);
+        if (entry.kind !== 'discard' || !tiles.length) {
+          const badge = node('span', symbol, 'display-activity-action');
+          badge.setAttribute('aria-hidden', 'true');
+          ticket.append(badge);
+        }
+        tiles.forEach((tile, i) => {
+          const face = node('span', undefined, 'display-activity-tile');
+          const glyph = tileFace(tile);
+          const sprite = tileSprite(tile);
+          face.title = names[i];
+          face.setAttribute('aria-hidden', 'true');
+          if (glyph) face.append(node('span', glyph, 'display-activity-glyph'));
+          face.append(node('span', names[i] === '未知牌' ? '？' : names[i], 'display-activity-tile-name'));
+          if (sprite) {
+            const artwork = node('span', undefined, 'display-activity-artwork');
+            artwork.style.backgroundPosition = `${sprite[0] / 8 * 100}% ${sprite[1] / 4 * 100}%`;
+            face.append(artwork);
+          }
+          ticket.append(face);
+        });
+      }
+      if (list.children[index] !== ticket) list.insertBefore(ticket, list.children[index] ?? null);
+      nextRows.set(key, ticket);
+    });
+    for (const [key, ticket] of activityRows) if (!nextRows.has(key)) ticket.remove();
+    activityRows = nextRows;
+    activityScope = scope;
+    if (!list.hidden) list.scrollLeft = followLatest ? list.scrollWidth : scroll.left;
   }
 
   function showEvents(stream) {

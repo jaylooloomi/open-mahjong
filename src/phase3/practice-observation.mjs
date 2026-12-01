@@ -73,7 +73,7 @@ function noteIssues(seat, index) {
 export function createPracticeObservationReader({ turnDirection = 'counterclockwise', readMelds } = {}) {
   const river = createPracticeRiverTracker(undefined, turnDirection);
   const readRackChange = createRackChangeReader(turnDirection);
-  let settled = false;
+  let afterSettlement = null;
   let showingStart = false;
   let lastPublicGroups = null;
 
@@ -89,13 +89,15 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const activeSeat = table || drawOverlay ? readPracticeActiveSeat(pixels, board) : null;
     const roundStartVisible = view.family === 'start' && view.controls.some(control =>
       control.action === 'start' && control.state === 'enabled');
+    const resumedAfterSettlement = table && afterSettlement !== null;
     if (roundStartVisible && !showingStart) {
       const visibleEmptyRiver = readPracticeRiver(pixels, board).settled?.length === 0;
       river.reset({ visibleEmptyRiver });
-    } else if (settled && table) river.reset();
+      if (afterSettlement) afterSettlement.riverReset = true;
+    } else if (resumedAfterSettlement && !afterSettlement.riverReset) river.reset();
     showingStart = roundStartVisible;
-    if (settlement) settled = true;
-    else if (table || roundStartVisible) settled = false;
+    if (settlement) afterSettlement = { riverReset: false };
+    else if (table) afterSettlement = null;
 
     const visibleMelds = table ? readMelds?.(pixels, board) : null;
     const currentPublicGroups = seats.every(position => knownPublicGroups(visibleMelds?.[position]))
@@ -108,7 +110,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
       activeSeat, rack: ownRack, exposed: visibleMelds?.bottom });
     const observedWall = table ? readPracticeWallCount(pixels, board) : null;
     const observedRiver = table || drawOverlay
-      ? river.observe(pixels, board, activeSeat, { drawOverlay, observedWall, ownRackChange, sameVisiblePublicGroups }) : null;
+      ? river.observe(pixels, board, activeSeat, { drawOverlay, observedWall, ownRackChange, sameVisiblePublicGroups,
+        ownDiscardPrompt: ownRack?.ready === true }) : null;
+    const visibleRiverFaces = table && observedRiver?.fullyObserved ? observedRiver.faces : null;
     const wall = table ? observedWall ?? readTaiwanWallCount(pixels, board) : null;
     const hands = seats.map(position => {
       const isOwn = position === 'bottom';
@@ -127,11 +131,13 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
       river: observedRiver?.faces ?? null,
       observation: {
         state: { observation: settlement ? 'settlement' : table ? 'table' : 'unknown', activeSeat,
-          turnDirection, countdownSeconds: null, remainingTiles: wall, settlement,
+          turnDirection, countdownSeconds: null, remainingTiles: wall, settlement, visibleRiverFaces,
           actionPrompts: prompt ? { visible: true } : null, seats: hands, issues: hands.flatMap(noteIssues) },
         handSlots: ownRack?.slots ?? null,
         signals: { boardVisible: table, gap: !table && !settlement, discardEligibilityUnknown: !ready,
           observedLocalDiscardWindow: ready, roundStartVisible, orderedVisibleDiscards: observedRiver?.ordered ?? null,
+          ...(table && { practiceTable: { resumedAfterSettlement, wall: observedWall,
+            riverCount: observedRiver?.faces?.length ?? null } }),
           ...(Array.isArray(observedRiver?.history) && { confirmedVisibleDiscards: observedRiver.history,
             discardHistoryComplete: observedRiver.historyComplete === true }),
           ...(observedRiver?.animation && { discardAnimation: observedRiver.animation }) },

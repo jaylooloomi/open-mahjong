@@ -71,7 +71,8 @@ export function createPracticeDisplayOverlay({ now = () => performance.now() } =
       pending = true;
       let result;
       try {
-        result = await source.showOverlay(frame, marks, { deadlineAtMs: cutoff, guardRegions });
+        result = await source.showOverlay(frame, marks, { deadlineAtMs: cutoff, guardRegions,
+          retainAcrossCapture: true, hardDeadlineAtMs: pick ? cutoff : null });
       } finally { pending = false; }
       if (epoch !== generation) return hidden('overlay-cancelled');
       shown = result;

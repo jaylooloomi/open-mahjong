@@ -44,6 +44,8 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
@@ -173,6 +175,17 @@ public static class MahjongWindowsCapture
         return Inspect(handle, expectedProcessId, x, y, width, height, layout, true);
     }
 
+    public static Region InspectCapture(long handle, uint expectedProcessId, int x, int y, int width, int height,
+        CropLayout layout, long excludedOverlay)
+    {
+        var overlay = new IntPtr(excludedOverlay);
+        uint owner, affinity;
+        if (overlay != IntPtr.Zero && (GetWindowThreadProcessId(overlay, out owner) == 0 || owner != GetCurrentProcessId() ||
+            !GetWindowDisplayAffinity(overlay, out affinity) || affinity != 0x11))
+            throw new InvalidOperationException("overlay-capture-exclusion-lost");
+        return Inspect(handle, expectedProcessId, x, y, width, height, layout, true, overlay);
+    }
+
     private static Rect ReadVirtualDesktop(IntPtr selectedMonitor, Rect selectedBounds)
     {
         var desktop = new Rect { Left = Int32.MaxValue, Top = Int32.MaxValue, Right = Int32.MinValue, Bottom = Int32.MinValue };
@@ -194,7 +207,7 @@ public static class MahjongWindowsCapture
     }
 
     private static Region Inspect(long handle, uint expectedProcessId, int x, int y, int width, int height, CropLayout layout,
-        bool checkOcclusion)
+        bool checkOcclusion, IntPtr excludedOverlay = default(IntPtr))
     {
         UsePhysicalCoordinates();
         if (layout != null) layout.AssertValid();
@@ -229,13 +242,20 @@ public static class MahjongWindowsCapture
         // A rectangle intersection can overestimate an irregular overlay. Prefer refusing its pixels.
         for (var above = checkOcclusion ? GetWindow(hwnd, 3) : IntPtr.Zero; above != IntPtr.Zero; above = GetWindow(above, 3))
         {
-            if (!Visible(above)) continue;
+            if (above == excludedOverlay || !Visible(above)) continue;
             Rect other;
             if (DwmGetWindowAttribute(above, 9, out other, Marshal.SizeOf(typeof(Rect))) != 0 &&
                 !GetWindowRect(above, out other)) continue;
             if (crop.Left < other.Right && crop.Right > other.Left &&
                 crop.Top < other.Bottom && crop.Bottom > other.Top)
-                throw new InvalidOperationException("capture-region-occluded");
+            {
+                uint occludingProcess;
+                GetWindowThreadProcessId(above, out occludingProcess);
+                var error = new InvalidOperationException("capture-region-occluded");
+                error.Data["occludingWindow"] = above.ToInt64();
+                error.Data["occludingProcess"] = occludingProcess;
+                throw error;
+            }
         }
         if (layout != null) layout.Accept(client.Right, client.Bottom, dpi, monitorScale);
         return new Region {

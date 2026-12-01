@@ -110,10 +110,11 @@
   inset-inline-start: 0;
   inset-block-start: calc(100% + var(--sep) + 1px);
   display: flex;
-  gap: 2px;
+  gap: var(--flower-gap);
 }
 
 .player .player-flowers > game-tile {
+  --mr: var(--flower-tile-margin);
   margin: 0;
 }
 

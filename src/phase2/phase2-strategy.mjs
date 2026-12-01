@@ -120,7 +120,7 @@ function groupRecommendations(candidates, leaders) {
 
 function assessCandidates(table, style, calibration) {
   const analyzer = createHandAnalyzer();
-  const visible = knownVisibleCounts(table.state.seats);
+  const visible = knownVisibleCounts(table.state.seats, table.state.visibleRiverFaces);
   const getOffense = createOffenseEvaluator(table, analyzer, visible);
   const getRisk = createRiskEvaluator(table, analyzer, style.rules, calibration);
   return table.turn.candidateSlots.map(slot => {

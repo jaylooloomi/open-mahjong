@@ -665,6 +665,7 @@ class ClientUIMaster {
         bank.prepend(row);
       }
       row.replaceChildren(...flowers);
+      this.gameBoard.style.setProperty('--player-flower-count', flowers.length);
     }
     for (const tile of tiles) {
       if (!flowers.includes(tile)) bank.appendChild(tile);

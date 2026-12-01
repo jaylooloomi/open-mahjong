@@ -121,13 +121,15 @@ function paint(model) {
   let previewFrame = model.frameIndex;
   if (model.captureControls?.hasTarget && !model.captureControls.selecting && !model.captureControls.paused &&
       model.status === 'table' && model.runId && model.board && model.frameIndex != null) {
-    const { runId, frameIndex, width, height, board, turnDirection, seats, publicView, decision } = model;
-    lastLivePreview = { runId, frameIndex, width, height, board, turnDirection, seats, publicView, decision };
+    const { runId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = model;
+    lastLivePreview = { runId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView,
+      decision: decision ?? model.lastPreviewDecision };
   } else if (lastLivePreview && model.captureControls?.hasTarget && !model.captureControls.selecting &&
-      model.status === 'paused' && model.runId === lastLivePreview.runId && temporaryCapturePauses.has(model.blockedReason)) {
-    const { frameIndex, width, height, board, turnDirection, seats, publicView, decision } = lastLivePreview;
-    previewFrame = frameIndex;
-    model = { ...model, width, height, board, turnDirection, seats, publicView, analysisPaused: true,
+      model.runId === lastLivePreview.runId && (model.status === 'unknown' ||
+        model.status === 'paused' && temporaryCapturePauses.has(model.blockedReason))) {
+    const { frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = lastLivePreview;
+    previewFrame ??= frameIndex;
+    model = { ...model, width, height, board, turnDirection, remainingTiles, seats, publicView, analysisPaused: true,
       lastPreviewDecision: decision, decision: null };
   } else {
     lastLivePreview = null;

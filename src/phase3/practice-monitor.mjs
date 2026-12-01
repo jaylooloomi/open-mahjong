@@ -34,6 +34,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
   let inputNeedsReselect = false;
   let unrecognizedBoardFrames = 0;
   let nextFrameIndex = 0;
+  let lastOcclusion = null;
   let viewerEpoch = 0;
   let panel;
   display.setMode(displayMode);
@@ -322,10 +323,16 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
         activeTick = tick(target);
         try {
           await activeTick;
+          lastOcclusion = null;
         } catch (error) {
           if (!signal.aborted && !change && !paused) {
             await drain(error.message).catch(() => {});
             if (!signal.aborted && !change && !paused && live === target) {
+              const occlusion = error.captureDetails;
+              if (error.message === 'capture-region-occluded' && occlusion && occlusion.window !== lastOcclusion) {
+                await log.record('capture-occluder', { reason: error.message, ...occlusion });
+                lastOcclusion = occlusion?.window;
+              }
               waitingForFrame = false;
               if (needsNewTarget.has(error.message)) {
                 const previous = activeTarget;

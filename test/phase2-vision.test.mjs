@@ -238,6 +238,57 @@ test('a visible practice start opens a new round after settlement with no readab
   assert.equal(engine.push(emptyTable(960)).at(-1).roundId, newRound.roundId);
 });
 
+function practiceSample(time, { wall = null, riverCount = null, resumedAfterSettlement = false,
+  history = [], historyComplete = false, ...state } = {}) {
+  const input = sample(time, { remainingTiles: wall, rows: [null, null, null, null], countdownSeconds: null, ...state });
+  input.observation.signals = {
+    practiceTable: { resumedAfterSettlement, wall, riverCount },
+    confirmedVisibleDiscards: history,
+    discardHistoryComplete: historyComplete,
+    observedLocalDiscardWindow: state.activeSeat === 'bottom',
+  };
+  return input;
+}
+
+test('practice resumes a new round after a result and replenished wall even when the opening river was missed', () => {
+  const engine = createPhaseTwoVision(context);
+  engine.push(practiceSample(100, { wall: 17, riverCount: 21 }));
+  const result = engine.push(sample(200, { observation: 'settlement', settlement: { outcome: 'win' } }));
+  assert.equal(result.at(-1).roundId, 'round-1');
+  engine.push(sample(300, { observation: 'unknown' }));
+  const opening = practiceSample(410, { wall: 58, activeSeat: 'bottom', resumedAfterSettlement: true,
+    riverCount: 2, historyComplete: true });
+  const before = engine.push(opening).at(-1);
+  assert.equal(before.roundId, 'round-1');
+  assert.equal(before.turn.canDiscard, null);
+  const lateOpening = engine.push(practiceSample(550, { wall: 57, activeSeat: 'bottom', riverCount: 3,
+    historyComplete: true })).at(-1);
+  assert.equal(lateOpening.roundId, 'round-2');
+  assert.equal(lateOpening.turnId, 'round-2/turn-1');
+  assert.equal(lateOpening.turn.canDiscard, true);
+  assert.equal(lateOpening.state.discardHistoryComplete, false);
+  const next = engine.push(practiceSample(760, { wall: 56, riverCount: 4,
+    history: [{ position: 'left', tile: '9p' }] }));
+  assert.equal(next.find(message => message.type === 'discard').discard.id, 'round-2/discard-1');
+  assert.equal(next.at(-1).state.discardHistoryComplete, false);
+});
+
+test('practice can corroborate a fresh river without a wall read while excluding blank and interrupted returns', () => {
+  const engine = createPhaseTwoVision(context);
+  engine.push(practiceSample(100, { riverCount: 16 }));
+  engine.push(sample(200, { observation: 'settlement', settlement: { outcome: 'draw' } }));
+  const blank = { wall: 58, riverCount: 0, activeSeat: null, rows: [[], [], [], []] };
+  assert.equal(engine.push(practiceSample(330, { ...blank, resumedAfterSettlement: true })).at(-1).roundId, 'round-1');
+  assert.equal(engine.push(practiceSample(460, blank)).at(-1).roundId, 'round-1');
+  assert.equal(engine.push(practiceSample(600, { riverCount: 1 })).at(-1).roundId, 'round-1');
+  engine.push(sample(650, { observation: 'unknown' }));
+  assert.equal(engine.push(practiceSample(800, { riverCount: 1 })).at(-1).roundId, 'round-1');
+  const opened = engine.push(practiceSample(930, { riverCount: 2 })).at(-1);
+  assert.equal(opened.roundId, 'round-2');
+  assert.equal(opened.state.discardHistoryComplete, false);
+  assert.equal(engine.push(practiceSample(1100, { riverCount: 2 })).at(-1).roundId, 'round-2');
+});
+
 test('a claim can remove the known claimed tile without erasing history or unrelated river evidence', () => {
   const engine = createPhaseTwoVision(context);
   const events = [];

@@ -103,10 +103,11 @@ export function createHandAnalyzer() {
   return { analyzeCounts };
 }
 
-export function knownVisibleCounts(seats) {
+export function knownVisibleCounts(seats, visibleRiverFaces = null) {
   const known = faces => tileCounts(faces.filter(tile => faceIndex.has(tile)));
   const hands = known(seats.flatMap(seat => seat.hand ?? []));
-  const rivers = known(seats.flatMap(seat => seat.discards ?? []));
+  // A fully read river can provide inventory without assigning each tile to a seat.
+  const rivers = tileCounts(visibleRiverFaces) ?? known(seats.flatMap(seat => seat.discards ?? []));
   const melds = known(seats.flatMap(seat => seat.melds?.filter(Array.isArray).flat() ?? []));
   if (hands === null || rivers === null || melds === null) return null;
   // A claimed tile can still be visible in a river. Take the larger count

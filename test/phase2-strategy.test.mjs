@@ -115,6 +115,29 @@ test('different compiled named profiles preserve their preferences and can rank 
 
 const openingHand = ['2s', '3s', '5s', '7s', '1m', '5m', '6m', '5p', '6p', '7p', '8p', 'W', 'W', 'F', 'C', 'P', '8m'];
 
+test('a fully read but unattributed practice river improves offense without altering seat-based risks', () => {
+  const hand = ['2s', '4s', '5s', '6s', '6s', '9s', '2m', '3m', '7m', '8m', '9m', '2p', '3p', '4p', 'S', 'F', '4p'];
+  const seats = withReadyOpponent.map(({ position }) => ({
+    position, hand: position === 'bottom' ? hand : null, discards: null, melds: [], flowers: [],
+  }));
+  const input = inTurn('river-without-seat-order', { seats, tiles: hand });
+  const visibleRiverFaces = ['S', '1m', 'N', 'N', '2m', 'C', 'S'];
+  const withRiver = { ...input, state: { ...input.state, visibleRiverFaces } };
+  const before = createStrategyRuntime().recommend(input, 1600);
+  const after = createStrategyRuntime().recommend(withRiver, 1600);
+  const picked = decision => decision.candidates.find(({ slotId }) => slotId === decision.recommendedSlotId).tile;
+  const efficiency = decision => decision.candidates.filter(({ tile }) => ['9s', 'S', 'F'].includes(tile))
+    .map(({ tile, offense }) => [tile, offense.shanten, offense.ukeire, offense.tatsu.quality]);
+  assert.equal(picked(before), '9s');
+  assert.deepEqual(efficiency(before), [['9s', 3, 61, 11], ['S', 3, 61, 11], ['F', 3, 61, 11]]);
+  assert.equal(picked(after), 'S');
+  assert.deepEqual(efficiency(after), [['9s', 3, 58, 11], ['S', 3, 60, 11], ['F', 3, 58, 11]]);
+  const risks = decision => decision.candidates.map(({ dealInRisk, nextSeatImpact }) => [dealInRisk, nextSeatImpact]);
+  assert.deepEqual(risks(after), risks(before));
+  assert.deepEqual(knownVisibleCounts([{ hand: ['S'], discards: ['S'], melds: [] }], ['S', 'S']),
+    tileCounts(['S', 'S', 'S']));
+});
+
 function recordedOpening(discardBySeat = {}) {
   const seats = withReadyOpponent.map(({ position }) => ({ position, hand: position === 'bottom' ? openingHand : null,
     discards: discardBySeat[position] ?? [], melds: [], flowers: [] }));

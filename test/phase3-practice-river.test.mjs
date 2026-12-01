@@ -176,7 +176,11 @@ test('history records a flight once, retains a claimed discard, and accepts repe
 test('history excludes cold-joined cards and marks a gap when fresh visible ownership is not established', () => {
   const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }));
   const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
-  assert.deepEqual(see(['P'], 10, 'right').history, []);
+  const coldJoined = see(['P'], 10, 'right');
+  assert.deepEqual(coldJoined.history, []);
+  assert.deepEqual(coldJoined.faces, ['P']);
+  assert.equal(coldJoined.fullyObserved, true);
+  assert.equal(coldJoined.ordered, null);
   assert.equal(see(['P'], 50, 'right').historyComplete, false);
   assert.deepEqual(see(['P', '2m'], 100, 'right').history, [{ tile: '2m', position: 'right' }]);
   river.reset();
@@ -259,6 +263,7 @@ test('a call plaque may hide a previously seen face during a confirmed tail repl
   }
   const replacement = replace(obscuredFaces, 1, 'left');
   assert.deepEqual(replacement.faces, ['E', '3s', '5m', '2p', 'F', '2m']);
+  assert.equal(replacement.fullyObserved, false);
   assert.deepEqual(replacement.history.at(-1), { tile: '2m', position: 'left' });
   assert.equal(replacement.historyComplete, true);
 

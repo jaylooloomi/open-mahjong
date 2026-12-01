@@ -13,6 +13,8 @@ public sealed class MahjongWindowsOverlay : IDisposable
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+    [DllImport("user32.dll")] private static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
     [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr target, int x, int y, int width, int height,
         IntPtr source, int sourceX, int sourceY, uint operation);
 
@@ -157,6 +159,9 @@ public sealed class MahjongWindowsOverlay : IDisposable
     private int cropX, cropY;
     private string version;
     private ulong deadline;
+    private bool captureExclusionProven;
+    private bool captureExclusionSet;
+    private string captureExclusionFailure;
     private bool disposed;
 
     public MahjongWindowsOverlay()
@@ -238,6 +243,85 @@ public sealed class MahjongWindowsOverlay : IDisposable
         }));
     }
 
+    private long VisibleExcludedHandle()
+    {
+        uint affinity;
+        return captureExclusionProven && captureExclusionSet && form.Visible &&
+            GetWindowDisplayAffinity(form.Handle, out affinity) && affinity == 0x11 ? form.Handle.ToInt64() : 0L;
+    }
+
+    public long ExcludedCaptureHandle()
+    {
+        return (long)form.Invoke(new Func<long>(VisibleExcludedHandle));
+    }
+
+    public bool KeepVisibleForCapture(MahjongWindowsCapture.Region region, byte[] background)
+    {
+        return (bool)form.Invoke(new Func<bool>(() => {
+            captureExclusionFailure = "overlay-target-not-current";
+            if (!form.Visible || !CanShow()) return false;
+            captureExclusionFailure = "overlay-display-affinity-unavailable";
+            if (!SetWindowDisplayAffinity(form.Handle, 0x11)) return false;
+            captureExclusionSet = true;
+            var valid = false;
+            try
+            {
+                captureExclusionFailure = "overlay-exclusion-not-presented";
+                if (DwmFlush() != 0) return false;
+                var overlay = form.Handle.ToInt64();
+                var before = MahjongWindowsCapture.InspectCapture(target, processId, cropX, cropY, form.Width, form.Height, null, overlay);
+                if (!before.foreground || before.version != region.version) return false;
+                if (!captureExclusionProven)
+                {
+                    var pixels = MahjongWindowsCapture.Pixels(before.left, before.top, before.width, before.height);
+                    captureExclusionFailure = "overlay-exclusion-pixels-changed";
+                    if (!MatchesPaintedRegions(background, pixels, before.width, before.height)) return false;
+                }
+                var after = MahjongWindowsCapture.InspectCapture(target, processId, cropX, cropY, form.Width, form.Height, null, overlay);
+                if (!after.foreground || after.version != before.version) return false;
+                captureExclusionProven = true;
+                captureExclusionFailure = null;
+                valid = true;
+                return true;
+            }
+            catch (InvalidOperationException error) { captureExclusionFailure = error.Message; return false; }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+            finally
+            {
+                if (!valid && SetWindowDisplayAffinity(form.Handle, 0)) captureExclusionSet = false;
+            }
+        }));
+    }
+
+    public string CaptureExclusionFailure { get { return captureExclusionFailure; } }
+
+    private bool MatchesPaintedRegions(byte[] before, byte[] after, int width, int height)
+    {
+        if (before.Length != after.Length || before.Length != width * height * 3 ||
+            form.Painted.Length != form.Marks.Length || form.Painted.Length == 0) return false;
+        var bounds = new Rectangle(0, 0, width, height);
+        foreach (var painted in form.Painted)
+        {
+            var mark = form.Marks[painted.index];
+            var tile = new Rectangle(mark.x, mark.y, mark.width + 1, mark.height + 1);
+            var callout = new Rectangle(painted.labelX, painted.labelY, painted.labelWidth, painted.labelHeight);
+            var footprint = Rectangle.Intersect(bounds, Rectangle.Inflate(Rectangle.Union(tile, callout), 2, 2));
+            for (var y = footprint.Top; y < footprint.Bottom; y++)
+                for (var i = (y * width + footprint.Left) * 3; i < (y * width + footprint.Right) * 3; i++)
+                    if (before[i] != after[i]) return false;
+        }
+        return true;
+    }
+
+    public bool RenewVisibleCapture(string expectedVersion, ulong captureTick, ulong hardDeadline)
+    {
+        return (bool)form.Invoke(new Func<bool>(() => {
+            if (!captureExclusionProven || !captureExclusionSet || !form.Visible || version != expectedVersion || !CanShow()) return false;
+            deadline = hardDeadline == 0 ? captureTick + 850 : Math.Min(hardDeadline, captureTick + 850);
+            return CanShow();
+        }));
+    }
+
     public bool Resume(bool verifyComposition)
     {
         return (bool)form.Invoke(new Func<bool>(() => {
@@ -256,6 +340,11 @@ public sealed class MahjongWindowsOverlay : IDisposable
     public Presentation ReadPresentation()
     {
         return (Presentation)form.Invoke(new Func<Presentation>(() => {
+            if (captureExclusionSet)
+            {
+                if (!SetWindowDisplayAffinity(form.Handle, 0)) throw new InvalidOperationException("overlay-presentation-unconfirmed");
+                captureExclusionSet = false;
+            }
             if (!form.Visible || form.Painted.Length != form.Marks.Length || form.Painted.Length == 0 ||
                 DwmFlush() != 0 || !CanShow()) throw new InvalidOperationException("overlay-presentation-unconfirmed");
             var points = form.Painted;
@@ -301,10 +390,11 @@ public sealed class MahjongWindowsOverlay : IDisposable
         }));
     }
 
-    public void AssertClean(MahjongWindowsCapture.Region region, byte[] pixels)
+    public void AssertClean(MahjongWindowsCapture.Region region, byte[] pixels, long excludedOverlay = 0)
     {
         form.Invoke(new Action(() => {
-            if (form.Visible) throw new InvalidOperationException("overlay-still-visible");
+            if (form.Visible && (excludedOverlay == 0 || excludedOverlay != VisibleExcludedHandle()))
+                throw new InvalidOperationException("overlay-still-visible");
             foreach (var mark in form.Painted)
             {
                 var x = form.Left + mark.x - region.left;

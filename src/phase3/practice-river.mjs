@@ -107,7 +107,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       historyComplete = true;
     },
     observe(frame, board, activeSeat, {
-      drawOverlay = false, observedWall = null, ownRackChange = null, sameVisiblePublicGroups = false,
+      drawOverlay = false, observedWall = null, ownRackChange = null, sameVisiblePublicGroups = false, ownDiscardPrompt = false,
     } = {}) {
       const { tiles, settled: rawPainted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
       const historyBefore = history.length;
@@ -230,7 +230,10 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
             ownRackChange?.kind === 'draw' && activeSeat === 'bottom' && priorFrame.activeSeat !== 'bottom' &&
             !priorFrame.turnDiscard && nextSeatOf(priorFrame.activeSeat, turnDirection) === 'bottom' ? priorFrame.activeSeat : null;
           const localDiscardSeat = rawPainted && adjacent && priorFrame.riverWasVisible && rackDiscard?.tile === tile ? 'bottom' : null;
-          const entry = { tile, position: flightSeat ?? heldSeat ?? previousBeforeDraw ?? localDiscardSeat ?? nextDrawSeat };
+          // The current own discard prompt can survive a missed opponent cycle.
+          // A repeated highlighted own seat alone is not evidence of our discard.
+          const continuousSeat = heldSeat === 'bottom' && ownDiscardPrompt ? null : heldSeat;
+          const entry = { tile, position: flightSeat ?? previousBeforeDraw ?? localDiscardSeat ?? continuousSeat ?? nextDrawSeat };
           if (replacement) river[river.length - 1] = entry;
           else river.push(entry);
           record(entry);
@@ -259,14 +262,15 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       const sameActivation = recent && priorFrame.activeSeat === activeSeat && priorFrame.observedWall === observedWall;
       const turnDiscard = activeSeat && tail?.position === activeSeat &&
         (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
+      const fullyObserved = rawPainted !== null && settled !== null && !provisional;
       priorFrame = { time, geometry, activeSeat, observedWall, turnDiscard,
-        fullySettled: rawPainted !== null && settled !== null && !provisional,
+        fullySettled: fullyObserved,
         riverWasVisible: recenteredFirstTile || settled !== null || tiles.length > 0 };
       const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
       if (drawOverlay && settled === null && historyBefore === history.length && !provisional &&
           !(coveredDrawGrid && tiles.length === river.length)) historyComplete = false;
-      return { faces: settled, ordered, partialOrdered, animation,
+      return { faces: settled, fullyObserved, ordered, partialOrdered, animation,
         history: history.map(entry => ({ ...entry })), historyComplete: historyComplete && (!provisional || pending.recorded) };
     },
   };

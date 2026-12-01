@@ -307,8 +307,10 @@ body { margin: 0; }
   ):has(
     > [data-layout-lane="side"] > [data-layout-panel="candidates"]:first-child + [data-layout-panel="events"]:nth-last-child(1 of [data-layout-panel])
   ) {
-    grid-template-rows: minmax(0, 1fr) minmax(158px, min(34dvh, 288px));
+    --seat-activity-room: 0px;
+    grid-template-rows: minmax(0, 1fr) minmax(158px, calc(min(34dvh, 288px) + var(--seat-activity-room)));
 
+    &:has(.display-seat-activity:not([hidden])) { --seat-activity-room: 42px; }
     & > [data-layout-lane="main"] { grid-area: 1 / 1; }
     & > [data-layout-lane="middle"] { display: contents; }
     & > [data-layout-lane="middle"] > [data-layout-panel="advice"] {
@@ -456,6 +458,70 @@ body { margin: 0; }
 .display-seat-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 .live-board-display .display-waits { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .live-board-display .display-public .display-waits { margin: 0; }
+.display-seat-data { min-width: 0; }
+.display-seat-activity {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 2px 0 4px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) var(--background);
+  list-style: none;
+}
+.display-activity-ticket {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-block-size: 33px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+}
+.display-activity-action {
+  min-inline-size: 18px;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+.display-activity-tile {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-inline-size: 24px;
+  min-block-size: 28px;
+  padding: 0 2px;
+  border: 1px solid #c9c5b1;
+  border-bottom: 2px solid #c3b37c;
+  border-radius: 4px;
+  background: #fffbee;
+  color: #163848;
+  text-align: center;
+  overflow: hidden;
+}
+.display-activity-artwork {
+  position: absolute;
+  inset: 0;
+  background-image: url("./practice-tiles.png");
+  background-repeat: no-repeat;
+  background-size: 900% 500%;
+}
+.display-activity-glyph {
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", sans-serif;
+  font-size: 15px;
+  line-height: 1;
+}
+.display-activity-tile-name { font-size: 9px; font-weight: 800; line-height: 1.1; white-space: nowrap; }
 
 @container live-analysis (min-width: 490px) {
   .live-board-display .display-seat { grid-template-columns: 8.75rem minmax(0, 1fr); }

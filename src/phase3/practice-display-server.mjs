@@ -12,6 +12,7 @@ const assets = {
   'windows-board-transport.mjs': ['windows-board-transport.mjs', 'text/javascript; charset=utf-8'],
   'panel-layout.mjs': ['../shared/panel-layout.mjs', 'text/javascript; charset=utf-8'],
   'panel-layout.css': ['../shared/panel-layout.css', 'text/css; charset=utf-8'],
+  'practice-tiles.png': ['../../simulator/majiang-taiwan/img/tiles/default-tileset.png', 'image/png'],
 };
 const maxBodyBytes = 256;
 const headers = {

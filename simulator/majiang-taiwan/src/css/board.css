@@ -4,6 +4,9 @@
 }
 
 .board {
+  --flower-gap: 2px;
+  --flower-tile-margin: 5px;
+  --flower-tile-step: calc(0.5 * var(--ph) + 2px + var(--flower-gap) + var(--flower-tile-margin));
   position: relative;
   width: var(--w);
   height: var(--h);
@@ -199,6 +202,11 @@
   color: var(--cream);
   font: 600 0.82rem/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+}
+
+/* The player's exposed flowers share the bottom rim with the wait strip. */
+.board:has(.player:first-child .player-flowers > game-tile) .ready-waits {
+  inset-inline-start: calc(var(--player-flower-count) * var(--flower-tile-step));
 }
 
 .ready-waits-label {

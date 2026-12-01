@@ -149,7 +149,9 @@ export function openWindowsWindowWorker() {
     try {
       const message = JSON.parse(line);
       if (pending.id !== message.id) throw new Error('Unexpected Windows capture reply.');
-      settle(message.ok ? null : new Error(message.error), message.result);
+      const failure = message.ok ? null : new Error(message.error);
+      if (failure && message.captureDetails) failure.captureDetails = message.captureDetails;
+      settle(failure, message.result);
     } catch (error) {
       close(error);
     }
@@ -393,6 +395,9 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         return { visible: false, reason: 'overlay-cancelled', markers: 0 };
       const selection = live;
       const until = selection.tickMs + Math.floor(cutoff - frame.observedAtMs);
+      const retainAcrossCapture = guarded && deadline.retainAcrossCapture === true;
+      const overlayHardUntil = retainAcrossCapture && Number.isFinite(deadline.hardDeadlineAtMs)
+        ? selection.tickMs + Math.floor(deadline.hardDeadlineAtMs - frame.observedAtMs) : null;
       const pixelGuard = regions ? { kind: 'practice-overlay-rectangles', regions,
         rgbSha256Base64: regionDigest(selection.pixels, frame.width, regions) } : null;
       overlayCreated = true;
@@ -400,6 +405,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
         const result = await request({
           op: 'overlay-show', handle, region: rectangle, processId, version: frame.geometry.version, marks,
           digest: frameDigest(selection), until, ...(pixelGuard && { practiceOverlay: true, pixelGuard }),
+          ...(retainAcrossCapture && { retainAcrossCapture, overlayHardUntil }),
         });
         if (guarded && result.visible) {
           if (epoch !== overlayEpoch || closed) return { visible: false, reason: 'overlay-cancelled', markers: 0 };

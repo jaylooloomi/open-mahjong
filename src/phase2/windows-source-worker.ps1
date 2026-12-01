@@ -164,29 +164,39 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $selectedLayout = [MahjongWindowsCapture+CropLayout]::new(
                 [int]$command.layout.clientWidth, [int]$command.layout.clientHeight, [uint32]$command.layout.dpi)
         }
-        if ($overlayWindow) { $resume = $overlayWindow.HideForReading() }
-        $before = [MahjongWindowsCapture]::Inspect($handle, [uint32]$command.processId,
-            $region.x, $region.y, $region.width, $region.height, $selectedLayout)
+        [long]$excludedOverlay = 0
+        if ($overlayWindow) {
+            if ($command.op -in @('capture', 'overlay-show') -and $overlayState.keepVisible) {
+                $excludedOverlay = $overlayWindow.ExcludedCaptureHandle()
+            }
+            if ($excludedOverlay -eq 0) { $resume = $overlayWindow.HideForReading() }
+        }
+        $before = [MahjongWindowsCapture]::InspectCapture($handle, [uint32]$command.processId,
+            $region.x, $region.y, $region.width, $region.height, $selectedLayout, $excludedOverlay)
         if ($command.op -eq 'capture') {
             $tick = [MahjongWindowsCapture]::GetTickCount64()
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
-            if ($overlayWindow) { $overlayWindow.AssertClean($before, $pixels) }
-            $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
-                $region.width, $region.height, $selectedLayout)
+            if ($overlayWindow) { $overlayWindow.AssertClean($before, $pixels, $excludedOverlay) }
+            $after = [MahjongWindowsCapture]::InspectCapture($handle, $before.processId, $region.x, $region.y,
+                $region.width, $region.height, $selectedLayout, $excludedOverlay)
             if ($before.version -ne $after.version) { throw 'capture-geometry-changed' }
             $result = @{ tickMs = $tick; geometry = $after; rgb = [Convert]::ToBase64String($pixels) }
             if ($overlayWindow) {
                 $guarded = $null -ne $overlayState.guard
-                $digest = if (!$resume) { $null }
+                $retained = $excludedOverlay -ne 0
+                $digest = if (!$resume -and !$retained) { $null }
                     elseif ($guarded) { Get-OverlayRegionDigest $pixels $after.width $after.height $overlayState.guard $overlayState.marks }
                     else { Get-FrameDigest $pixels }
-                if (!$after.foreground -or ($resume -and $digest -cne $overlayState.digest)) {
+                if (!$after.foreground -or (($resume -or $retained) -and $digest -cne $overlayState.digest)) {
                     $overlayWindow.Clear()
                     $overlayState = $null
                     $resume = $false
+                    $retained = $false
                 }
                 if ($guarded) {
-                    $result.overlayVisible = $resume -and $overlayWindow.Resume($true)
+                    $result.overlayVisible = if ($retained) {
+                        $overlayWindow.RenewVisibleCapture($after.version, $tick, $overlayState.hardUntil)
+                    } else { $resume -and $overlayWindow.Resume($true) }
                     $resume = $false
                 }
             }
@@ -229,17 +239,18 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $marks = @(Get-OverlayMarks $command.marks $before.width $before.height $guarded)
             if (!$overlayWindow) { $overlayWindow = [MahjongWindowsOverlay]::new() }
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
-            $overlayWindow.AssertClean($before, $pixels)
+            $overlayWindow.AssertClean($before, $pixels, $excludedOverlay)
             $digest = if ($guarded) { Get-OverlayRegionDigest $pixels $before.width $before.height $command.pixelGuard $marks }
                 else { Get-FrameDigest $pixels }
             $expected = if ($guarded) { $command.pixelGuard.rgbSha256Base64 } else { $command.digest }
             if ($digest -cne $expected) { throw 'overlay-frame-pixels-changed' }
-            $after = [MahjongWindowsCapture]::Inspect($handle, $before.processId, $region.x, $region.y,
-                $region.width, $region.height, $selectedLayout)
+            $after = [MahjongWindowsCapture]::InspectCapture($handle, $before.processId, $region.x, $region.y,
+                $region.width, $region.height, $selectedLayout, $excludedOverlay)
             if (!$after.foreground -or $before.version -ne $after.version) { throw 'overlay-target-not-current' }
             $visible = $overlayWindow.Update($handle, $after.processId, $region.x, $region.y,
               $after, [MahjongWindowsOverlay+Mark[]]@($marks), $until)
-            $overlayState = if ($visible) { @{ digest = $digest; guard = $command.pixelGuard; marks = $marks } } else { $null }
+            $overlayState = if ($visible) { @{ digest = $digest; guard = $command.pixelGuard; marks = $marks;
+                keepVisible = $false; hardUntil = $until } } else { $null }
             $resume = $false
             $result = @{ visible = $visible; markers = $command.marks.Count }
             if ($guarded) {
@@ -249,6 +260,17 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
                     $result.presentedTickMs = $presented.tickMs
                     $result.presentation = $presented.marks
                     $result.pixelGuardRgbSha256Base64 = $digest
+                    if ($command.retainAcrossCapture -is [bool] -and $command.retainAcrossCapture) {
+                        $hasRecommendation = @($marks | Where-Object { $_.recommended }).Count -gt 0
+                        $validHardDeadline = ($command.overlayHardUntil -is [long] -or $command.overlayHardUntil -is [int]) -and
+                            $command.overlayHardUntil -ge $until -and [uint64]$command.overlayHardUntil -le $until + 5000
+                        if (!$hasRecommendation -or $validHardDeadline) {
+                            $overlayState.hardUntil = if ($hasRecommendation) { [uint64]$command.overlayHardUntil } else { [uint64]0 }
+                            $overlayState.keepVisible = $overlayWindow.KeepVisibleForCapture($after, $pixels)
+                            $result.captureExcluded = $overlayState.keepVisible
+                            if (!$overlayState.keepVisible) { $result.captureExclusionFailure = $overlayWindow.CaptureExclusionFailure }
+                        }
+                    }
                 }
             }
         } else {
@@ -256,10 +278,14 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
         }
         $reply = @{ id = $command.id; ok = $true; result = $result }
     } catch {
+        $failure = $_.Exception.GetBaseException()
         if ($overlayWindow) { try { $overlayWindow.Clear() } catch {} }
         $overlayState = $null
         $resume = $false
-        $reply = @{ id = $command.id; ok = $false; error = $_.Exception.GetBaseException().Message }
+        $reply = @{ id = $command.id; ok = $false; error = $failure.Message }
+        if ($failure.Data.Contains('occludingWindow')) {
+            $reply.captureDetails = @{ window = $failure.Data['occludingWindow']; processId = $failure.Data['occludingProcess'] }
+        }
     }
     if ($resume) { [void]$overlayWindow.Resume($false) }
     [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 5))

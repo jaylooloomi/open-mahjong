@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { createPracticeObservationReader } from '../../src/phase3/practice-observation.mjs';
 import { locateSimulatorBoard, locateSimulatorControls } from '../../src/phase3/simulator-controls.mjs';
 
 const evidence = JSON.parse(readFileSync(new URL('../../fixtures/phase3/simulator-control-crops.json', import.meta.url)));
@@ -65,6 +66,20 @@ for (const row of cases.values()) {
     verify(actual, row.expected);
   });
 }
+
+test('practice pixel observations mark only the first table return after a recognized settlement', () => {
+  for (const [outcome, showsStart] of [['win', false], ['draw', true]]) {
+    const observe = createPracticeObservationReader();
+    let observedAtMs = 0;
+    const read = name => observe({ ...recoverFrame(cases.get(name)), observedAtMs: observedAtMs += 200 }).observation;
+    assert.equal(read('own-turn').signals.practiceTable.resumedAfterSettlement, false);
+    assert.equal(read('settlement-' + outcome).state.settlement.outcome, outcome);
+    assert.equal(read('settings-cover').signals.practiceTable, undefined);
+    if (showsStart) assert.equal(read('start').signals.roundStartVisible, true);
+    assert.equal(read('own-turn').signals.practiceTable.resumedAfterSettlement, true);
+    assert.equal(read('own-turn').signals.practiceTable.resumedAfterSettlement, false);
+  }
+});
 
 test('re-estimates the translated and enlarged board instead of using a stale click position', () => {
   const row = cases.get('chi-variants');
