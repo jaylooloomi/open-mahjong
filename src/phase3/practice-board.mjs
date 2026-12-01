@@ -280,8 +280,8 @@ function riverTileBody(frame, rect) {
   return [[0.01, 0.035], [0.96, 0.987]].every(edges => edges.some(u => heights.filter(v => hasBorder(u, v)).length >= 4));
 }
 
-function riverTileSurface(frame, rect) {
-  return [0.075, 0.92].some(v => [0.22, 0.36, 0.5, 0.64, 0.78].filter(u => {
+function riverTileSurface(frame, rect, heights = [0.075, 0.92]) {
+  return heights.some(v => [0.22, 0.36, 0.5, 0.64, 0.78].filter(u => {
     const at = byteIndex(frame, Math.floor(rect.x + u * rect.width), Math.floor(rect.y + v * rect.height));
     return Math.min(frame.rgb[at], frame.rgb[at + 1], frame.rgb[at + 2]) > 198;
   }).length >= 4);
@@ -323,6 +323,10 @@ function showsCallPlaque(frame, rect) {
   return false;
 }
 
+function callCoversRiverTile(frame, bounds) {
+  return riverTileSurface(frame, bounds, [0.075]) && showsCallPlaque(frame, bounds);
+}
+
 export function createPracticeRiverUpperFaceMatcher(atlas) {
   const { width, height } = majiangTaiwanSignatureSize;
   if (atlas.width !== width || atlas.height !== height) return () => null;
@@ -338,7 +342,9 @@ export function createPracticeRiverUpperFaceMatcher(atlas) {
     }
     const [first, second] = signatures.map(({ tile, samples }) => ({ tile, error: Math.min(...samples.map(difference)) }))
       .sort((a, b) => a.error - b.error);
-    return first.error <= 10.5 && second.error - first.error >= 4 && !first.tile.startsWith('flower-') ? first.tile : null;
+    const margin = second.error - first.error;
+    const distinctive = first.error <= 10.5 && margin >= 4 || first.error <= 16.5 && margin >= 4.5;
+    return distinctive && !first.tile.startsWith('flower-') ? first.tile : null;
   }
   return (frame, rect) => {
     if (!showsCallPlaque(frame, rect)) return null;
@@ -395,7 +401,8 @@ function locateRiverGrid(frame, board, detections, matchTile) {
   const bodyAt = bounds => {
     const key = `${bounds.x},${bounds.y}`;
     if (!bodyCache.has(key)) bodyCache.set(key, riverTileBody(frame, bounds) ||
-      riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile, true) !== null);
+      riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile, true) !== null ||
+      callCoversRiverTile(frame, bounds));
     return bodyCache.get(key);
   };
   // A visually valid river includes every slot. A centered subset of an
@@ -508,7 +515,10 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
     return { tiles, settled: tiles.length ? null : [],
       findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
   }
-  const tiles = grid.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile, true) }));
+  const tiles = grid.map(bounds => {
+    const tile = riverFace(frame, bounds, matchTile, true);
+    return { bounds, tile, ...(tile === null && callCoversRiverTile(frame, bounds) && { covered: true }) };
+  });
   return { tiles, settled: tiles.every(entry => entry.tile !== null) ? tiles.map(entry => entry.tile) : null,
     aligned: true };
 }

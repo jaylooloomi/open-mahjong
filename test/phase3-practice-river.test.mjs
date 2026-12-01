@@ -181,6 +181,61 @@ test('the first short overlapping frame cannot shrink the previously confirmed r
   assert.equal(trueRow.history.length, 4);
 });
 
+test('a miscentered subset one tile shorter cannot erase the known river', () => {
+  const river = createPracticeRiverTracker(frame => ({ tiles: frame.visible.map(tile => ({ tile })), settled: frame.visible }));
+  const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+  river.reset();
+  see([], 0, 'top');
+  see(['S'], 60, 'top');
+  see(['S', '4s'], 100, 'top');
+  see(['S', '4s', '6p'], 150, 'top');
+  const crossing = see(['4s', '6p'], 400, 'left');
+  assert.equal(crossing.faces, null);
+  assert.equal(crossing.historyComplete, true);
+  const landed = see(['S', '4s', '6p', '9p'], 500, 'left');
+  assert.deepEqual(landed.history.at(-1), { tile: '9p', position: 'left' });
+  assert.equal(landed.historyComplete, true);
+});
+
+test('a call plaque may hide a previously seen face during a confirmed tail replacement', () => {
+  const oldFaces = ['E', '3s', '5m', '2p', 'F', '6m'];
+  const obscuredFaces = ['E', null, '5m', '2p', 'F', '2m'];
+  const makeReadout = (faces, covered) => ({
+    settled: covered === undefined ? faces : null,
+    aligned: true,
+    tiles: practiceRiverSlots(board, faces.length).map((bounds, index) => ({
+      bounds, tile: faces[index], covered: index === covered,
+    })),
+  });
+  const settled = faces => makeReadout(faces);
+  function replace(faces, covered, observerSeat, atMs = 380) {
+    const river = createPracticeRiverTracker(frame => frame.visible);
+    const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
+    river.reset();
+    for (let n = 0; n <= oldFaces.length; n++) see(settled(oldFaces.slice(0, n)), n * 40, 'top');
+    see(settled(oldFaces), 300, 'left');
+    return see(makeReadout(faces, covered), atMs, observerSeat);
+  }
+  const replacement = replace(obscuredFaces, 1, 'left');
+  assert.deepEqual(replacement.faces, ['E', '3s', '5m', '2p', 'F', '2m']);
+  assert.deepEqual(replacement.history.at(-1), { tile: '2m', position: 'left' });
+  assert.equal(replacement.historyComplete, true);
+
+  const conflicting = ['E', null, '9m', '2p', 'F', '2m'];
+  const unknownTail = ['E', null, '5m', '2p', 'F', null];
+  for (const [faces, covered, seat, time] of [
+    [obscuredFaces, 0, 'left'],
+    [obscuredFaces, 1, 'right'],
+    [obscuredFaces, 1, 'left', 900],
+    [conflicting, 1, 'left'],
+    [unknownTail, 1, 'left'],
+  ]) {
+    const uncertain = replace(faces, covered, seat, time);
+    assert.equal(uncertain.faces, null);
+    assert.equal(uncertain.history.length, oldFaces.length);
+  }
+});
+
 test('an older card under a crossing ray stays tentative until the new card becomes visible', () => {
   const river = createPracticeRiverTracker(frame => frame.visible);
   const see = (visible, observedAtMs, seat) => river.observe({ visible, observedAtMs }, board, seat);
@@ -215,6 +270,53 @@ test('a vertical crossing still publishes when its tile contour is separated fro
   assert.deepEqual(flying.history.map(slot => slot.tile), ['S', '8p']);
   const claimed = see({ tiles: [], settled: ['S'] }, 350, 'right');
   assert.deepEqual(claimed.history, flying.history);
+});
+
+test('a confirmed flying tile is not counted again when the fixed grid misreads its landing', () => {
+  const river = createPracticeRiverTracker(frame => frame.visible);
+  const see = (visible, observedAtMs, seat = 'top') => river.observe({ visible, observedAtMs }, board, seat);
+  const settled = faces => ({ tiles: [], settled: faces });
+  river.reset();
+  see(settled([]), 0);
+  see(settled(['E']), 60);
+  const [previous, incoming] = practiceRiverSlots(board, 2);
+  const flight = { tiles: [{ tile: 'E', bounds: previous }, { tile: 'W', bounds: { ...incoming, y: incoming.y - 70 } }],
+    settled: null };
+  const started = see(flight, 130);
+  assert.deepEqual(started.history.at(-1), { tile: 'W', position: 'top' });
+
+  const unaligned = see(settled(['E', 'S']), 180);
+  assert.equal(unaligned.faces, null);
+  assert.deepEqual(unaligned.history, started.history);
+  const landed = see(settled(['E', 'W']), 230);
+  assert.deepEqual(landed.faces, ['E', 'W']);
+  assert.deepEqual(landed.history, started.history);
+  see(settled(['E', 'W']), 280, 'left');
+  assert.deepEqual(see(settled(['E', 'S']), 330, 'left').history.at(-1), { tile: 'S', position: 'left' });
+});
+
+test('a clear append under a new active seat can be attributed when a known previous discard and new draw bracket it', () => {
+  function observeSwitch({ direction, first = 'right', next = 'top', wall = 3, atMs = 180, confirmPrevious = true } = {}) {
+    const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }), direction);
+    const see = (visible, observedAtMs, seat, observedWall) =>
+      river.observe({ visible, observedAtMs }, board, seat, { observedWall });
+    river.reset();
+    see([], 0, confirmPrevious ? first : 'bottom', 4);
+    see(['1p'], 60, first, 4);
+    see(['1p'], 100, first, 4);
+    return see(['1p', '5s'], atMs, next, wall);
+  }
+  const proven = observeSwitch();
+  assert.deepEqual(proven.history.at(-1), { tile: '5s', position: 'top' });
+  assert.equal(proven.historyComplete, true);
+  assert.deepEqual(observeSwitch({ direction: 'clockwise', first: 'right', next: 'bottom' }).history.at(-1),
+    { tile: '5s', position: 'bottom' });
+  for (const input of [{ wall: 4 }, { wall: 2 }, { wall: null }, { confirmPrevious: false },
+    { next: 'left' }, { atMs: 340 }]) {
+    const ambiguous = observeSwitch(input);
+    assert.equal(ambiguous.history.some(entry => entry.tile === '5s'), false);
+    assert.equal(ambiguous.historyComplete, false);
+  }
 });
 
 test('draw overlay compensation recovers a visible final flight without mutating the capture', () => {

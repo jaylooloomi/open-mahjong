@@ -20,7 +20,7 @@ function noteIssues(seat, index) {
 }
 
 export function createPracticeObservationReader({ turnDirection = 'counterclockwise', readMelds } = {}) {
-  const river = createPracticeRiverTracker();
+  const river = createPracticeRiverTracker(undefined, turnDirection);
   let settled = false;
 
   return frame => {
@@ -41,8 +41,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const visibleMelds = table ? readMelds?.(pixels, board) : null;
     const ownMelds = visibleMelds?.bottom?.melds;
     const ownRack = table ? readPracticeRack(pixels, board, { meldCount: ownMelds?.length ?? 0 }) : null;
-    const observedRiver = table || drawOverlay ? river.observe(pixels, board, activeSeat, { drawOverlay }) : null;
-    const wall = table ? readPracticeWallCount(pixels, board) ?? readTaiwanWallCount(pixels, board) : null;
+    const observedWall = table ? readPracticeWallCount(pixels, board) : null;
+    const observedRiver = table || drawOverlay ? river.observe(pixels, board, activeSeat, { drawOverlay, observedWall }) : null;
+    const wall = table ? observedWall ?? readTaiwanWallCount(pixels, board) : null;
     const hands = seats.map(position => {
       const isOwn = position === 'bottom';
       const hand = isOwn && ownRack?.slots.length ? ownRack.slots.map(slot => slot.tile) : null;
