@@ -850,9 +850,9 @@ export function mountBoardDisplay(root, {
     root.dataset.mode = mode;
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;
+    const holdReason = nonempty(model.blockedReason);
     query('[data-board-status]').textContent = holdReason === 'capture-region-occluded' && !readOnly
       ? '牌桌遭遮擋' : statusLabel(model.status);
-    const holdReason = nonempty(model.blockedReason);
     blocked.textContent = holdReason ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
     blocked.hidden = !holdReason;
     query('[data-board-scope]').textContent = scopeLabel(model.roundId, '局', /(?:round-?|\/r)(\d+)$/iu) +
