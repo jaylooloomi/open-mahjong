@@ -14,11 +14,12 @@ const upperGlyphSamples = Math.floor(sampleHeight * 0.45) * sampleWidth * 3;
 const upperGlyphWeight = 1.7;
 const weightedSampleLength = sampleLength + upperGlyphSamples * (upperGlyphWeight - 1);
 
-function difference(expected, observed) {
+function difference(expected, observed, ceiling = Infinity) {
   let error = 0;
   for (let sample = 0; sample < observed.length; sample++) {
     const weight = sample < upperGlyphSamples ? upperGlyphWeight : 1;
     error += Math.abs(expected[sample] - observed[sample]) * weight;
+    if ((sample & 15) === 15 && error / weightedSampleLength >= ceiling) return ceiling;
   }
   return error / weightedSampleLength;
 }
@@ -67,7 +68,7 @@ export function sampleRenderedMajiangTaiwanTile(frame, rect) {
   return Buffer.from(signature(frame, rect, 0, 0.037, 0, 0).map(value => Math.round(value))).toString('base64');
 }
 
-function compareTile(frame, rect, rotation, signatures, renderedSignatures) {
+function compareTile(frame, rect, rotation, signatures, renderedSignatures, compactSignatures) {
   if (![0, 90, 180, 270].includes(rotation) || rect.width < 13 || rect.height < 13 ||
       rect.x < 0 || rect.y < 0 || rect.x + rect.width > frame.width || rect.y + rect.height > frame.height) return null;
   const portraitWidth = rotation % 180 ? rect.height : rect.width;
@@ -81,7 +82,7 @@ function compareTile(frame, rect, rotation, signatures, renderedSignatures) {
       const observed = signature(frame, rect, rotation, inset, shiftX, shiftY);
       observations.push(observed);
       for (let index = 0; index < signatures.length; index++) {
-        best[index] = Math.min(best[index], difference(signatures[index][1], observed));
+        best[index] = Math.min(best[index], difference(signatures[index][1], observed, best[index]));
       }
     }
   }
@@ -89,16 +90,39 @@ function compareTile(frame, rect, rotation, signatures, renderedSignatures) {
   const [index, error] = ordered[0];
   const margin = ordered[1][1] - error;
   if (error <= 21 && margin >= 2.6) return { tile: signatures[index][0], error, margin };
+  if (compactSignatures?.some(variants => variants.length)) {
+    const compactStep = portraitWidth * 0.046;
+    const compactObservations = [...observations];
+    for (const inset of [0.037, 0.055]) {
+      for (const x of [-compactStep, 0, compactStep]) {
+        for (const y of [-compactStep, 0, compactStep]) {
+          if (x || y) compactObservations.push(signature(frame, rect, rotation, inset, x, y));
+        }
+      }
+    }
+    // Only the two nearest faces affect the decision. Once two faces are
+    // ranked, a worse partial distance cannot change either face or margin.
+    let compactIndex = 0;
+    let compactError = Infinity;
+    let runnerUp = Infinity;
+    for (let candidate = 0; candidate < compactSignatures.length; candidate++) {
+      const distance = closestDifference(compactSignatures[candidate], compactObservations, runnerUp);
+      if (distance < compactError) {
+        runnerUp = compactError;
+        compactError = distance;
+        compactIndex = candidate;
+      } else if (distance < runnerUp) runnerUp = distance;
+    }
+    const compactMargin = runnerUp - compactError;
+    if (compactError <= 14 && compactMargin >= 2.6 || compactError <= 8 && compactMargin >= 1.25) {
+      return { tile: signatures[compactIndex][0], error: compactError, margin: compactMargin };
+    }
+  }
   if (error > 21) return null;
   // Some character faces share most of their ink. Compare the plausible
   // candidates against genuine browser renderings at different pixel phases.
-  const compared = ordered.slice(0, 4).map(([candidate]) => {
-    let closest = Infinity;
-    for (const expected of renderedSignatures[candidate]) {
-      for (const observed of observations) closest = Math.min(closest, difference(expected, observed));
-    }
-    return [candidate, closest];
-  }).sort(([, a], [, b]) => a - b);
+  const compared = ordered.slice(0, 4).map(([candidate]) =>
+    [candidate, closestDifference(renderedSignatures[candidate], observations)]).sort(([, a], [, b]) => a - b);
   const [candidate, renderedError] = compared[0];
   const renderedMargin = compared[1][1] - renderedError;
   const agrees = candidate === index && error <= 8 && renderedError <= 8 && margin >= 1.25 && renderedMargin >= 1.25;
@@ -106,15 +130,24 @@ function compareTile(frame, rect, rotation, signatures, renderedSignatures) {
     { tile: signatures[candidate][0], error: renderedError, margin: renderedMargin } : null;
 }
 
+function closestDifference(variants, observations, closest = Infinity) {
+  for (const expected of variants) {
+    for (const observed of observations) closest = Math.min(closest, difference(expected, observed, closest));
+  }
+  return closest;
+}
+
 export function createMajiangTaiwanTileMatcher(atlas) {
   if (atlas.width !== sampleWidth || atlas.height !== sampleHeight) throw new Error('Invalid majiang-taiwan tile atlas dimensions.');
   const signatures = Object.entries(atlas.signatures).map(([tile, value]) => [tile, Buffer.from(value, 'base64')]);
   const rendered = signatures.map(([tile]) => (atlas.renderedSignatures?.[tile] ?? []).map(value => Buffer.from(value, 'base64')));
+  const compact = signatures.map(([tile]) => (atlas.compactSignatures?.[tile] ?? []).map(value => Buffer.from(value, 'base64')));
   if (signatures.length < 2 || signatures.some(([, bytes]) => bytes.length !== sampleLength) ||
-      rendered.some(variants => variants.some(bytes => bytes.length !== sampleLength))) {
+      [...rendered, ...compact].some(variants => variants.some(bytes => bytes.length !== sampleLength))) {
     throw new Error('Invalid majiang-taiwan tile atlas samples.');
   }
-  return (frame, rect, { rotation = 0 } = {}) => compareTile(frame, rect, rotation, signatures, rendered);
+  return (frame, rect, { rotation = 0, compact: useCompact = false } = {}) =>
+    compareTile(frame, rect, rotation, signatures, rendered, useCompact ? compact : null);
 }
 
 let localMatcher;

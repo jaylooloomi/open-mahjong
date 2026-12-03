@@ -47,14 +47,15 @@ for index in range(int(count)):
 print(json.dumps(signatures))
 `;
 
-const positions = Array.from({ length: 4 }, (_, variant) => faceNames.map((_, index) => ({ index,
+const positions = Array.from({ length: 8 }, (_, variant) => faceNames.map((_, index) => ({ index, compact: variant >= 4,
   x: 10 + (index % 14) * 30 + variant * 0.25,
   y: 10 + variant * 118 + Math.floor(index / 14) * 38.3 + variant * 0.25,
 }))).flat();
 const stylesheetPaths = ['/src/css/base-colors.css', '/src/css/colors.css', '/src/css/tiles.css'];
 const markup = `<!doctype html><meta charset="utf-8">${stylesheetPaths.map(path => `<link rel="stylesheet" href="${path}">`).join('')}
-<style>:root{--ph:3.2em}body{background:#f5f0dc}[tile]{position:absolute;margin:0!important}</style>
-${positions.map(({ index, x, y }) => `<game-tile tile="${index}" style="left:${x}px;top:${y}px"></game-tile>`).join('')}`;
+<style>:root{--ph:3.2em}body{background:#f5f0dc}[tile]{position:absolute;margin:0!important}
+[tile][locked]{width:21.6875px;height:29.5625px}</style>
+${positions.map(({ index, x, y, compact }) => `<game-tile tile="${index}" ${compact ? 'locked' : ''} style="left:${x}px;top:${y}px"></game-tile>`).join('')}`;
 
 async function captureRenderedSignatures() {
   const { chromium } = loadPackage('playwright', process.env.OPEN_MAHJONG_PLAYWRIGHT);
@@ -83,13 +84,14 @@ async function captureRenderedSignatures() {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', accept);
     });
-    const page = await browser.newPage({ viewport: { width: 1060, height: 500 }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: 1060, height: 970 }, deviceScaleFactor: 1 });
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
     const bounds = await page.locator('game-tile').evaluateAll(tiles => tiles.map(tile => {
       const { x, y, width, height } = tile.getBoundingClientRect();
-      return { index: Number(tile.getAttribute('tile')), x, y, width, height };
+      return { index: Number(tile.getAttribute('tile')), compact: tile.hasAttribute('locked'), x, y, width, height };
     }));
-    if (bounds.length !== positions.length || bounds.some(rect => rect.width < 25 || rect.height < 35)) {
+    if (bounds.length !== positions.length || bounds.some(rect => rect.width < (rect.compact ? 21 : 25) ||
+        rect.height < (rect.compact ? 29 : 35))) {
       throw new Error('The majiang-taiwan tile reference page did not render at the expected size.');
     }
     const image = PNG.sync.read(await page.screenshot());
@@ -101,15 +103,16 @@ async function captureRenderedSignatures() {
     }
     const frame = { width: image.width, height: image.height, rgb };
     const rendered = Object.fromEntries(faceNames.map(face => [face, []]));
-    for (const rect of bounds) rendered[faceNames[rect.index]].push(sampleRenderedMajiangTaiwanTile(frame, rect));
-    return rendered;
+    const compact = Object.fromEntries(faceNames.map(face => [face, []]));
+    for (const rect of bounds) (rect.compact ? compact : rendered)[faceNames[rect.index]].push(sampleRenderedMajiangTaiwanTile(frame, rect));
+    return { renderedSignatures: rendered, compactSignatures: compact };
   } finally {
     await browser.close();
     if (server.listening) await new Promise(resolve => server.close(resolve));
   }
 }
 
-const [{ stdout: revision }, { stdout: samples }, renderedSignatures] = await Promise.all([
+const [{ stdout: revision }, { stdout: samples }, references] = await Promise.all([
   run(git, ['-C', gameDir, 'rev-parse', 'HEAD'], { windowsHide: true }),
   run(python, ['-c', rawProgram, tilesDir, String(width), String(height), String(faceNames.length)], { windowsHide: true }),
   captureRenderedSignatures(),
@@ -118,7 +121,7 @@ const signatures = Object.fromEntries(JSON.parse(samples).map((value, index) => 
 const source = gameDir === majiangTaiwanGameDirectory
   ? `open-mahjong@${revision.trim()}:simulator/majiang-taiwan/img/tiles/small`
   : `majiang-taiwan@${revision.trim()}:img/tiles/small`;
-const atlas = { source, width, height, signatures, renderedSignatures };
+const atlas = { source, width, height, signatures, ...references };
 await mkdir(dirname(output), { recursive: true });
 const pending = `${output}.${randomUUID()}.tmp`;
 try {
