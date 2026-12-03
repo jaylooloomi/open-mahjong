@@ -453,6 +453,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     const firstFrameAlreadyHasDiscard = completeHistory && confirmedHistory.length > 0 && round?.settled &&
       (round.sawRoundStart || (practice && practiceReentry));
     if ((!round && (board || resultVisible)) || firstFrameAlreadyHasDiscard || practiceFresh ||
+        round && empty && practice?.openingAfterGap === true ||
         fresh && source.timeMs - round.resetSinceMs >= openingConfirmationMs) {
       const completeOpening = empty || (completeHistory && (!practiceFresh || confirmedHistory.length > 0));
       round = createRound(++roundNumber, completeOpening);

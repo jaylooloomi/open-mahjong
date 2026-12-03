@@ -32,6 +32,16 @@ function sample(timeMs, {
   };
 }
 
+test('a verified empty opening after a Windows capture gap starts a new round without a settlement frame', () => {
+  const engine = createPhaseTwoVision(context);
+  assert.equal(engine.push(sample(100, { rows: [[], ['1m'], [], []] })).at(-1).roundId, 'round-1');
+  const restored = sample(2300, { activeSeat: null, remainingTiles: null });
+  restored.observation.signals = { practiceTable: { openingAfterGap: true }, confirmedVisibleDiscards: [],
+    discardHistoryComplete: true };
+  assert.equal(engine.push(restored).at(-1).roundId, 'round-2');
+  assert.equal(engine.push(sample(2600)).at(-1).roundId, 'round-2');
+});
+
 test('an observed own countdown and expected concealed slot count expose individually located candidates', () => {
   const engine = createPhaseTwoVision(context);
   const table = engine.push(sample(100, { activeSeat: 'bottom' })).at(-1);

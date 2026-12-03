@@ -74,6 +74,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
   const river = createPracticeRiverTracker(undefined, turnDirection);
   const readRackChange = createRackChangeReader(turnDirection);
   let afterSettlement = null;
+  let lastFrameTime;
+  let lastVisibleRiverSize = 0;
+  let interruptedOpening;
   let showingStart = false;
   let lastPublicGroups = null;
 
@@ -87,6 +90,11 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const settlement = view.family === 'settlement' ? readPracticeSettlement(pixels, board, view.controls) : null;
     const drawOverlay = settlement?.outcome === 'draw';
     const activeSeat = table || drawOverlay ? readPracticeActiveSeat(pixels, board) : null;
+    const time = frame.observedAtMs;
+    if (time - lastFrameTime >= 1500 && lastVisibleRiverSize >= 6) {
+      interruptedOpening = { until: time + 1500, emptyFrames: 0 };
+    }
+    lastFrameTime = time;
     const roundStartVisible = view.family === 'start' && view.controls.some(control =>
       control.action === 'start' && control.state === 'enabled');
     const resumedAfterSettlement = table && afterSettlement !== null;
@@ -96,10 +104,28 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
       if (afterSettlement) afterSettlement.riverReset = true;
     } else if (resumedAfterSettlement && !afterSettlement.riverReset) river.reset();
     showingStart = roundStartVisible;
+    if (roundStartVisible || resumedAfterSettlement || settlement) {
+      interruptedOpening = null;
+      lastVisibleRiverSize = 0;
+    }
     if (settlement) afterSettlement = { riverReset: false };
     else if (table) afterSettlement = null;
 
     const visibleMelds = table ? readMelds?.(pixels, board) : null;
+    let openingAfterGap = false;
+    if (interruptedOpening) {
+      if (time > interruptedOpening.until || !table || activeSeat) interruptedOpening = null;
+      else {
+        const clear = seats.every(position => visibleMelds?.[position]?.melds?.length === 0) &&
+          readPracticeRiver(pixels, board).settled?.length === 0;
+        interruptedOpening.emptyFrames = clear ? interruptedOpening.emptyFrames + 1 : 0;
+        if (interruptedOpening.emptyFrames >= 2) {
+          openingAfterGap = true;
+          interruptedOpening = null;
+          river.reset({ visibleEmptyRiver: true });
+        }
+      }
+    }
     const currentPublicGroups = seats.every(position => knownPublicGroups(visibleMelds?.[position]))
       ? JSON.stringify(seats.map(position => [visibleMelds[position].melds, visibleMelds[position].flowers])) : null;
     const sameVisiblePublicGroups = currentPublicGroups !== null && currentPublicGroups === lastPublicGroups;
@@ -113,6 +139,7 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
       ? river.observe(pixels, board, activeSeat, { drawOverlay, observedWall, ownRackChange, sameVisiblePublicGroups,
         ownDiscardPrompt: ownRack?.ready === true }) : null;
     const visibleRiverFaces = table && observedRiver?.fullyObserved ? observedRiver.faces : null;
+    if (visibleRiverFaces) lastVisibleRiverSize = visibleRiverFaces.length;
     const wall = table ? observedWall ?? readTaiwanWallCount(pixels, board) : null;
     const hands = seats.map(position => {
       const isOwn = position === 'bottom';
@@ -136,7 +163,7 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
         handSlots: ownRack?.slots ?? null,
         signals: { boardVisible: table, gap: !table && !settlement, discardEligibilityUnknown: !ready,
           observedLocalDiscardWindow: ready, roundStartVisible, orderedVisibleDiscards: observedRiver?.ordered ?? null,
-          ...(table && { practiceTable: { resumedAfterSettlement, wall: observedWall,
+          ...(table && { practiceTable: { resumedAfterSettlement, openingAfterGap, wall: observedWall,
             riverCount: observedRiver?.faces?.length ?? null } }),
           ...(Array.isArray(observedRiver?.history) && { confirmedVisibleDiscards: observedRiver.history,
             discardHistoryComplete: observedRiver.historyComplete === true }),
