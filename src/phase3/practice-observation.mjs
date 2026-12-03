@@ -114,7 +114,8 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const visibleMelds = table ? readMelds?.(pixels, board) : null;
     let openingAfterGap = false;
     if (interruptedOpening) {
-      if (time > interruptedOpening.until || !table || activeSeat) interruptedOpening = null;
+      if (time > interruptedOpening.until || activeSeat) interruptedOpening = null;
+      else if (!table) interruptedOpening.emptyFrames = 0;
       else {
         const clear = seats.every(position => visibleMelds?.[position]?.melds?.length === 0) &&
           readPracticeRiver(pixels, board).settled?.length === 0;
