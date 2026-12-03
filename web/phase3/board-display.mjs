@@ -43,7 +43,7 @@ const captureStatuses = {
 const liveCaptureReasons = new Map([
   ['capture-region-reselection-required', '視窗大小或縮放已改變。'],
   ['capture-region-not-on-one-monitor', '請將牌桌完整移到同一個螢幕。'],
-  ['capture-region-occluded', '牌桌被其他視窗遮住。'],
+  ['capture-region-occluded', 'A · 螢幕區域擷取因牌桌被遮住而暫停。請移開遮擋視窗，或在設定切換至 B · 指定視窗。'],
   ['capture-geometry-changed', '視窗正在移動，等待位置穩定。'],
   ['window-not-foreground', '請把牌桌切到前景。'],
 ]);
@@ -850,7 +850,8 @@ export function mountBoardDisplay(root, {
     root.dataset.mode = mode;
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;
-    query('[data-board-status]').textContent = statusLabel(model.status);
+    query('[data-board-status]').textContent = holdReason === 'capture-region-occluded' && !readOnly
+      ? '牌桌遭遮擋' : statusLabel(model.status);
     const holdReason = nonempty(model.blockedReason);
     blocked.textContent = holdReason ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
     blocked.hidden = !holdReason;
