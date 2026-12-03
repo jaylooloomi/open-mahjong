@@ -111,6 +111,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   const waits = createOpponentWaitTracker({ calibrationModel });
   const tableTimeline = createWindowsEventTimeline();
   const seatActivity = createPracticeSeatActivity();
+  const publishedCalls = new Set();
   const history = [];
   let cursor = 0;
   let sourceStart = null;
@@ -199,6 +200,15 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
         add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail);
       }
       cursor += change.events.length;
+    }
+    const calls = positions.flatMap(position => seatActivity.rows(position)).filter(action =>
+      ['chi', 'peng', 'kong'].includes(action.kind) && action.timeMs !== null && !publishedCalls.has(action.id));
+    for (const action of calls.sort((left, right) => left.timeMs - right.timeMs)) {
+      publishedCalls.add(action.id);
+      const name = practiceSeatName(action.position, table.state.turnDirection);
+      add('meld-action', action.timeMs, frame.frameIndex,
+        name + controls[action.kind] + ' ' + action.tiles.map(tileName).join('、'), null,
+        { activityId: action.id, position: action.position, tiles: action.tiles, action: action.kind });
     }
 
     for (const event of events) {

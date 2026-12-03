@@ -104,7 +104,12 @@ test('seat activity keeps confirmed discard order, stable calls and an observed 
   ]);
   const kong = [...pung, 'F'];
   frame(55, 1850, { active: 'left', wall: 50, groups: [chow, kong], history: withDiscards });
-  assert.equal(left(frame(56, 1975, { active: 'left', wall: 50, groups: [chow, kong], history: withDiscards })).at(-1).kind, 'kong');
+  const afterKong = frame(56, 1975, { active: 'left', wall: 50, groups: [chow, kong], history: withDiscards });
+  assert.equal(left(afterKong).at(-1).kind, 'kong');
+  assert.deepEqual(afterKong.events.filter(event => event.type === 'meld-action')
+    .map(({ action, position, tiles }) => [action, position, tiles]), [
+    ['kong', 'left', kong], ['peng', 'left', pung], ['chi', 'left', chow],
+  ]);
   assert.deepEqual(left(display.block('window-not-foreground')).map(({ kind }) => kind), ['pass', 'discard', 'chi', 'discard', 'peng', 'kong']);
   assert.deepEqual(left(frame(57, 2100, { history: [], roundId: 'round-2' })), []);
 });
