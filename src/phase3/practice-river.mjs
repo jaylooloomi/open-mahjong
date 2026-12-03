@@ -221,7 +221,8 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
           // actor's independently observed discard during this activation,
           // a fully visible append and a wall draw or unchanged public groups
           // that independently rule out an intervening claim.
-          const expectedNextTurn = countedWall ? interval <= 125 && visibleDraw :
+          const expectedNextTurn = countedWall ? visibleDraw &&
+            (interval <= 125 || interval <= 475 && sameVisiblePublicGroups) :
             interval <= 475 && sameVisiblePublicGroups;
           const nextDrawSeat = append && rawPainted && forwardFromDiscard && expectedNextTurn ? activeSeat : null;
           // A verified local rack change can identify either the local

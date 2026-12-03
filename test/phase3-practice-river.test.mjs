@@ -361,6 +361,8 @@ test('a clear append under a new active seat can be attributed when a known prev
   const comparable = { wall: null, oldWall: null, atMs: 520 };
   assert.deepEqual(observeSwitch({ ...comparable, sameVisiblePublicGroups: true }).history.at(-1),
     { tile: '5s', position: 'top' });
+  assert.deepEqual(observeSwitch({ atMs: 370, sameVisiblePublicGroups: true }).history.at(-1),
+    { tile: '5s', position: 'top' });
   for (const input of [{ wall: 4 }, { wall: 2 }, { wall: null }, { confirmPrevious: false },
     { next: 'left' }, { atMs: 340 }, comparable, { ...comparable, atMs: 600, sameVisiblePublicGroups: true }]) {
     const ambiguous = observeSwitch(input);
