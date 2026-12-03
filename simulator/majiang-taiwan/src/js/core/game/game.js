@@ -613,6 +613,10 @@ class Game {
     let currentPlayerId = this.currentPlayerId;
     let windOfTheRound = this.windOfTheRound;
 
+    // Let spectators see the final public melds before the score dialog covers them.
+    if (config.BOT_PLAY && typeof globalThis.document?.querySelector(".board")?.getBoundingClientRect === "function") {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
     player.markWinner();
 
     let play_length = (Date.now() - this.PLAY_START);
