@@ -139,7 +139,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       const painted = rawPainted ?? (!drawOverlay && aligned && river && recent && priorFrame.riverWasVisible ?
         restoreCoveredPrefix(tiles, river, heldSeat) : null);
       const forwardFromDiscard = recent && priorFrame.fullySettled && priorFrame.turnDiscard &&
-        priorFrame.turnDiscard === river?.at(-1) && activeSeat && activeSeat === nextSeatOf(priorFrame.activeSeat, turnDirection);
+        priorFrame.turnDiscard === river?.at(-1) && activeSeat && activeSeat === nextSeatOf(priorFrame.turnDiscard.position, turnDirection);
       const countedWall = Number.isInteger(observedWall) && Number.isInteger(priorFrame?.observedWall);
       const visibleDraw = countedWall && observedWall + 1 === priorFrame.observedWall;
       // A first tile moves half a pitch as the second flies in. Its old
@@ -260,7 +260,9 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       const tail = river?.at(-1);
       if (settled && tail?.position === 'bottom' && tail.tile === rackDiscard?.tile) consumedRackDiscard = rackDiscard.observedAtMs;
       const sameActivation = recent && priorFrame.activeSeat === activeSeat && priorFrame.observedWall === observedWall;
-      const turnDiscard = activeSeat && tail?.position === activeSeat &&
+      const seatTransition = !activeSeat && recent && priorFrame.activeSeat && settled !== null &&
+        sameVisiblePublicGroups && priorFrame.turnDiscard === tail;
+      const turnDiscard = seatTransition || activeSeat && tail?.position === activeSeat &&
         (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
       const fullyObserved = rawPainted !== null && settled !== null && !provisional;
       priorFrame = { time, geometry, activeSeat, observedWall, turnDiscard,

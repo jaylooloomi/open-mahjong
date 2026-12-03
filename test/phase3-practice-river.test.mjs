@@ -369,6 +369,20 @@ test('a clear append under a new active seat can be attributed when a known prev
   }
 });
 
+test('a brief gap in the active nameplate preserves the preceding confirmed discard', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, 'counterclockwise', 3);
+  const see = (observedAtMs, seat, settled, sameVisiblePublicGroups = true) =>
+    tracker.observe({ observedAtMs, visible: { settled, tiles: [] } }, board, seat, { sameVisiblePublicGroups });
+  see(0, 'left', []);
+  see(260, 'left', ['3p']);
+  assert.deepEqual(see(520, 'left', ['3p']).history, [{ tile: '3p', position: 'left' }]);
+  see(780, null, ['3p']);
+  see(1040, 'bottom', ['3p', 'E']);
+  assert.deepEqual(see(1300, 'bottom', ['3p', 'E']).history, [
+    { tile: '3p', position: 'left' }, { tile: 'E', position: 'bottom' },
+  ]);
+});
+
 test('a visibly empty new table can receive a first discard straight from its flight', () => {
   const bounds = practiceRiverSlots(board, 1)[0];
   const flight = { tiles: [{ tile: 'E', bounds: { ...bounds, y: bounds.y + 80 } }], settled: null };
