@@ -246,11 +246,11 @@ class Modal {
     panel.gainFocus = () => {
       if (!this.isPanelActive(panel)) return;
       ok.focus();
-      if (!autoDismiss || dismissScheduled) return;
+      if (!autoDismiss || !config.AUTO_NEXT_HAND || dismissScheduled) return;
       dismissScheduled = true;
       setTimeout(() => {
         dismissScheduled = false;
-        if (autoDismiss && this.isPanelActive(panel)) ok.click();
+        if (autoDismiss && config.AUTO_NEXT_HAND && this.isPanelActive(panel)) ok.click();
       }, config.HAND_INTERVAL);
     };
     document.addEventListener("focus", panel.gainFocus);
@@ -274,8 +274,8 @@ class Modal {
     this.choice.show(label, options, resolve, cancel, presentation);
   }
 
-  gameplayChoice(label, options, resolve, { focusPrompt = false, autoSelectAfter = null } = {}) {
-    this.choiceInput(label, options, resolve, undefined, { gameplay: true, focusPrompt, autoSelectAfter });
+  gameplayChoice(label, options, resolve, { focusPrompt = false, autoSelectAfter = null, mayAutoSelect } = {}) {
+    this.choiceInput(label, options, resolve, undefined, { gameplay: true, focusPrompt, autoSelectAfter, mayAutoSelect });
   }
 
   /**

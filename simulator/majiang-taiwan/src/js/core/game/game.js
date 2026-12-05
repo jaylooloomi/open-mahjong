@@ -9,8 +9,20 @@ import { config } from "../../../config.js";
 
 function journal(game, type, details = {}) {
   if (typeof window === "undefined" || !window.dispatchEvent) return;
+  const hands = game.players?.map(seat => ({
+    seat: seat.id,
+    concealed: seat.getAvailableTiles?.().map(tile => tile.getTileFace()) ?? null,
+    melds: seat.locked?.map(group => ({
+      tiles: group.map(tile => tile.getTileFace()),
+      concealedKong: group.length === 4 && group.every(tile => tile.isConcealed?.()),
+    })) ?? null,
+    flowers: seat.bonus?.slice() ?? null,
+    declaredReady: Boolean(seat.declaredReady),
+    passedWin: Boolean(seat.passedWin),
+    exposedKongSupplementWinBlocked: Boolean(seat.exposedKongSupplementWinBlocked),
+  })) ?? [];
   window.dispatchEvent(new CustomEvent("majiang:game-event", {
-    detail: { round: game.totalPlays ?? null, turn: game.counter ?? null, type, details },
+    detail: { round: game.totalPlays ?? null, turn: game.counter ?? null, type, details: { ...details, hands } },
   }));
 }
 
@@ -31,8 +43,8 @@ class Game {
     this.resume = () => { };
   }
 
-  announceTableAction(action) {
-    this.players.find(player => player.ui?.announceTableAction)?.ui.announceTableAction(action);
+  announceTableAction(action, seat) {
+    this.players.find(player => player.ui?.announceTableAction)?.ui.announceTableAction(action, seat);
   }
 
   /**
@@ -156,6 +168,7 @@ class Game {
     }
 
     this.totalPlays++;
+    players.find(player => player.ui)?.ui.clearSeatReadyLabels?.();
     journal(this, "round.start", { dealerWind: this.wind, previousDraw: !!result.draw });
     if (!result.draw && !config.FORCE_DRAW) {
       this.hand++;
@@ -213,6 +226,7 @@ class Game {
     config.log(`prepare play`);
 
     await this.preparePlay(config.FORCE_DRAW || this.draws > 0);
+    this.recordHandState("hands.state", { action: "initial-deal" });
 
     players.forEach(p => {
       let message = `tiles for ${p.id}: ${p.getTileFaces()} [${p.getLockedTileFaces()}]`;
@@ -344,6 +358,7 @@ class Game {
       kind: melded ? "added" : "concealed",
       face: !melded && player.id !== 0 ? null : kong[0].getTileFace(),
     });
+    this.recordHandState("hands.state", { action: "kong", seat: player.id, face: kong[0].getTileFace() });
 
     // deal supplement tile(s) for as long as necessary
     let revealed = false;
@@ -354,13 +369,14 @@ class Game {
       kongReplacement = false;
       config.log(`${player.id} <  ${tile} (supplement)`);
       revealed = player.append(tile, false, true);
+      this.recordHandState("hands.state", { action: "kong-supplement", seat: player.id, face: tile });
       if (revealed) {
         await players.asyncAll(p => p.see(revealed, player));
       } else {
         this.latestOwnDraw.set(player, { tile: player.latest, reason: 'kong-supplement' });
       }
     } while (revealed);
-    this.announceTableAction(melded ? 'added-kong' : 'concealed-kong');
+    this.announceTableAction(melded ? 'added-kong' : 'concealed-kong', player.id);
   }
 
   /**
@@ -371,7 +387,8 @@ class Game {
     let players = this.players;
     let tile = players[pid].giveUpKongTile(claim.tile);
 
-    await players.asyncAll(p => p.playerGaveUpKongTile(pid, claim.tile));
+    journal(this, "kong.robbed", { from: pid, winner: claim.by, face: claim.tile });
+    await players.asyncAll(p => p.playerGaveUpKongTile(players[pid], tile));
 
     let winner = players[claim.by];
     const result = createHandResult(winner, players, { tile, from: pid, kind: 'rob-kong', reason: 'normal', direction: config.TURN_DIRECTION });
@@ -455,6 +472,8 @@ class Game {
         else winningMeld = result;
       }
       let tiles = player.receiveDiscardForClaim(claim, discard);
+      this.recordHandState("hands.state", { action: "claim", seat: player.id, claim: claim.claimtype,
+        face: discard.getTileFace() });
       config.log(`${player.id} has [${player.getTileFaces()}], [${player.getLockedTileFaces()}]`);
 
       await players.asyncAll(p => p.seeClaim(tiles, player, discard, claim));
@@ -476,11 +495,11 @@ class Game {
         let supplementClaim = await this.dealTile(player, true);
         if (supplementClaim === null) return this.finishDraw();
         if (supplementClaim) return this.processKongRob(supplementClaim);
-        this.announceTableAction('exposed-kong');
+        this.announceTableAction('exposed-kong', player.id);
       } else if (claim.claimtype === CLAIM.PUNG) {
-        this.announceTableAction('pung');
+        this.announceTableAction('pung', player.id);
       } else if (chowTypes.includes(claim.claimtype)) {
-        this.announceTableAction('chow');
+        this.announceTableAction('chow', player.id);
       }
     }
 
@@ -562,9 +581,10 @@ class Game {
     await this.players.asyncAll(p => p.endOfHand());
 
     const nextHand = () => this.startHand({ draw: true });
-    if (config.BOT_PLAY && !visibleTable) return setTimeout(nextHand, this.playDelay);
+    if (config.BOT_PLAY && config.AUTO_NEXT_HAND && !visibleTable) return setTimeout(nextHand, this.playDelay);
     return modal.gameplayChoice("流局", [{ label: "打下一局" }], nextHand, {
-      autoSelectAfter: config.BOT_PLAY ? Math.max(1000, config.HAND_INTERVAL) : null,
+      autoSelectAfter: config.BOT_PLAY && config.AUTO_NEXT_HAND ? Math.max(1000, config.HAND_INTERVAL) : null,
+      mayAutoSelect: () => config.AUTO_NEXT_HAND,
     });
   }
 
@@ -591,6 +611,7 @@ class Game {
       console.debug(`${player.id} receives ${tile} - ${player.getTileFaces()}`);
       config.log(`${player.id} <  ${tile} - ${player.getTileFaces()} - PRNG: ${config.PRNG.seed()}`);
       revealed = player.append(tile, false, supplement);
+      this.recordHandState("hands.state", { action: drawReason, seat: player.id, face: tile });
 
       if (revealed) {
         supplement = true;
@@ -660,6 +681,7 @@ class Game {
       passedLegalWinSinceReady: Boolean(player.passedLegalWinSinceReady),
     };
     fullDisclosure[player.id].opening = opening;
+    fullDisclosure[player.id].handResult = result;
     console.debug('disclosure array:', fullDisclosure);
 
     await players.asyncAll(p => p.endOfHand(fullDisclosure));
@@ -692,7 +714,7 @@ class Game {
     journal(this, "round.score", { adjustments });
     scores[player.id].winner = true;
 
-    if (config.HAND_INTERVAL > 0) {
+    if (config.HAND_INTERVAL > 0 || config.BOT_PLAY && !config.AUTO_NEXT_HAND) {
       // Start a new hand after the scoring modal gets dismissed.
       modal.setScores(hand, this.rules, scores, adjustments, () => {
         this.startHand({ winner: player });
@@ -708,16 +730,39 @@ class Game {
    * player opted not to discard because they were
    * holding a winning tile, this function is not called.
    */
+  recordBotDiscardDecision(seat, details) {
+    journal(this, "bot.discard.decision", { seat, ...details });
+  }
+
+  recordBotWinCheck(details) {
+    journal(this, "bot.claim.win-check", details);
+  }
+
+  recordHandState(type, details) {
+    journal(this, type, details);
+  }
+
   async processDiscard(player) {
     let discard = this.discard;
+    if (player.declaredReady && !player.readyDeclarationLogged) {
+      player.readyDeclarationLogged = true;
+      this.players.find(seat => seat.ui)?.ui.showSeatReadyLabel?.(player.id);
+      this.announceTableAction("ready", player.id);
+      journal(this, "ready.declared", {
+        seat: player.id, face: discard.getTileFace(), waits: player.declaredWaitFaces,
+        automatic: player.id > 0 || Boolean(config.BOT_PLAY),
+      });
+    }
+    this.recordHandState("discard.hands", { seat: player.id, face: discard.getTileFace() });
     player.discardCount++;
-    journal(this, "discard", { seat: player.id, face: discard.getTileFace(), declaredReady: !!player.declaredReady,
-      ...(player.readyAutoDiscard === discard && { automaticReady: true }) });
+    const details = { seat: player.id, face: discard.getTileFace(), declaredReady: !!player.declaredReady,
+      ...(player.readyAutoDiscard === discard && { automaticReady: true }) };
     console.debug(`${player.id} discarded ${discard.getTileFace()}`);
     config.log(`${player.id}  > ${discard.getTileFace()}`);
     player.remove(discard);
     discard.setFrom(player.id);
     discard.reveal();
+    journal(this, "discard", details);
 
     await this.players.asyncAll(p => p.playerDiscarded(player, discard, this.counter));
   }
@@ -752,6 +797,8 @@ class Game {
 
     console.debug('all claims are in');
     journal(this, "claim.responses", { actions: claims.map((c, seat) => ({ seat, claim: c.claimtype })) });
+    journal(this, "hands.state", { action: "claim-responses", from: currentpid, face: discard.getTileFace(),
+      actions: claims.map((claim, seat) => ({ seat, claim: claim.claimtype })) });
 
     let highestClaim;
     for (let offset = 1; offset < players.length; offset++) {
@@ -759,6 +806,14 @@ class Game {
       const { claimtype, wintype } = claims[pid];
       if (claimtype > (highestClaim?.claimtype ?? CLAIM.IGNORE)) {
         highestClaim = { claimtype, wintype, p: pid };
+      }
+    }
+
+    if (highestClaim?.claimtype !== CLAIM.WIN) {
+      for (const player of players) {
+        if (player.declaredReady) {
+          player.unwonDiscardsAfterReady?.add(discard.getTileFace());
+        }
       }
     }
 

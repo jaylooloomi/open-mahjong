@@ -115,7 +115,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   let claimKey = null;
   let claimAdvice = null;
   const waits = createOpponentWaitTracker({ calibrationModel });
-  const tableTimeline = createWindowsEventTimeline();
+  const tableTimeline = createWindowsEventTimeline({ captureGraceMs: 1000 });
   const seatActivity = createPracticeSeatActivity();
   const publishedCalls = new Set();
   let lastPrompt;
@@ -218,7 +218,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     const recordOpeningHand = () => {
       if (openingRound !== table.roundId || observation.roundStartObserved !== true ||
           blockedReason || table.state.observation !== 'table') return;
-      if (events.some(event => event.type === 'discard' || event.type === 'gap') ||
+      if (events.some(event => event.type === 'discard' || (event.type === 'gap' && event.gap?.status === 'open')) ||
           table.state.visibleRiverFaces?.length || seatActivity.rows('bottom').length) {
         openingRound = undefined;
         return;
@@ -239,7 +239,10 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       const change = tableTimeline.read(cursor);
       for (const event of change.events) {
         const [label, detail] = timelineLabel(event, table.state.turnDirection);
-        add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail);
+        const evidence = event.type === 'discard'
+          ? { activityId: 'discard/' + event.id, position: event.position, tiles: [event.tile], action: 'discard' }
+          : {};
+        add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail, evidence);
         if (event.type === 'round-start') {
           openingRound = event.roundId;
           recordOpeningHand();
@@ -268,7 +271,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       add('claim-prompt', table.source.timeMs, frame.frameIndex, '進牌選項',
         options.map(option => option.label).join('、'), { options });
     }
-    lastPrompt = promptKey;
+    if (table.state.observation !== 'unknown') lastPrompt = promptKey;
 
     for (const event of events) {
       const updated = waits.observe(event);

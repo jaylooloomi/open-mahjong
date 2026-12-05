@@ -3,6 +3,8 @@ import { Personality } from "./personality/personality.js";
 import { config, CLAIM, shouldShowOpenHands } from "../../../config.js";
 import { min, max } from "../utils/math.js";
 import { unhash, hash } from "../../core/algorithm/hash-printing.js";
+import { readyDiscardsFor, standardHandProgress } from "../algorithm/tiles-needed.js";
+import { blockedDiscardsAfterClaim, chowTypes } from "./discard-rules.js";
 
 /**
  * This guy should be obvious: bots are simply
@@ -107,9 +109,7 @@ class BotPlayer extends Player {
     let { winpaths } = this.tilesNeeded();
 
     if (winpaths.length > 0 && !this.exposedKongSupplementWinBlocked) {
-      // We may very well have won! ...except not if our play policy
-      // has requirements that this win is not allowed under.
-      if (this.personality.isValidWin(tilesRemaining)) {
+      if (this.id !== 0 || config.BOT_PLAY || this.personality.isValidWin(tilesRemaining)) {
         // We have indeed won! Mark this as a self-drawn win, but only
         // if `this.lastClaim` is false, because it's possible that we
         // reach this code from someone claiming the set they needed,
@@ -136,9 +136,18 @@ class BotPlayer extends Player {
     // our winning tile(s), so in the absence of determining
     // whether something would be more points, we immediately
     // get rid of this tile again.
-    if (this.waiting) {
+    if ((this.id > 0 || config.BOT_PLAY) && this.declaredReady && tiles.includes(this.latest)) {
+      this.readyAutoDiscard = this.latest;
+      this.game?.recordBotDiscardDecision?.(this.id, {
+        face: this.latest.getTileFace(), rule: "declared-ready-draw-discard", waits: this.declaredWaitFaces,
+      });
+      return resolve(this.latest);
+    }
+    if (this.waiting && this.id === 0 && !config.BOT_PLAY) {
       const discard = this.determineWhatToWaitFor();
-      if (tiles.includes(discard)) return resolve(discard);
+      if (tiles.includes(discard)) {
+        return resolve(discard);
+      }
     }
 
     // Did we self-draw a limit hand?
@@ -299,24 +308,160 @@ class BotPlayer extends Player {
       immediateValue[tile] = value;
     });
 
-    // We will find the lowest scoring tile, and discard that one
-    let sorted = immediateValue.map((score, tile) => ({ tile, score })).sort((a,b) => {
-      let diff = (a.score - b.score);
-      if (diff !== 0) return diff;
-      return (a.tile - b.tile);
+    const hand = this.getTileFaces();
+    const knownCounts = Array.from({ length: 34 }, (_, face) => 4 - this.tracker.get(face));
+    const ready = readyDiscardsFor(hand, this.locked, knownCounts);
+    const automated = this.id > 0 || config.BOT_PLAY;
+    const readyOpponents = automated ? this.game?.players?.filter(player => player !== this && player.declaredReady) ?? [] : [];
+    const compare = (a, b) => Number(b.ready) - Number(a.ready) ||
+      (automated && a.ready ? b.adjustedWaitScore - a.adjustedWaitScore : 0) ||
+      (automated ? b.waitCopies - a.waitCopies : 0) || a.shanten - b.shanten ||
+      (automated && !a.ready ? b.adjustedImprovementScore - a.adjustedImprovementScore : 0) ||
+      (automated && !a.ready ? b.improvingCopies - a.improvingCopies : 0) ||
+      (a.ready && b.ready ? a.readyOpponentRisk - b.readyOpponentRisk : 0) ||
+      b.publicSafety - a.publicSafety || b.twoSided - a.twoSided || b.melds - a.melds || a.score - b.score;
+    const sorted = [...new Set(faces)].map(tile => {
+      const remaining = hand.slice();
+      remaining.splice(remaining.indexOf(tile), 1);
+      const waitCopies = ready.get(tile)?.count ?? 0;
+      const readyOpponentRisk = this.estimateReadyOpponentRisk(tile, readyOpponents);
+      return {
+        tile,
+        score: immediateValue[tile],
+        ready: ready.has(tile),
+        waitCopies,
+        remaining,
+        improvingCopies: 0,
+        readyOpponentRisk,
+        publicSafety: this.publicReadySafety(tile, readyOpponents),
+        // Trade one available winning copy for one point of estimated danger.
+        // The danger score is a ranking heuristic, not a probability.
+        adjustedWaitScore: waitCopies - readyOpponentRisk,
+        ...standardHandProgress(remaining, this.locked.length),
+      };
     });
+    if (automated && !sorted.some(choice => choice.ready)) {
+      const closest = Math.min(...sorted.map(choice => choice.shanten));
+      const memo = new Map();
+      for (const choice of sorted.filter(option => option.shanten === closest)) {
+        for (let face = 0; face < knownCounts.length; face++) {
+          const copies = Math.max(0, 4 - knownCounts[face]);
+          if (!copies) continue;
+          const drawn = [...choice.remaining, face].sort((a, b) => a - b);
+          const key = drawn.join(",");
+          if (!memo.has(key)) memo.set(key, standardHandProgress(drawn, this.locked.length).shanten);
+          if (memo.get(key) < closest) choice.improvingCopies += copies;
+        }
+      }
+    }
+    for (const choice of sorted) {
+      choice.adjustedImprovementScore = choice.improvingCopies - choice.readyOpponentRisk;
+    }
+    sorted.sort((a, b) => compare(a, b) || a.tile - b.tile);
 
-    let lowest = sorted[0];
-    let candidates = sorted.filter(v => v.score===lowest.score);
-
-    // did we need to generate all, or just one, discard?
-    if (showAllSuggestions) {
+    const top = sorted[0];
+    // Keep existing pairs and suited links when an isolated terminal can
+    // leave the same shanten without adding to the estimated danger.
+    const isolatedTerminal = ({ tile }) => {
+      if (tile >= 27 || hand.filter(face => face === tile).length !== 1) return false;
+      const rank = tile % 9;
+      const neighbors = rank === 0 ? [tile + 1, tile + 2] : rank === 8 ? [tile - 1, tile - 2] : [];
+      return neighbors.length === 2 && neighbors.every(face => !hand.includes(face));
+    };
+    const honorChoices = automated ? sorted.filter(choice =>
+      choice.tile >= 27 && choice.tile < 34 && tileCount[choice.tile] === 1 &&
+      choice.ready === top.ready && choice.shanten === top.shanten &&
+      choice.readyOpponentRisk <= top.readyOpponentRisk) : [];
+    const edgeChoices = automated && !honorChoices.length ? sorted.filter(choice =>
+      choice.ready === top.ready && choice.shanten === top.shanten &&
+      choice.readyOpponentRisk <= top.readyOpponentRisk && isolatedTerminal(choice)) : [];
+    const rank = top.tile % 9;
+    const topInSequence = top.tile < 27 && [-2, -1, 0].some(offset =>
+      rank + offset >= 0 && rank + offset <= 6 &&
+      [0, 1, 2].every(step => tileCount[top.tile + offset + step] > 0));
+    const spareChoices = automated && !honorChoices.length && !edgeChoices.length && topInSequence ? sorted.filter(choice => {
+      const { tile } = choice;
+      if (tile >= 27 || tileCount[tile] !== 1 || choice.ready !== top.ready || choice.shanten !== top.shanten ||
+          choice.waitCopies !== top.waitCopies || choice.improvingCopies !== top.improvingCopies ||
+          choice.readyOpponentRisk > top.readyOpponentRisk) return false;
+      return [-2, -1, 1, 2].every(offset => {
+        const neighbor = tile % 9 + offset;
+        return neighbor < 0 || neighbor > 8 || !tileCount[tile + offset];
+      });
+    }) : [];
+    const eligible = honorChoices.length ? honorChoices : edgeChoices.length ? edgeChoices : spareChoices.length ? spareChoices : sorted;
+    const lowest = eligible[0];
+    const candidates = eligible.filter(entry => compare(entry, lowest) === 0);
+    // Human suggestions do not represent a committed discard. In watch mode
+    // the UI seat actually plays the first suggestion, so log that choice.
+    if (showAllSuggestions && !config.BOT_PLAY) {
       return resolve(candidates.map(candidate => this.getSingleTileFromHand(candidate.tile)));
     }
 
-    let idx = Math.floor(config.PRNG.nextFloat() * candidates.length);
+    let idx = showAllSuggestions ? 0 : Math.floor(config.PRNG.nextFloat() * candidates.length);
     let candidate = candidates[idx].tile;
+    const readyOffer = ready.get(candidate);
+    if (automated && !this.declaredReady && readyOffer?.waits.length) {
+      this.declaredReady = true;
+      this.declaredWaitFaces = readyOffer.waits.map(wait => wait.face);
+      if (this.discardCount === 0 && this.locked.length === 0) {
+        this.earlyReady = this.wind === 0 ? "heaven" : "earth";
+      }
+    }
+    if (this.id > 0 || config.BOT_PLAY) {
+      this.game?.recordBotDiscardDecision?.(this.id, {
+        face: candidate, rule: "shanten-and-public-safety-tiebreak", isolatedTerminalPreferred: edgeChoices.length > 0 && lowest !== top,
+        isolatedTilePreferred: spareChoices.length > 0 && lowest !== top,
+        singletonHonorPreferred: honorChoices.length > 0 && lowest !== top,
+        candidates: sorted.map(({ tile, score, ready: reachesReady, waitCopies, shanten, melds, twoSided,
+          improvingCopies, readyOpponentRisk, adjustedWaitScore, adjustedImprovementScore, publicSafety }) => ({
+          tile, score, reachesReady, waitCopies, shanten, melds, twoSided, improvingCopies, readyOpponentRisk, adjustedWaitScore, adjustedImprovementScore, publicSafety,
+          held: tileCount[tile], remaining: this.tracker.get(tile),
+        })),
+        tie: candidates.length > 1 ? {
+          rule: showAllSuggestions ? "first-ranked" : "seeded-random",
+          faces: candidates.map(({ tile }) => tile), index: idx,
+        } : null,
+      });
+    }
     resolve(this.getSingleTileFromHand(candidate));
+  }
+
+  publicReadySafety(face, opponents) {
+    return opponents.reduce((total, opponent) => {
+      if (opponent.unwonDiscardsAfterReady?.has(face)) return total + 2;
+      return total + Number(opponent.discards?.some(discard => discard?.getTileFace() === face) ?? false);
+    }, 0);
+  }
+
+  estimateReadyOpponentRisk(face, opponents) {
+    if (!opponents.length) return 0;
+    const copies = tile => Math.max(0, this.tracker.get(tile));
+    const rank = face % 9;
+    // One unseen copy can support a single wait, and two can support a pair wait.
+    const repeatedFaceRisk = Number(copies(face) > 0) + Number(copies(face) > 1);
+    const risks = opponents.map(opponent => {
+      const river = new Set(opponent.discards?.map(discard => discard?.getTileFace()));
+      const unwon = opponent.unwonDiscardsAfterReady;
+      const sequenceRisk = (first, second, otherEnd) => {
+        const support = Math.min(copies(first), copies(second));
+        // An earlier discard on the other end weakens this two-sided shape.
+        // Closed and edge waits do not share that other end.
+        if (otherEnd === undefined) return support;
+        if (unwon?.has(otherEnd)) return support * 0.25;
+        return river.has(otherEnd) ? support * 0.5 : support;
+      };
+      let risk = repeatedFaceRisk;
+      if (face < 27) {
+        if (rank >= 2) risk += sequenceRisk(face - 2, face - 1, rank >= 3 ? face - 3 : undefined);
+        if (rank >= 1 && rank <= 7) risk += sequenceRisk(face - 1, face + 1);
+        if (rank <= 6) risk += sequenceRisk(face + 1, face + 2, rank <= 5 ? face + 3 : undefined);
+      }
+      if (unwon?.has(face)) return risk * 0.25;
+      return river.has(face) ? risk * 0.5 : risk;
+    }).sort((a, b) => b - a);
+    // Each additional ready opponent adds risk, with less weight than the largest threat.
+    return risks[0] + risks.slice(1).reduce((total, risk) => total + risk * 0.5, 0);
   }
 
   /**
@@ -382,6 +527,7 @@ class BotPlayer extends Player {
     tiles.sort();
 
     let {lookout, waiting} = this.tilesNeeded();
+    const automated = this.id > 0 || config.BOT_PLAY;
 
     // Do these tiles constitute a "waiting to win" pattern?
     if (waiting) {
@@ -399,8 +545,14 @@ class BotPlayer extends Player {
 
       // If this is not (one of) the tile(s) we need, ignore it, unless we can form a kong.
       let ways = winTiles[tile] || [];
+      const recordWinCheck = (reason, extra = {}) => {
+        if (this.id > 0 || config.BOT_PLAY) this.game?.recordBotWinCheck?.({
+          seat: this.id, from: pid, face: tile, waits: Object.keys(winTiles).map(Number), reason, ...extra,
+        });
+      };
 
       if (!ways.length) {
+        recordWinCheck("not-a-winning-tile");
         if (legalMelds.has(CLAIM.KONG) && lookout[tile]?.includes('16')) {
           // but, *should* we kong?
           let allowed = this.personality.want(tile, CLAIM.KONG, tilesRemaining);
@@ -413,7 +565,9 @@ class BotPlayer extends Player {
       else {
         // (one of) the tile(s) we need: claim a win, if we can.
         let wintype = ways.map(v => parseInt(v.substring(3))).sort((a,b)=>(b-a))[0];
-        let allowed = this.personality.determineWhetherToWin(tile, wintype, tilesRemaining);
+        let allowed = this.id > 0 || config.BOT_PLAY || this.personality.determineWhetherToWin(tile, wintype, tilesRemaining);
+        recordWinCheck(allowed === false ? "declined-by-policy" :
+          allowed === wintype ? "downgraded-by-policy" : "win", { wintype });
         if (allowed === false) return resolve(ignore);
         if (allowed === wintype) {
           // When the result of determineWhetherToWin is a claim constant,
@@ -428,10 +582,18 @@ class BotPlayer extends Player {
     }
 
 
-    // If we get here, we're NOT waiting to win: perform normal claim check.
+    const progressingMeld = automated && this.bestProgressMeld(tiles, tile, legalMelds);
+    if (progressingMeld) {
+      this.game?.recordHandState?.(progressingMeld.shanten === 0 ? "bot.claim.ready-meld" : "bot.claim.progress-meld",
+        { seat: this.id, from: pid, face: tile, ...progressingMeld });
+      return resolve({ claimtype: progressingMeld.claimtype });
+    }
+
+    // Keep the normal policy for kongs, whose replacement draw precedes a discard.
     if (lookout[tile]) {
       let claims = lookout[tile].map(print => unhash(print,tile)).map(set => {
         let type = set.type;
+        if (automated && type !== CLAIM.KONG) return false;
         if (!legalMelds.has(type) || !this.personality.want(tile, type, tilesRemaining)) return false;
         return { claimtype: type };
       });
@@ -445,14 +607,50 @@ class BotPlayer extends Player {
     return resolve(ignore);
   }
 
+  bestProgressMeld(hand, face, legalMelds) {
+    if (!legalMelds.size) return null;
+    const beforeShanten = standardHandProgress(hand, this.locked.length).shanten;
+    if (beforeShanten <= 0) return null;
+    const knownCounts = Array.from({ length: 34 }, (_, tile) => 4 - this.tracker.get(tile));
+    let best;
+    for (const claimtype of legalMelds) {
+      const chowIndex = chowTypes.indexOf(claimtype);
+      if (claimtype !== CLAIM.PUNG && chowIndex < 0) continue;
+      const meld = claimtype === CLAIM.PUNG ? [face, face, face] :
+        [face - chowIndex, face - chowIndex + 1, face - chowIndex + 2];
+      const remaining = hand.slice();
+      const usedFromHand = meld.slice();
+      usedFromHand.splice(usedFromHand.indexOf(face), 1);
+      for (const tile of usedFromHand) remaining.splice(remaining.indexOf(tile), 1);
+
+      const blocked = blockedDiscardsAfterClaim(face, claimtype);
+      const newMelds = [...this.locked, meld];
+      const offers = readyDiscardsFor(remaining, newMelds, knownCounts);
+      for (const discard of new Set(remaining)) {
+        if (blocked.has(discard)) continue;
+        const afterDiscard = remaining.slice();
+        afterDiscard.splice(afterDiscard.indexOf(discard), 1);
+        const ready = offers.get(discard);
+        const shanten = ready ? 0 : standardHandProgress(afterDiscard, newMelds.length).shanten;
+        const waitCopies = ready?.count ?? 0;
+        if (shanten >= beforeShanten || (shanten === 0 && !waitCopies) ||
+            (best && (shanten > best.shanten || shanten === best.shanten && waitCopies <= best.waitCopies))) continue;
+        best = { claimtype, discard, beforeShanten, shanten, waitCopies, waits: ready?.waits ?? [] };
+      }
+    }
+    return best;
+  }
+
   /**
    * Check whether this player has, and if so,
    * wants to declare, a kong.
    */
-  async checkKong() {
+  async checkKong(drawnFace) {
     // players with a UI get to decide what to do on their own turn.
     if (this.ui && !config.BOT_PLAY) return false;
-    if (!this.canKongAfterClaim()) return false;
+    if (this.declaredReady || !this.canKongAfterClaim()) return false;
+    if (drawnFace !== undefined && (this.id > 0 || config.BOT_PLAY) && !this.exposedKongSupplementWinBlocked &&
+        (this.tilesNeeded().winner || this.rules.checkForLimit(this.getTileFaces(true).filter(tile => tile < 34)))) return false;
 
     // does this player have a kong in hand that needs to be declared?
     let tiles = this.getTileFaces();
@@ -507,7 +705,7 @@ class BotPlayer extends Player {
             }
           }
 
-          if (this.personality.determineWhetherToWin(tile, reason, tilesRemaining)) return resolve({
+          if (this.id !== 0 || config.BOT_PLAY || this.personality.determineWhetherToWin(tile, reason, tilesRemaining)) return resolve({
             claimtype: CLAIM.WIN,
             wintype: reason,
             from: pid,

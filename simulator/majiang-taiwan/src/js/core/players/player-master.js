@@ -362,8 +362,8 @@ class PlayerMaster {
    * Take note of a player having to give up a kong
    * because someone just robbed it to win.
    */
-  playerGaveUpKongTile(pid, tilenumber) {
-    if (this.ui) this.ui.playerGaveUpKongTile(pid, tilenumber);
+  playerGaveUpKongTile(player, tile) {
+    if (this.ui) this.ui.playerGaveUpKongTile(player, tile);
   }
 
   /**

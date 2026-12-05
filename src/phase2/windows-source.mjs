@@ -54,7 +54,7 @@ function practiceMarksAt(marks, frame) {
     if (role === 'tile') {
       if (++tiles > 17 || recommended && ++recommendedTiles > 1 || label.length > 18 || anchor !== undefined) return null;
     } else if (role === 'seat' && ['bottom', 'left', 'top', 'right'].includes(anchor)) {
-      if (seats.has(anchor) || recommended || width < 12 || height < 14 || label.length > 48) return null;
+      if (seats.has(anchor) || recommended || width < 12 || height < 14 || label.length > 100 || label.split('\n').length > 5) return null;
       seats.add(anchor);
     } else return null;
     result.push({ x, y, width, height, label, recommended, role, ...(role === 'seat' && { anchor }) });
@@ -386,13 +386,14 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       if (live?.frame !== frame || !frame?.geometry.foreground || closed)
         return refuse('frame-not-current');
       if (guarded && practiceControls !== true) return refuse('practice-controls-disabled');
-      const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + overlayAgeLimitMs);
-      if (!Number.isFinite(cutoff) || now() >= cutoff) return refuse('overlay-expired');
       if (guarded) {
         if (!Number.isFinite(deadlineAtMs)) return refuse('overlay-expired');
         marks = practiceMarksAt(marks, frame);
         if (!marks) return refuse('invalid-overlay-labels');
       }
+      const passiveOnly = guarded && marks.every(mark => mark.role === 'seat');
+      const cutoff = Math.min(deadlineAtMs, frame.observedAtMs + (passiveOnly ? 2200 : overlayAgeLimitMs));
+      if (!Number.isFinite(cutoff) || now() >= cutoff) return refuse('overlay-expired');
       const regions = guarded ? guardRegionsAt(deadline.guardRegions, frame, marks.filter(mark => mark.role === 'tile')
         .map(({ x, y, width, height }) => [x + Math.floor(width / 2), y + Math.floor(height / 2)])) : null;
       if (guarded && !regions) return refuse('invalid-overlay-pixel-guard');
@@ -411,7 +412,7 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       try {
         const result = await request({
           op: 'overlay-show', handle, region: rectangle, processId, version: frame.geometry.version, marks,
-          digest: frameDigest(selection), until, ...(pixelGuard && { practiceOverlay: true, pixelGuard }),
+          digest: frameDigest(selection), until, ...(pixelGuard && { practiceOverlay: true, pixelGuard, captureMode }),
           ...(retainAcrossCapture && { retainAcrossCapture, overlayHardUntil }),
         });
         if (guarded && result.visible) {

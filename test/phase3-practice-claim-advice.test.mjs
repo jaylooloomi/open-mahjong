@@ -3,6 +3,48 @@ import test from 'node:test';
 import { createHandAnalyzer } from '../src/phase2/phase2-hand-efficiency.mjs';
 import { practiceClaimAdvice } from '../src/phase3/practice-claim-advice.mjs';
 
+test('passing preserves a complete set of blocks when calling pon gains only one draw', () => {
+  const controls = ['peng', 'pass'].map(action => ({ action, state: 'enabled' }));
+  const state = {
+    visibleRiverFaces: '7s 8s 4s 9p 5m'.split(' '),
+    seats: [
+      { position: 'bottom', hand: '2s 3s 4s 5s 7s 9s 3m 5m 5m 6m 7m 5p E E W W'.split(' '), melds: [] },
+      { position: 'left', melds: [['S', 'S', 'S'], ['P', 'P', 'P']] },
+      { position: 'top', melds: [['F', 'F', 'F']] },
+    ],
+  };
+  const advice = practiceClaimAdvice({ family: 'claim', controls }, state, createHandAnalyzer());
+  assert.deepEqual(advice.options.map(option => [option.action, option.shanten, option.ukeire]),
+    [['pass', 2, 15], ['peng', 2, 16]]);
+  assert.equal(advice.recommended, 'pass');
+  assert.deepEqual(advice.recommendedIndices, [0]);
+});
+
+test('passing beats moving an already complete sequence to a meld at the same shanten', () => {
+  const controls = ['chi', 'pass'].map(action => ({ action, state: 'enabled' }));
+  const hand = '2s 4s 5s 6s 8s 4m 4m 1p 1p 2p 3p 7p 8p 9p S P'.split(' ');
+  const state = {
+    visibleRiverFaces: ['6m', '8p', 'N', 'S', 'S', '9p'],
+    seats: [{ position: 'bottom', hand, melds: [] }, { position: 'left', melds: [['F', 'F', 'F']] }],
+  };
+  const advice = practiceClaimAdvice({ family: 'claim', controls }, state, createHandAnalyzer());
+  const [pass, chi] = advice.options;
+  assert.equal(chi.shanten, pass.shanten);
+  assert.ok(chi.ukeire > pass.ukeire);
+  assert.equal(advice.recommended, 'pass');
+  assert.deepEqual(advice.recommendedIndices, [0]);
+});
+
+test('passing keeps the live one-away hand when neither chow nor pon reaches ready', () => {
+  const controls = ['chi', 'peng', 'pass'].map(action => ({ action, state: 'enabled' }));
+  const hand = '1m 2m 3m 4m 5m 3p 6p 6p 7p 7p 8p S S'.split(' ');
+  const state = { visibleRiverFaces: ['6p'], seats: [{ position: 'bottom', hand, melds: [['1s', '2s', '3s']] }] };
+  const advice = practiceClaimAdvice({ family: 'claim', controls }, state, createHandAnalyzer());
+  assert.ok(advice.options.some(option => option.action !== 'pass' && option.ukeire > advice.options[0].ukeire));
+  assert.ok(advice.options.every(option => option.shanten === 1));
+  assert.equal(advice.recommended, 'pass');
+});
+
 test('an own-turn kong menu evaluates the actual kong tile and offers passing', () => {
   const controls = ['kong', 'pass'].map(action => ({ action, state: 'enabled' }));
   const hand = '1m 1m 1m 1m 2m 3m 4m 5p 6p 7p 3s 4s 5s 8s 9s E E'.split(' ');
@@ -11,6 +53,8 @@ test('an own-turn kong menu evaluates the actual kong tile and offers passing', 
   assert.equal(advice.tile, '1m');
   assert.deepEqual(advice.options.map(option => option.action), ['pass', 'kong']);
   assert.equal(advice.options[1].replacementPending, true);
+  assert.ok(advice.options[1].replacement.possibleCopies > 0);
+  assert.ok(Number.isFinite(advice.options[1].replacement.expectedShanten));
 });
 
 test('a chow displays each discard that reaches tenpai, with its own waits', () => {

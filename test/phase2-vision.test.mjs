@@ -260,6 +260,18 @@ function practiceSample(time, { wall = null, riverCount = null, resumedAfterSett
   return input;
 }
 
+test('a visible start after a browser reload abandons an unsettled round', () => {
+  const engine = createPhaseTwoVision(context);
+  const old = engine.push(practiceSample(100, { wall: 22, riverCount: 17, activeSeat: 'left' })).at(-1);
+  const start = sample(200, { observation: 'unknown' });
+  start.observation.signals = { roundStartVisible: true };
+  engine.push(start);
+  const fresh = engine.push(practiceSample(330, { riverCount: 0, activeSeat: 'bottom' })).at(-1);
+  assert.notEqual(fresh.roundId, old.roundId);
+  assert.equal(fresh.turnId, 'round-2/turn-1');
+  assert.equal(engine.push(practiceSample(450, { riverCount: 0, activeSeat: 'bottom' })).at(-1).roundId, fresh.roundId);
+});
+
 test('practice resumes a new round after a result and replenished wall even when the opening river was missed', () => {
   const engine = createPhaseTwoVision(context);
   engine.push(practiceSample(100, { wall: 17, riverCount: 21 }));

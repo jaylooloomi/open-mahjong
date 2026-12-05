@@ -679,7 +679,7 @@ select.settings-control {
 
   .board:has(.modal:not(.hidden) > :is(.settings, .table-theme-picker, .choice-panel):last-child) .table-tools {
     position: fixed;
-    inset-block-start: .25rem;
+    inset-block-end: .25rem;
     inset-inline-end: .8rem;
     z-index: 201;
     border-radius: .4rem;
@@ -689,4 +689,22 @@ select.settings-control {
 
 @media (forced-colors: active) {
   select.settings-control { appearance: auto; background-image: none; }
+}
+
+.modal .scores .score-table-peek {
+  display: block;
+  margin: 0.45rem auto 0;
+}
+
+.score-table-return {
+  position: absolute;
+  top: calc(-1 * var(--ph) / 3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  cursor: pointer;
+}
+
+.board:has(.modal:not(.hidden)) > .score-table-return {
+  display: none;
 }

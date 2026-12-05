@@ -32,6 +32,7 @@ const DEFAULT_CONFIG = {
   // choose normal vs. automated play when you
   // load the page.
   PLAY_IMMEDIATELY: false,
+  AUTO_NEXT_HAND: true,
 
   // Continue the game when the page loses focus unless the player opts in.
   PAUSE_ON_BLUR: false,
@@ -154,6 +155,7 @@ let params = new URLSearchParams(queryArgs);
 let urlConfig = Object.fromEntries(params.entries());
 
 currentConfig = Object.assign(currentConfig, urlConfig);
+currentConfig.AUTO_NEXT_HAND = parseBooleanPreference(urlConfig.AUTO_NEXT_HAND) ?? DEFAULT_CONFIG.AUTO_NEXT_HAND;
 currentConfig.DEBUG = parseBooleanPreference(urlConfig.DEBUG) ??
   parseBooleanPreference(fromStorage.DEBUG) ??
   parseBooleanPreference(fromStorage.debug) ?? DEFAULT_CONFIG.DEBUG;

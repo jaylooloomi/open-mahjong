@@ -132,8 +132,35 @@ class ScoreModal {
     });
     panel.appendChild(table);
 
+    this.addTablePeek(panel);
     if (resolve) this.modal.addFooter(panel, "打下一局", resolve, true);
     else this.modal.addFooter(panel, "確定");
+  }
+
+  addTablePeek(panel) {
+    const modal = this.modal;
+    const inspect = document.createElement("button");
+    inspect.type = "button";
+    inspect.className = "action-button score-table-peek";
+    inspect.textContent = "查看牌桌";
+    panel.append(inspect);
+
+    inspect.addEventListener("click", () => {
+      if (!modal.isPanelActive(panel)) return;
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "action-button score-table-return";
+      back.textContent = "返回計分";
+      back.addEventListener("click", () => {
+        if (modal.panels.at(-1) !== panel) return;
+        back.remove();
+        modal.reveal();
+        inspect.focus();
+      });
+      modal.hide();
+      modal.gameBoard.append(back);
+      back.focus();
+    });
   }
 
   /**

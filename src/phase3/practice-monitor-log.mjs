@@ -53,10 +53,24 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
     return journal.record([{ ...fields, type, at: new Date(now()).toISOString() }], { durable: true });
   }
 
-  async function observe(model, { projected = model, observation } = {}) {
+  function overlayRow({ overlay, blockedReason, frameIndex, roundId, turnId }, at) {
+    if (!overlay && lastOverlay === undefined) return null;
+    const presentation = overlayState(overlay, blockedReason);
+    const key = JSON.stringify(presentation);
+    if (key === lastOverlay) return null;
+    lastOverlay = key;
+    return { type: 'overlay-state', at, ...presentation, frameIndex: frameIndex ?? null, roundId, turnId };
+  }
+
+  async function recordOverlay(model) {
+    const row = overlayRow(model, new Date(now()).toISOString());
+    if (row) await journal.record([row]);
+  }
+
+  async function observe(model, { projected = model, observation, deferOverlay = false } = {}) {
     const timestamp = now();
     const at = new Date(timestamp).toISOString();
-    const { status, blockedReason, captureControls, runId, roundId, turnId, frameIndex, overlay, events = [] } = model;
+    const { status, blockedReason, captureControls, runId, roundId, turnId, frameIndex, events = [] } = model;
     observations++;
     if (frameIndex != null && frameIndex !== lastFrameIndex) {
       lastFrameIndex = frameIndex;
@@ -94,13 +108,9 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
       rows.unshift({ type: 'capture-state', at, ...state, frameIndex: frameIndex ?? null });
       lastState = stateKey;
     }
-    if (overlay || lastOverlay !== undefined) {
-      const presentation = overlayState(overlay, blockedReason);
-      const presentationKey = JSON.stringify(presentation);
-      if (presentationKey !== lastOverlay) {
-        rows.push({ type: 'overlay-state', at, ...presentation, frameIndex: frameIndex ?? null, roundId, turnId });
-        lastOverlay = presentationKey;
-      }
+    if (!deferOverlay) {
+      const row = overlayRow(model, at);
+      if (row) rows.push(row);
     }
     const decision = model.decision;
     const advice = { status: model.adviceState, roundId, turnId, activeSeat: model.activeSeat ?? null,
@@ -144,5 +154,5 @@ export async function openPracticeMonitorLog(output, { now = Date.now } = {}) {
     return publicTiles.snapshot();
   }
 
-  return { path, record, observe, close: journal.close };
+  return { path, record, observe, recordOverlay, close: journal.close };
 }

@@ -19,12 +19,8 @@ class HumanPlayer extends BotPlayer {
   }
 
   reset(...args) {
-    this.declaredReady = false;
-    this.declaredWaitFaces = null;
-    this.earlyReady = undefined;
     this.passedWin = false;
     this.passedLegalWinSinceReady = false;
-    this.readyAutoDiscard = null;
     super.reset(...args);
   }
 
@@ -115,8 +111,13 @@ class HumanPlayer extends BotPlayer {
       this.ui.clearDiscardInteraction();
       const discardDraw = () => {
         if (submitted) return;
-        if (drawn && drawn === this.latest && this.tiles.includes(drawn) && this.canDiscardTile(drawn) && !drawn.exception) {
-          return choose(drawn, false, true);
+        const tile = drawn ?? this.latest;
+        if (tile && tile === this.latest && this.tiles.includes(tile) && this.canDiscardTile(tile) && !tile.exception) {
+          return this.ui.confirmReadyDiscard(() => {
+            if (!submitted && tile === this.latest && this.tiles.includes(tile) && this.canDiscardTile(tile) && !tile.exception) {
+              choose(tile, false, true);
+            }
+          });
         }
         return this.ui.listenForDiscard(choose, undefined, this.lastClaim, { skipWinPrompt: true, readyDiscards: new Map() });
       };

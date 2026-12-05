@@ -6,6 +6,14 @@ import { modal } from "../../../page/modal/modal.js";
 import { TaskTimer } from "../../../core/utils/task-timer.js";
 import { bindPagePause } from "../../../page/page-pause.js";
 
+const actionAnnouncements = {
+  ready: "聽牌",
+  chow: "吃牌",
+  pung: "碰牌",
+  "exposed-kong": "明槓",
+  "concealed-kong": "暗槓",
+  "added-kong": "補槓",
+};
 
 /**
  * This is a graphical interface that players can use
@@ -44,6 +52,23 @@ class ClientUIMaster {
   /**
    * ...docs go here...
    */
+  showSeatReadyLabel(seat) {
+    const bank = this.playerbanks?.[seat];
+    if (!bank || bank.dataset.seatReady) return;
+    bank.dataset.seatReady = "聽牌";
+    const badge = document.createElement("span");
+    badge.className = "seat-ready-badge";
+    badge.dataset.readySeat = seat;
+    badge.setAttribute("role", "status");
+    badge.textContent = bank.dataset.seatReady;
+    bank.appendChild(badge);
+  }
+
+  clearSeatReadyLabels() {
+    this.playerbanks?.forEach(bank => { delete bank.dataset.seatReady; });
+    this.gameBoard?.querySelectorAll(".seat-ready-badge").forEach(badge => badge.remove());
+  }
+
   reset() {
     if (!this.el) return;
 
@@ -319,9 +344,13 @@ class ClientUIMaster {
     }
 
     disclosure.forEach((res, id) => {
-      if (id == this.id && !force_reveal_player) return;
+      const result = res.handResult;
+      const separateWin = Number.isInteger(result?.winningTile) && Array.isArray(result.concealed);
+      if (id == this.id && !force_reveal_player && !separateWin) return;
       let bank = this.playerbanks[id];
+      const readyBadge = bank.querySelector?.('.seat-ready-badge');
       bank.innerHTML = ``;
+      if (readyBadge) bank.appendChild(readyBadge);
       bank.setAttribute(`class`, `player`);
 
       res.bonus.forEach(t => {
@@ -332,7 +361,8 @@ class ClientUIMaster {
 
       let locknum = 1 + this.getLockedTiles(bank).length;
 
-      res.locked.forEach(s => {
+      const locked = separateWin ? res.locked.filter(set => !set.winning) : res.locked;
+      locked.forEach(s => {
         s.forEach(t => {
           let n = create(t.getTileFace());
           n.lock(locknum);
@@ -342,7 +372,14 @@ class ClientUIMaster {
         locknum += s.length;
       });
 
-      res.concealed.sort((a, b) => (a - b)).forEach(t => bank.appendChild(create(t)));
+      const concealed = separateWin ? result.concealed : res.concealed;
+      [...concealed].sort((a, b) => a - b).forEach(t => bank.appendChild(create(t ?? -1)));
+      if (separateWin) {
+        const tile = create(result.winningTile);
+        tile.winning();
+        tile.classList.add('round-winning-tile');
+        bank.appendChild(tile);
+      }
 
       if (res.winner) {
         this.discards.classList.add(`winner`);
@@ -354,8 +391,16 @@ class ClientUIMaster {
     });
   }
 
-  announceTableAction(action) {
+  announceTableAction(action, seat) {
     playTableCue(action);
+    const label = actionAnnouncements[action];
+    const status = this.gameBoard?.querySelector(".table-meld-status");
+    if (!label || !status || !Number.isInteger(seat)) return;
+    if (config.BOT_PLAY || action === "ready") this.renderClaimAnnouncement(seat, label);
+    const name = seat === 0 ? (config.BOT_PLAY ? "電腦 0" : "自己") : `電腦 ${seat}`;
+    clearTimeout(this.meldAnnouncementTimer);
+    status.textContent = `${name} · ${label}`;
+    this.meldAnnouncementTimer = setTimeout(() => { status.textContent = ""; }, 1800);
   }
 
   /**
@@ -502,7 +547,8 @@ class ClientUIMaster {
       tile.bonus();
       return tile;
     });
-    bank.replaceChildren(...flowers, ...melds, ...tiles);
+    const readyBadge = bank.querySelector('.seat-ready-badge');
+    bank.replaceChildren(...flowers, ...melds, ...tiles, ...(readyBadge ? [readyBadge] : []));
     bank.classList.toggle("waiting", Boolean(player.waiting));
     this.sortTiles(bank);
   }
@@ -616,10 +662,12 @@ class ClientUIMaster {
    * Take note of a player having to give up a kong
    * because someone just robbed it to win.
    */
-  playerGaveUpKongTile(pid, tilenumber) {
-    let bank = this.playerbanks[pid];
-    let tile = bank.querySelector(`game-tile[locked][tile='${tilenumber}']`);
-    tile.remove();
+  playerGaveUpKongTile(player, tile) {
+    if (player.id === this.id) {
+      tile.remove();
+    } else {
+      this.renderOpenHand(player, shouldShowOpenHands());
+    }
   }
 
   /**
@@ -627,18 +675,18 @@ class ClientUIMaster {
    * other player claimed the discard for some purpose.
    */
   renderClaimAnnouncement(pid, claimtype) {
-    let label = `胡`;
+    let label = typeof claimtype === "string" ? claimtype : `胡`;
     if (claimtype === 16) label = `槓`;
     if (claimtype === 8) label = `碰`;
     if (claimtype < 8) label = `吃`;
     let ann = document.createElement(`div`);
     ann.classList.add(`announcement`);
-    ann.textContent = `${label}!`;
+    ann.textContent = label;
     ann.dataset.player = pid;
-    let parent = document.querySelector(`.board`);
+    const parent = this.gameBoard;
     parent.appendChild(ann);
     // transitionend seems to do all of nothing.
-    setTimeout(() => ann.parentNode.removeChild(ann), 2300);
+    setTimeout(() => ann.remove(), 2300);
   }
 
   /**
@@ -659,9 +707,9 @@ class ClientUIMaster {
   sortTiles(bank) {
     bank = (bank || this.el);
     const tiles = Array.from(bank.querySelectorAll(`game-tile`)).sort(this.tilebank_sort_function);
-    const flowers = bank === this.playerbanks[0] ? tiles.filter(tile => tile.isBonus()) : [];
+    const flowers = tiles.filter(tile => tile.isBonus());
+    let row = bank.querySelector(`.player-flowers`);
     if (flowers.length) {
-      let row = bank.querySelector(`.player-flowers`);
       if (!row) {
         row = document.createElement(`div`);
         row.className = `player-flowers`;
@@ -670,6 +718,10 @@ class ClientUIMaster {
         bank.prepend(row);
       }
       row.replaceChildren(...flowers);
+    } else {
+      row?.remove();
+    }
+    if (bank === this.playerbanks[0]) {
       this.gameBoard.style.setProperty('--player-flower-count', flowers.length);
     }
     for (const tile of tiles) {
@@ -730,6 +782,8 @@ class ClientUIMaster {
   tilebank_sort_function(a, b) {
     try {
       let elA = a, elB = b;
+      const order = Number(a.classList.contains('round-winning-tile')) - Number(b.classList.contains('round-winning-tile'));
+      if (order) return order;
       let la = a.getLockNumber();
       let lb = b.getLockNumber();
 

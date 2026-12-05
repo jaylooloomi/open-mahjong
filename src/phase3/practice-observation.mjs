@@ -4,7 +4,7 @@ import { readPracticeActiveSeat, readPracticeRack, readPracticeRiver, readPracti
   readPracticeWinnerRack } from './practice-board.mjs';
 import { createPracticeRiverTracker } from './practice-river.mjs';
 import { readPracticeWallCount } from './practice-wall.mjs';
-import { locateSimulatorControls } from './simulator-controls.mjs';
+import { confirmsSimulatorBoardRim, locateSimulatorControls } from './simulator-controls.mjs';
 import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 
 const seats = ['bottom', 'left', 'top', 'right'];
@@ -154,11 +154,21 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
   const resolvedOwnKongs = new Map();
   let ownKongOffer;
   let ownKongRack;
+  let lastBoard;
+  let lastGeometry;
 
   return frame => {
     const pixels = { width: frame.width, height: frame.height, rgb: frame.rgb ?? frame.data,
       observedAtMs: frame.observedAtMs };
-    const view = locateSimulatorControls(pixels);
+    const version = frame.geometry?.version;
+    if (lastGeometry !== version) lastBoard = undefined;
+    lastGeometry = version;
+    const expected = lastBoard ?? { x: 0, y: 0, width: frame.width, height: frame.height };
+    let view = locateSimulatorControls(pixels);
+    if (!view.board && confirmsSimulatorBoardRim(pixels, expected)) {
+      view = locateSimulatorControls(pixels, { board: expected });
+    }
+    if (view.board) lastBoard = view.board;
     const table = interactiveTable.has(view.family);
     const board = view.board;
     const winnerReveal = table && readPracticeWinnerRack(pixels, board) !== null;
@@ -256,9 +266,11 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
     const ownRackChange = readRackChange({ observedAtMs: frame.observedAtMs, geometry, layout: frame.geometry?.version,
       activeSeat, rack: ownRack, exposed: visibleMelds?.bottom });
     const observedWall = table ? readPracticeWallCount(pixels, board) : null;
+    const claimPrompt = view.family === 'claim' && view.controls.some(control =>
+      control.state === 'enabled' && ['chi', 'peng', 'kong'].includes(control.action));
     const observedRiver = table || drawOverlay
       ? river.observe(pixels, board, activeSeat, { drawOverlay, observedWall, ownRackChange, sameVisiblePublicGroups,
-        samePublicShapes, addedFlowers, newClaims,
+        samePublicShapes, addedFlowers, newClaims, claimPrompt,
         ownDiscardPrompt: ownRack?.ready === true })
       : settlement?.outcome === 'win' ? river.finishWin(frame.observedAtMs, settlement.winner) : null;
     const riverFaces = observedRiver?.fullyObserved ? observedRiver.faces : null;
@@ -303,7 +315,8 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
       const hand = isOwn && ownRack?.slots.length ? ownRack.slots.map(slot => slot.tile) : null;
       if (isOwn && activeSeat === 'bottom') {
         const timeSinceOffer = time - (ownKongOffer?.time ?? -Infinity);
-        const offeredKong = timeSinceOffer <= 2500 ? observedOwnKong(ownKongOffer, hand, ownMelds) : null;
+        const offeredKong = ownKongOffer?.layout === frame.geometry?.version && timeSinceOffer <= 6000
+          ? observedOwnKong(ownKongOffer, hand, ownMelds) : null;
         // The autoplay turn can draw, kong and discard between captures. A
         // newly concealed group and the two complete racks still prove the
         // kong when three or four equal faces disappeared, plus at most
@@ -321,8 +334,9 @@ export function createPracticeObservationReader({ turnDirection = 'counterclockw
         if (hand?.every(Boolean) && ownMelds?.every(group => group.every(Boolean)) &&
             hand.length + 3 * ownMelds.length === 17 &&
             view.controls.some(control => control.state === 'enabled' &&
-              (control.action === 'kong' || /^(暗槓|補槓) /u.test(control.label ?? '')))) {
-          ownKongOffer = { hand, groups: ownMelds, time };
+              (control.action === 'kong' || /^(暗槓|補槓) /u.test(control.label ?? '') ||
+                view.family === 'variants' && control.action === 'back'))) {
+          ownKongOffer = { hand, groups: ownMelds, time, layout: frame.geometry?.version };
         }
       } else if (isOwn && activeSeat) ownKongOffer = null;
       const resolved = resolvedPungs.get(position);

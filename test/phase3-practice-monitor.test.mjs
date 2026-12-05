@@ -10,12 +10,15 @@ test('the manual monitor lets the same board display select, pause, resume and r
   const picks = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
   const sources = [];
   const logRows = [];
+  const reconstructedCounts = [['6p', 3]];
+  let overlayCounts;
   const region = { x: 12, y: 30, width: 784, height: 784 };
   let selectionCount = 0;
 
   const done = runPracticeMonitor({
     signal: controller.signal, displayMode: 'side', captureIntervalMs: 25,
-    log: { record: async (type, fields) => { logRows.push({ type, ...fields }); }, observe: async () => {}, close: async () => {} },
+    log: { record: async (type, fields) => { logRows.push({ type, ...fields }); },
+      observe: async () => ({ publicTileCounts: reconstructedCounts }), recordOverlay: async () => {}, close: async () => {} },
     chooseTarget: () => picks[selectionCount++].promise,
     openTarget(target, { initialFrameIndex, onObservation }) {
       let frameIndex = initialFrameIndex;
@@ -35,7 +38,10 @@ test('the manual monitor lets the same board display select, pause, resume and r
         },
       };
     },
-    overlay: { update: async () => null, hide: async () => null },
+    overlay: { update: async (_source, _observation, model) => {
+      overlayCounts = model.publicTileCounts;
+      return null;
+    }, hide: async () => null },
     onReady: ready.resolve,
   });
   void done.catch(ready.reject);
@@ -75,6 +81,8 @@ test('the manual monitor lets the same board display select, pause, resume and r
     picks[0].resolve({ handle: 4, region });
     assert.equal((await choose).status, 200);
     const first = await receive(model => model.frameIndex !== null);
+    assert.deepEqual(first.publicTileCounts, reconstructedCounts);
+    assert.deepEqual(overlayCounts, reconstructedCounts);
     assert.equal(first.autoAllowed, false);
     assert.equal((await fetch(`${boardDisplay}frame/${first.frameIndex}.bmp`, { signal })).status, 200);
 
@@ -144,7 +152,8 @@ test('the launched practice monitor arms in the companion, waits for foreground,
   }
 
   const done = runPracticeMonitor({
-    log: { record: async (type, fields) => logs.push({ type, ...fields }), observe: async () => {}, close: async () => {} },
+    log: { record: async (type, fields) => logs.push({ type, ...fields }), observe: async () => {},
+      recordOverlay: async () => {}, close: async () => {} },
     signal: controller.signal, allowAuto: true, initialTarget: firstTarget, displayMode: 'side', captureIntervalMs: 7,
     chooseTarget: async () => picks.shift(),
     async validateTarget(target) { validations.push(target.handle); return target !== unverified; },
@@ -163,6 +172,7 @@ test('the launched practice monitor arms in the companion, waits for foreground,
       return {
         setAutoEnabled: enabled => { source.enabled = enabled; },
         setStrategyPreference: preference => { source.preference = preference; },
+        setCaptureMode: mode => { source.captureMode = mode; },
         close: () => { source.closed = true; },
         async tick() {
           const current = scene;
@@ -203,6 +213,9 @@ test('the launched practice monitor arms in the companion, waits for foreground,
     assert.equal(states[0].autoAllowed, true);
     assert.equal(states[0].autoEnabled, false);
     assert.equal(sources[0].preference, 'balanced');
+    assert.equal(states[0].practiceControls.captureMode, 'window');
+    await command({ captureMode: 'screen' });
+    assert.equal(sources[0].captureMode, 'screen');
     await command({ strategyPreference: 'defense' });
     assert.equal(sources[0].preference, 'defense');
     assert.equal(states.at(-1).practiceControls.strategyPreference, 'defense');
@@ -296,7 +309,8 @@ async function monitorForResize(t, { recoverTarget, chooseTarget = async () => n
   let command;
   const done = runPracticeMonitor({ signal: controller.signal, chooseTarget, recoverTarget,
     initialTarget: resizeTarget, allowAuto: true, displayMode: 'side', captureIntervalMs: 8,
-    log: { record: async (type, fields) => logs.push({ type, ...fields }), observe: async () => {}, close: async () => {} },
+    log: { record: async (type, fields) => logs.push({ type, ...fields }), observe: async () => {},
+      recordOverlay: async () => {}, close: async () => {} },
     onReady: ready.resolve,
     serveDisplay({ initial, command: handle }) {
       states.push(initial);

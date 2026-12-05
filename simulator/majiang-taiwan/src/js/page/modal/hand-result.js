@@ -1,4 +1,4 @@
-const seatPositions = { right: "右家", top: "對家", left: "左家" };
+const seatNames = { 1: "下家", 2: "對家", 3: "上家" };
 const suitNames = ["條", "萬", "筒"];
 const meldNames = {
   chow: "吃牌",
@@ -15,10 +15,10 @@ function faceName(face) {
     "春", "夏", "秋", "冬"][face - 27] ?? "牌面未確認";
 }
 
-function seatName(id, position) {
+function seatName(id) {
   if (id === 0) return "你";
   if (!Number.isInteger(id)) return "玩家未確認";
-  return seatPositions[position] ? `${seatPositions[position]}（電腦 ${id}）` : `電腦 ${id}`;
+  return seatNames[id] ? `${seatNames[id]}（電腦 ${id}）` : `電腦 ${id}`;
 }
 
 function element(tag, className, text) {
@@ -34,7 +34,6 @@ function tile(face, highlightLabel = "") {
   node.setAttribute("tile", String(face));
   node.setAttribute("role", "img");
   node.setAttribute("aria-label", label);
-  node.title = label;
   return node;
 }
 
@@ -55,8 +54,8 @@ function renderHandResult(result, patterns) {
   const { winner, winningTile, source, reason, concealed, melds, flowers } = result;
   const card = element("section", "hand-result");
   card.dataset.sourceKind = source.kind;
-  const winnerLabel = seatName(winner.id, winner.position);
-  const fromLabel = seatName(source.seat, source.position);
+  const winnerLabel = seatName(winner.id);
+  const fromLabel = seatName(source.seat);
   const face = winningTile == null ? "" : faceName(winningTile);
   let title = `${winnerLabel}胡${face || "牌"}`;
   if (source.kind === "self-draw") title = `${winnerLabel}自摸${face ? ` ${face}` : ""}`;

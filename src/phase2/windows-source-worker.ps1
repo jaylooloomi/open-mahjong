@@ -98,7 +98,7 @@ function Get-OverlayMarks($Items, [int]$Width, [int]$Height, [bool]$Practice) {
         if ($role -ceq 'seat') {
             $minimumWidth = 12
             $minimumHeight = 14
-            $maximumLabel = 48
+            $maximumLabel = 100
             if ($item.anchor -isnot [string] -or @('bottom','left','top','right') -cnotcontains $item.anchor -or
                 !$seatAnchors.Add($item.anchor) -or $item.recommended) { throw 'invalid-overlay-labels' }
         } elseif ($Practice) {
@@ -178,8 +178,12 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $after = [MahjongWindowsCapture]::InspectWindowContent($handle, $before.processId,
                 $region.x, $region.y, $region.width, $region.height, $selectedLayout)
             if ($before.version -ne $after.version) { throw 'capture-geometry-changed' }
+            $windowOverlayVisible = $false
+            if ($overlayWindow -and $overlayState.keepVisible -and $overlayState.passiveOnly) {
+                $windowOverlayVisible = $overlayWindow.RenewVisibleCapture($after.version, $tick, $overlayState.hardUntil)
+            }
             [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{
-                tickMs = $tick; geometry = $after; rgb = [Convert]::ToBase64String($pixels); overlayVisible = $false
+                tickMs = $tick; geometry = $after; rgb = [Convert]::ToBase64String($pixels); overlayVisible = $windowOverlayVisible
             } } -Compress -Depth 5))
             continue
         }
@@ -263,6 +267,12 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             if (!$overlayWindow) { $overlayWindow = [MahjongWindowsOverlay]::new() }
             $pixels = [MahjongWindowsCapture]::Pixels($before.left, $before.top, $before.width, $before.height)
             $overlayWindow.AssertClean($before, $pixels, $excludedOverlay)
+            if ($guarded -and $command.captureMode -ceq 'window') {
+                $content = [MahjongWindowsCapture]::InspectWindowContent($handle, $before.processId,
+                    $region.x, $region.y, $region.width, $region.height, $selectedLayout)
+                if (!$content.foreground -or $content.version -ne $command.version) { throw 'overlay-target-not-current' }
+                $pixels = [MahjongWindowsCapture]::WindowPixels($handle, $content, $region.x, $region.y)
+            }
             $digest = if ($guarded) { Get-OverlayRegionDigest $pixels $before.width $before.height $command.pixelGuard $marks }
                 else { Get-FrameDigest $pixels }
             $expected = if ($guarded) { $command.pixelGuard.rgbSha256Base64 } else { $command.digest }
@@ -307,7 +317,9 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
         $temporaryOcclusion = $command.op -eq 'capture' -and $failure.Message -eq 'capture-region-occluded' -and
             $failure.Data['occludingProcess'] -eq $command.processId
         $replacementNotPainted = $command.op -eq 'overlay-show' -and !$paintStarted -and
-            $failure.Message -eq 'overlay-frame-pixels-changed'
+            ($failure.Message -eq 'overlay-frame-pixels-changed' -or
+            ($failure.Message -eq 'capture-region-occluded' -and
+                $failure.Data['occludingProcess'] -eq $command.processId))
         $keptPassive = ($temporaryOcclusion -or $replacementNotPainted) -and $overlayState.passiveOnly -and
             $null -ne $overlayWindow -and $overlayWindow.IsPassiveVisible()
         if (!$keptPassive) {

@@ -58,12 +58,16 @@ function matchesDrawRiverPrefix(tiles, river) {
     visiblePrefix.every(({ tile }, index) => tile === null || tile === river[index].tile);
 }
 
-function restoreCoveredPrefix(tiles, river, heldSeat) {
+function restoreCoveredPrefix(tiles, river, heldSeat, claimPrompt) {
   const beforeTail = tiles.slice(0, -1);
   const tail = tiles.at(-1)?.tile;
   const unchangedTail = tiles.length === river.length && tail === river.at(-1)?.tile;
-  if ((!heldSeat && !unchangedTail) || tiles.length < river.length || tiles.length > river.length + 1 || !tail ||
-      !beforeTail.at(-1)?.tile || beforeTail.at(-1).tile !== river[beforeTail.length - 1]?.tile ||
+  const anchoredEnd = beforeTail.at(-1)?.tile &&
+    beforeTail.at(-1).tile === river[beforeTail.length - 1]?.tile;
+  const coveredEndAtClaim = claimPrompt && tiles.length === river.length + 1 &&
+    beforeTail.at(-1)?.covered === true && beforeTail.filter(({ tile }) => tile).length >= 2;
+  if ((!heldSeat && !unchangedTail && !coveredEndAtClaim) || tiles.length < river.length ||
+      tiles.length > river.length + 1 || !tail || (!anchoredEnd && !coveredEndAtClaim) ||
       beforeTail.filter(({ tile }) => tile).length < Math.ceil(beforeTail.length * 0.8)) return null;
   if (!beforeTail.every(({ tile, covered }, index) => tile === river[index].tile ||
       tile === null && covered === true && river[index].tile)) return null;
@@ -139,7 +143,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
     },
     observe(frame, board, activeSeat, {
       drawOverlay = false, observedWall = null, ownRackChange = null, sameVisiblePublicGroups = false, ownDiscardPrompt = false,
-      newClaims = [], addedFlowers = 0, samePublicShapes = false,
+      newClaims = [], addedFlowers = 0, samePublicShapes = false, claimPrompt = false,
     } = {}) {
       const { tiles, settled: rawPainted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
       const historyBefore = history.length;
@@ -212,8 +216,9 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       // A call plaque can hide old faces while leaving the new tail readable.
       // A crossing can also look like a shorter centered row. Only accept a
       // single disappearing tile when the previous prefix remains intact.
-      const painted = rawPainted ?? (!drawOverlay && aligned && river && recent && priorFrame.riverWasVisible ?
-        restoreCoveredPrefix(tiles, river, heldSeat) : null);
+      const coveredPainted = !rawPainted && !drawOverlay && aligned && river && recent && priorFrame.riverWasVisible
+        ? restoreCoveredPrefix(tiles, river, heldSeat, claimPrompt) : null;
+      const painted = rawPainted ?? coveredPainted;
       const forwardFromDiscard = recent && priorFrame.fullySettled && priorFrame.turnDiscard &&
         priorFrame.turnDiscard === river?.at(-1) && activeSeat &&
         activeSeat === nextSeatOf(priorFrame.turnDiscard.position, turnDirection);
@@ -412,7 +417,8 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
         sameVisiblePublicGroups && priorFrame.turnDiscard === tail;
       const turnDiscard = seatTransition || activeSeat && tail?.position === activeSeat &&
         (observedCount > observedBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
-      const fullyObserved = rawPainted !== null && settled !== null && !provisional;
+      const fullyObserved = (rawPainted !== null || claimPrompt && coveredPainted !== null) &&
+        settled !== null && !provisional;
       const riverWasVisible = recenteredFirstTile || settled !== null || tiles.length > 0 || animation !== null;
       const lastVisibleAt = riverWasVisible ? time : adjacent && activeSeat === priorFrame.activeSeat
         ? priorFrame.lastVisibleAt : undefined;

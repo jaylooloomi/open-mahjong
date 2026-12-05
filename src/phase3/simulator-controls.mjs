@@ -33,6 +33,21 @@ function compatibleBounds(frame, board) {
     board.x + board.width <= frame.width && board.y + board.height <= frame.height;
 }
 
+export function confirmsSimulatorBoardRim(frame, board) {
+  const rgb = rgbFrame(frame);
+  if (!rgb || !compatibleBounds(frame, board)) return false;
+  const { x, y, width, height } = board;
+  const inset = Math.max(3, Math.round(width * .008));
+  const points = [.18, .32, .5, .68, .82].map(fraction => Math.round(width * fraction));
+  const sides = [
+    points.map(offset => [x + offset, y + inset]),
+    points.map(offset => [x + offset, y + height - 1 - inset]),
+    points.map(offset => [x + inset, y + offset]),
+    points.map(offset => [x + width - 1 - inset, y + offset]),
+  ];
+  return sides.filter(side => side.filter(([sx, sy]) => rims.has(pixel(rgb, sy * frame.width + sx))).length >= 4).length >= 3;
+}
+
 /**
  * Find the square playing surface from its solid outer rim. The regular local
  * game has no calibration marks, and no window title or page data is needed.
@@ -75,8 +90,18 @@ export function locateSimulatorBoard(frame) {
     let first = rows.find(edge);
     let last = rows.findLast(edge);
     if (first === undefined || last === undefined) continue;
-    while (edge(first - 1)) first--;
-    while (edge(last + 1)) last++;
+    // A flower row can interrupt one side of the rim without changing the
+    // table boundary. Look past up to one tile-height of interrupted rim.
+    const rimGap = Math.ceil(40 * scale);
+    const trace = (start, step) => {
+      let end = start;
+      for (let y = start + step; y >= 0 && y < frame.height && Math.abs(y - end) <= rimGap; y += step) {
+        if (edge(y)) end = y;
+      }
+      return end;
+    };
+    first = trace(first, -1);
+    last = trace(last, 1);
     const y = Math.round((first + last + 1 - width) / 2);
     const board = { x, y, width, height: width };
     if (!compatibleBounds(frame, board) || Math.abs(last - first + 1 - width) > 18 * scale) continue;
@@ -244,13 +269,14 @@ const textActions = new Map([
   ['我要打麻將！', 'play'], ['看電腦自動打', 'watch'], ['遊戲設定', 'settings'], ['外觀主題', 'theme'],
   ['開始', 'start'], ['吃', 'chi'], ['碰', 'peng'], ['槓', 'kong'], ['胡', 'hu'],
   ['自摸', 'hu'], ['胡了！', 'hu'], ['我胡了', 'hu'], ['過', 'pass'], ['不，我還能更大...', 'pass'], ['取消', 'back'],
-  ['聽牌', 'ting'], ['取消聽牌', 'cancel-ting'], ['返回', 'back'], ['打下一局', 'next-round'],
+  ['聽牌', 'ting'], ['取消聽牌', 'cancel-ting'], ['打牌', 'confirm-discard'], ['返回', 'back'], ['打下一局', 'next-round'],
 ]);
 const mainMenu = ['我要打麻將！', '看電腦自動打', '遊戲設定', '外觀主題'];
 const calls = ['吃', '碰', '槓', '胡', '過'];
-const readyLabels = ['聽牌', '取消聽牌', '槓'];
+const readyLabels = ['聽牌', '取消聽牌', '打牌', '槓'];
 const kongVariant = /^(?:暗槓|補槓) /u;
-const lowerLabels = ['開始', '打下一局', '胡', '自摸', '胡了！', '我胡了', '過', '不，我還能更大...', '取消', '返回', '對子', ...calls,
+const lowerLabels = ['開始', '打下一局', '胡', '自摸', '胡了！', '我胡了', '過', '不，我還能更大...', '取消', '返回', '對子',
+  '聽牌', '取消聽牌', '打牌', ...calls,
   ...new Set(controlGlyphs.map(([label]) => label).filter(label => /^\d{3}[萬條筒]$/u.test(label) || kongVariant.test(label)))];
 
 function clearButtonPoint(pixels, { x, y, width, height, color }) {
@@ -359,6 +385,9 @@ export function locateSimulatorControls(frame, { board: selected } = {}) {
     const names = controls.map(control => control.action);
     if (controls.length === 1 && names[0] === 'start') return { family: 'start', board, controls };
     if (controls.length === 1 && names[0] === 'next-round') return { family: 'settlement', board, controls };
+    if (controls.length === 1 && ['ting', 'cancel-ting', 'confirm-discard'].includes(names[0])) {
+      return { family: 'table', board, controls };
+    }
     if (names.includes('back') && (names.includes('pass') || controls.some(control => kongVariant.test(control.label ?? '')))) {
       return { family: 'variants', board, controls: controls.map(control => control.action === 'peng'
         ? { ...control, action: 'claim-variant' } : control) };

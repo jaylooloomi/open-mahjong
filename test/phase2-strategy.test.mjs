@@ -34,6 +34,42 @@ function result(roundId, selfResult, netDelta = null, outcome = 'win') {
   return { ...settlement, roundId, settlement: { id: `${roundId}-settlement`, outcome, selfResult, netDelta } };
 }
 
+test('a near-tied two-shanten hand keeps both bamboo shapes when two draws favor it', () => {
+  const hand = '2s 4s 5s 6s 8s 4m 4m 7m 1p 1p 1p 2p 3p 7p 8p 9p 1m'.split(' ');
+  const seats = withReadyOpponent.map(seat => ({ ...seat,
+    hand: seat.position === 'bottom' ? hand : null, discards: [],
+    melds: seat.position === 'left' ? [['F', 'F', 'F'], ['4p', '6p', '5p']] : [],
+  }));
+  const observed = inTurn('turn-1', { seats, tiles: hand });
+  observed.state.visibleRiverFaces = '6m 8p N S S 9p S 7m F S P 9p 7p N E 7p 3p'.split(' ');
+  const decision = createStrategyRuntime().recommend(observed, observed.availableAtMs);
+  assert.equal(decision.recommendedSlotId, '16');
+  assert.equal(decision.candidates[0].offense.ukeire, 52);
+  assert.equal(decision.candidates[16].offense.ukeire, 51);
+  assert.ok(decision.candidates[16].offense.twoDrawProgress > decision.candidates[0].offense.twoDrawProgress);
+});
+
+test('a close same-shanten discard keeps a connected pair over an isolated terminal on the same route as another pair', () => {
+  const style = DEFAULT_STRATEGY_PROFILE.styles[DEFAULT_STRATEGY_PROFILE.defaultStyle];
+  const hand = new Map([['1m', 1], ['6m', 2], ['9m', 1], ['7p', 1], ['8p', 2]]);
+  const candidate = (tile, ukeire) => ({ tile, legal: 'valid', offense: { shanten: 4, ukeire, tatsu: { quality: 9 } } });
+  const options = [candidate('8p', 76), candidate('1m', 70), candidate('9m', 71)];
+  assert.equal(rankCandidates(options, style, hand).attack.tile, '9m');
+  assert.equal(rankCandidates([candidate('8p', 77), ...options.slice(1)], style, hand).attack.tile, '8p');
+});
+
+test('a publicly visible white dragon favors breaking the white dragon pair without losing shanten', () => {
+  const style = DEFAULT_STRATEGY_PROFILE.styles[DEFAULT_STRATEGY_PROFILE.defaultStyle];
+  const counts = new Map([['P', 2], ['1m', 2]]);
+  const candidate = (tile, shanten, ukeire, quality) => ({
+    tile, legal: 'valid', offense: { shanten, ukeire, tatsu: { quality } },
+  });
+  const options = [candidate('4m', 1, 12, 5), candidate('7m', 1, 12, 5), candidate('P', 1, 10, 4)];
+  assert.equal(rankCandidates(options, style, counts).attack.tile, '4m');
+  for (const visible of [1, 2]) assert.equal(rankCandidates(options, style, counts, visible).attack.tile, 'P');
+  assert.equal(rankCandidates([...options.slice(0, 2), candidate('P', 2, 10, 4)], style, counts, 1).attack.tile, '4m');
+});
+
 test('an incomplete chi or pon history gives a conservative manual reference without arming input', () => {
   for (const group of [['3m', '4m', '5m'], ['3m', '3m', '3m']]) {
     const hand = ['3m', '6m', 'F', '1p', '2p', '3p', '4p', '6p', '8p', '1s', '2s', '3s', '7s', '8s'];

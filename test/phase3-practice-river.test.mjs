@@ -6,6 +6,25 @@ import { createPracticeRiverTracker } from '../src/phase3/practice-river.mjs';
 
 const board = { x: 0, y: 0, width: 784, height: 784 };
 
+test('a claim prompt can use a legible new discard despite a covered preceding slot', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible);
+  const prefix = ['1s', '2s', '3s', '4s', '5s'];
+  tracker.observe({ observedAtMs: 100, visible: { settled: prefix, tiles: [] } }, board, 'right');
+  const tiles = [
+    ...prefix.slice(0, -1).map(tile => ({ tile })),
+    { tile: null, covered: true },
+    { tile: '2m' },
+  ].map((entry, index) => ({ ...entry, bounds: practiceRiverSlots(board, 6)[index] }));
+  const result = tracker.observe({ observedAtMs: 400, visible: { settled: null, tiles, aligned: true } },
+    board, 'right', { claimPrompt: true });
+  assert.equal(result.fullyObserved, true);
+  assert.deepEqual(result.faces, [...prefix, '2m']);
+  const ambiguous = tracker.observe({ observedAtMs: 500,
+    visible: { settled: null, tiles: tiles.map((entry, index) => index === 1 ? { ...entry, tile: '9s' } : entry), aligned: true } },
+  board, 'right', { claimPrompt: true });
+  assert.equal(ambiguous.fullyObserved, false);
+});
+
 test('a witnessed flight and matching landing survive an immediate claim', () => {
   const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
   tracker.reset({ visibleEmptyRiver: true });

@@ -6,7 +6,7 @@ class GameTile extends HTMLElement {
     tile = tile ?? this.getAttribute(`tile`) ?? -1;
     this.values = { tile };
     this.setAttribute(`tile`, this.values.tile);
-    this.setAttribute(`title`, TILE_NAMES[tile]);
+    this.setAttribute(`aria-label`, TILE_NAMES[tile]);
     this.setAttribute(`alt`, TILE_NAMES[tile]);
   }
 
@@ -65,9 +65,9 @@ class GameTile extends HTMLElement {
 
   setTitle(title = false) {
     if (title) {
-      this.setAttribute(`title`, title);
+      this.setAttribute(`aria-description`, title);
     } else {
-      this.removeAttribute(`title`);
+      this.removeAttribute(`aria-description`);
     }
   }
 

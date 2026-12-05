@@ -2,6 +2,9 @@
 // Four 2-bit coverage samples per byte, normalized to 28 x 14 pixels.
 const encoded = [
   // Sequence options captured in the Windows practice window.
+  ["聽牌",30,15,"qgYZQGWQAqqqroa66WqqpqqGuqqqqqaqhrqqqqqq+ou6qqqqqvqLaoqiqqr6iwKqqvqmqoZquW6qpqqGqrgurqaqhqJpLq6mWoGirq6u+qqGoqqurq+mm6IALq6aquaiAC4="],
+  ["取消聽牌",62,15,"akCRkFZQGPuakqWqkW3mWqqZppGqugW5mqaRqrpFoZXqoqqmiuaW5mJVpkqqquoSqroKadmmYb56CqmapqFpZgZKqqVRanoGqupmUbu7S6rqvlK65ooK2a9mYOCZReqmZWA="],
+  ["打牌",30,15,"ZKSqRmWQArikuoa66Wq4ALiAuqqquga4gLqqqroGuIC6qqq4ALiAaoqiuAa4gAKqqrkGuIBquW6+ALiAqrguugC4gKJpLrgAuICirq64ALiAoqquuAC4kKIALrqQauCiAC4="],
   ["345條",42,17,"pAAZpIGSqvkBLvmC6rquBi6ukf9qiUYvDuCvH+CSL67xr6qg5i6upq+mQKsuSouvawq7bgqL/79O+79Pi+9r7VZu7ob7q6QAGaSAYpsAAAAAQAEGAAAAAAAAAACgagAAAAA="],
   ["456條",42,18,"AAAAAABGAkBBaqBBi6qQgr/0gqu64JJWndave/TiGq7gr6+o4m/+8f/6meK6r6avqq6WsA6L////67FOi6+uqua6roavrkCRaqWBpp4AAAAAQAEJAAAAAAAAAKoKAAAAAAA="],
   ["我要打麻將！",79,12,"KP1bLgiYgFqoVllqqIFWpKJIarmCFKimSGq5gaqUVkhqqYCqqJZIKpmAFPiXiH+YgGhQYYh/aIFaqGaIf72ClqhWiH+pQqSkUIhuWUGk5VGEalmBqaRihWaZQZooZkoViQE="],

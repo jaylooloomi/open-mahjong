@@ -1,4 +1,4 @@
-import { mountBoardDisplay } from './board-display.mjs';
+import { findFreePracticeOverlayPosition, mountBoardDisplay, practiceOverlayDefaultPositions, practiceOverlayHeight, practiceOverlayWidth, practiceSuitLineSummaries, showsSuspectedTenpai, suspectedTenpaiLabel } from './board-display.mjs';
 import { mountPanelLayout } from './panel-layout.mjs';
 
 const root = document.getElementById('board-display');
@@ -9,6 +9,7 @@ let captureError = null;
 let windowsConnection = null;
 let windowsDisplayMode = 'attached';
 let lastLivePreview = null;
+let unknownSince = null;
 let syncDebugRecording;
 const temporaryCapturePauses = new Set(['capture-region-occluded', 'window-not-foreground', 'window-hidden-or-minimized',
   'capture-geometry-changed', 'overlay-pixels-still-present', '擷取已暫停。']);
@@ -73,6 +74,140 @@ const panel = mountBoardDisplay(root, {
   }),
 });
 
+function addOverlayPositionEditor(container) {
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'display-capture-control';
+  trigger.textContent = '浮標位置';
+  container.append(trigger);
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'display-panel display-monitor-settings';
+  dialog.style.width = 'min(92vw, 610px)';
+  dialog.innerHTML = '<form method="dialog"><h2>浮標位置</h2><button class="display-settings-close" aria-label="關閉浮標位置">×</button></form>' +
+    '<div data-overlay-stage aria-label="牌桌位置預覽"></div>' +
+    '<div><button class="display-capture-control" type="button" data-reset>還原預設</button> <button class="display-capture-control" type="button" data-cancel>取消</button> ' +
+    '<button class="display-capture-control" type="button" data-save>儲存位置</button></div><output role="status"></output>';
+  root.append(dialog);
+  const stage = dialog.querySelector('[data-overlay-stage]');
+  const status = dialog.querySelector('output');
+  const save = dialog.querySelector('[data-save]');
+  stage.style.cssText = 'position:relative;aspect-ratio:1;overflow:hidden;background:#142c22;margin:.6rem 0';
+  let draft = {};
+  let hidden = new Set();
+  function place(card, x, y) {
+    const occupied = [...stage.children].filter(other => other !== card)
+      .map(other => [parseFloat(other.style.left) / 100, parseFloat(other.style.top) / 100]);
+    const fitted = findFreePracticeOverlayPosition(x, y, occupied);
+    if (!fitted) return null;
+    const [left, top] = fitted;
+    card.style.left = left * 100 + '%';
+    card.style.top = top * 100 + '%';
+    return [left, top];
+  }
+  function draw() {
+    stage.replaceChildren();
+    for (const { position, name, lines } of practiceSuitLineSummaries(current ?? {})) {
+      const card = document.createElement('div');
+      card.tabIndex = 0;
+      card.setAttribute('aria-label', name + '浮標，可用方向鍵移動');
+      card.style.cssText = `box-sizing:border-box;position:absolute;width:${practiceOverlayWidth * 100}%;height:${practiceOverlayHeight * 100}%;background:#122c21f5;` +
+        'border:1px solid #a39768;border-radius:5px;padding:2px 4px;color:#f4dc9d;cursor:grab;touch-action:none;user-select:none;overflow:hidden';
+      const label = document.createElement('strong');
+      label.textContent = name;
+      label.style.cssText = 'display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:20px';
+      if (showsSuspectedTenpai(lines)) {
+        const badge = document.createElement('span');
+        badge.style.cssText = 'margin-left:4px;color:#ffd284;font-size:.75em';
+        badge.textContent = suspectedTenpaiLabel;
+        label.append(badge);
+      } else {
+        label.append(' · ' + lines.length + ' 路');
+      }
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.style.cssText = 'position:absolute;right:2px;top:2px;border:0;background:none;color:inherit;padding:2px;cursor:pointer';
+      function updateEye() {
+        const visible = !hidden.has(position);
+        eye.setAttribute('aria-label', (visible ? '隱藏' : '顯示') + name + '浮標');
+        eye.setAttribute('aria-pressed', String(visible));
+        eye.title = eye.getAttribute('aria-label');
+        label.style.opacity = visible ? '1' : '.5';
+        eye.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+          '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>' +
+          (visible ? '' : '<path d="M3 3l18 18"/>') + '</svg>';
+      }
+      eye.addEventListener('pointerdown', event => event.stopPropagation());
+      eye.addEventListener('click', () => {
+        if (hidden.has(position)) hidden.delete(position);
+        else hidden.add(position);
+        updateEye();
+      });
+      updateEye();
+      card.append(label, eye);
+      stage.append(card);
+      draft[position] = place(card, ...(draft[position] ?? practiceOverlayDefaultPositions[position]));
+      let origin;
+      card.addEventListener('pointerdown', event => {
+        card.setPointerCapture(event.pointerId);
+        card.style.zIndex = '1';
+        const box = card.getBoundingClientRect();
+        origin = [event.clientX - box.left, event.clientY - box.top];
+      });
+      card.addEventListener('pointermove', event => {
+        if (!origin) return;
+        const area = stage.getBoundingClientRect();
+        const x = (event.clientX - area.left - origin[0]) / area.width;
+        const y = (event.clientY - area.top - origin[1]) / area.height;
+        const neighbors = [...stage.children].filter(other => other !== card);
+        const near = (value, candidates) => candidates.find(target => Math.abs(value - target) < .018) ?? value;
+        const dockX = near(x, [(1 - practiceOverlayWidth) / 2, ...neighbors.map(other => parseFloat(other.style.left) / 100)]);
+        const dockY = near(y, neighbors.map(other => parseFloat(other.style.top) / 100));
+        card.style.outline = dockX !== x || dockY !== y ? '2px solid #f0cd87' : '';
+        draft[position] = place(card, dockX, dockY) ?? draft[position];
+      });
+      for (const event of ['pointerup', 'pointercancel']) card.addEventListener(event, () => {
+        origin = null;
+        card.style.zIndex = '';
+        card.style.outline = '';
+      });
+      card.addEventListener('keydown', event => {
+        const movement = { ArrowLeft: [-.01, 0], ArrowRight: [.01, 0],
+          ArrowUp: [0, -.01], ArrowDown: [0, .01] }[event.key];
+        if (!movement) return;
+        event.preventDefault();
+        draft[position] = place(card, parseFloat(card.style.left) / 100 + movement[0],
+          parseFloat(card.style.top) / 100 + movement[1]) ?? draft[position];
+      });
+    }
+  }
+  trigger.onclick = () => {
+    draft = { ...current?.practiceControls?.overlayPositions };
+    hidden = new Set(current?.practiceControls?.overlayHiddenSeats ?? []);
+    status.textContent = '';
+    const image = root.querySelector('[data-board-image]');
+    const { board, width, height } = current ?? {};
+    stage.style.backgroundImage = image?.src && board ? 'url("' + image.src + '")' : '';
+    if (board && width && height) {
+      stage.style.backgroundSize = (100 * width / board[2]) + '% ' + (100 * height / board[3]) + '%';
+      stage.style.backgroundPosition = (100 * board[0] / Math.max(1, width - board[2])) + '% ' +
+        (100 * board[1] / Math.max(1, height - board[3])) + '%';
+    }
+    dialog.showModal();
+    draw();
+  };
+  dialog.querySelector('[data-reset]').onclick = () => { draft = {}; hidden.clear(); draw(); };
+  dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      await sendCommand({ overlayPositions: { positions: draft, hidden: [...hidden] } });
+      dialog.close();
+    } catch (error) { status.textContent = error.message; }
+    finally { save.disabled = false; }
+  };
+}
+
 function setupLayout() {
   root.classList.add('live-board-display');
   const controls = root.querySelector('.display-controls');
@@ -104,6 +239,7 @@ function setupLayout() {
   const primary = settingsRow('擷取與操作');
   const display = settingsRow('顯示設定');
   const other = settingsRow('除錯與重置');
+  if (!windowsBoard) addOverlayPositionEditor(display);
   for (const selector of ['[data-capture-mode]', '[data-capture-select]', '[data-board-auto]']) {
     const control = controls.querySelector(selector);
     if (control) primary.append(control.closest('label') ?? control);
@@ -135,8 +271,7 @@ function setupLayout() {
   toggleEvents.textContent = '即時事件流';
   events.id = 'live-board-events';
   toggleEvents.setAttribute('aria-controls', events.id);
-  toggleEvents.setAttribute('aria-expanded', 'false');
-  grid.dataset.eventsCollapsed = '';
+  toggleEvents.setAttribute('aria-expanded', 'true');
   toggleEvents.addEventListener('click', () => {
     const collapsed = grid.toggleAttribute('data-events-collapsed');
     toggleEvents.setAttribute('aria-expanded', String(!collapsed));
@@ -273,17 +408,28 @@ function paint(model) {
   if (windowsBoard) model = { ...model, mode: windowsDisplayMode };
   current = model;
   let previewFrame = model.frameIndex;
+  if (model.status === 'unknown' && !model.blockedReason && model.captureControls?.hasTarget &&
+      !model.captureControls.selecting && !model.captureControls.paused && model.runId &&
+      lastLivePreview?.runId === model.runId && lastLivePreview.roundId === model.roundId) {
+    unknownSince ??= performance.now();
+    if (performance.now() - unknownSince < 1000) {
+      model = { ...model, headerStatus: 'table', retainBoardContent: true };
+    }
+  } else {
+    unknownSince = null;
+  }
   if (model.captureControls?.hasTarget && !model.captureControls.selecting && !model.captureControls.paused &&
       model.status === 'table' && model.runId && model.board && model.frameIndex != null) {
     const { runId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = model;
-    lastLivePreview = { runId, turnId: model.turnId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView,
+    lastLivePreview = { runId, roundId: model.roundId, turnId: model.turnId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView,
       visibleRiverFaces: model.visibleRiverFaces,
       decision: decision ?? model.lastPreviewDecision };
   } else if (lastLivePreview && model.captureControls?.hasTarget && !model.captureControls.selecting &&
-      model.runId === lastLivePreview.runId && (model.status === 'unknown' ||
+      model.runId === lastLivePreview.runId && model.roundId === lastLivePreview.roundId &&
+      (model.status === 'unknown' ||
         model.status === 'paused' && temporaryCapturePauses.has(model.blockedReason))) {
     const { frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = lastLivePreview;
-    previewFrame ??= frameIndex;
+    previewFrame = frameIndex;
     model = { ...model, width, height, board, turnDirection, remainingTiles, seats, publicView, analysisPaused: true,
       visibleRiverFaces: lastLivePreview.visibleRiverFaces,
       lastPreviewDecision: model.lastPreviewDecision ?? (model.turnId === lastLivePreview.turnId ? decision : null), decision: null };

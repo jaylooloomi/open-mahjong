@@ -92,8 +92,13 @@ export function createHandAnalyzer() {
       const groups = Math.min(target - result.melds, result.partials);
       const shanten = target * 2 - result.melds * 2 - groups - result.head;
       const quality = Math.min(groups * 3, result.quality);
-      if (shanten < best.shanten || (shanten === best.shanten && quality > best.quality)) {
-        best = { shanten, quality, groups };
+      const missingGroups = target - result.melds - groups;
+      if (shanten < best.shanten) {
+        best = { shanten, quality, groups, missingGroups };
+      } else if (shanten === best.shanten) {
+        const maxMissing = Math.max(best.missingGroups ?? 0, missingGroups);
+        if (quality > best.quality) best = { shanten, quality, groups, missingGroups: maxMissing };
+        else best.missingGroups = maxMissing;
       }
     }
     results.set(key, best);
@@ -125,7 +130,7 @@ export function createOffenseEvaluator(table, analyzer, publicCounts) {
   if (ownCounts === null || seat.hand.length !== 17 - melds.length * 3) return () => null;
   const visible = publicCounts ?? ownCounts;
   const results = new Map();
-  return tile => {
+  const evaluate = tile => {
     if (results.has(tile)) return results.get(tile);
     const index = faceIndex.get(tile);
     if (index === undefined || counts[index] === 0) return null;
@@ -146,8 +151,41 @@ export function createOffenseEvaluator(table, analyzer, publicCounts) {
       ukeire: improvements.reduce((sum, item) => sum + item.remaining, 0),
       improvements, tatsu: { quality: current.quality, groups: current.groups },
       inventory: publicCounts === null ? 'self-only-upper-bound' : 'visible-upper-bound',
+      missingGroups: current.missingGroups,
     };
     results.set(tile, output);
     return output;
   };
+  evaluate.twoDrawProgress = tile => {
+    const initial = evaluate(tile);
+    if (!initial || initial.shanten < 2) return null;
+    const rack = counts.slice();
+    rack[faceIndex.get(tile)]--;
+    let paths = 0;
+    for (const first of initial.improvements) {
+      const firstIndex = faceIndex.get(first.tile);
+      rack[firstIndex]++;
+      let best = 0;
+      for (const [discard, held] of rack.entries()) {
+        if (!held) continue;
+        rack[discard]--;
+        if (analyzer.analyzeCounts(rack, melds.length).shanten === initial.shanten - 1) {
+          let copies = 0;
+          for (const [second, seen] of visible.entries()) {
+            const remaining = 4 - seen - Number(firstIndex === second);
+            if (remaining <= 0) continue;
+            rack[second]++;
+            if (analyzer.analyzeCounts(rack, melds.length).shanten <= initial.shanten - 2) copies += remaining;
+            rack[second]--;
+          }
+          best = Math.max(best, copies);
+        }
+        rack[discard]++;
+      }
+      rack[firstIndex]--;
+      paths += first.remaining * best;
+    }
+    return paths;
+  };
+  return evaluate;
 }

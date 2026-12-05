@@ -178,6 +178,28 @@ function noteOwnCall(round, observation, geometry, now) {
   const latest = round.timeline.at(-1);
   let call = round.ownCall;
   const nextSeat = positions.includes(state.activeSeat) && state.activeSeat !== 'bottom';
+  const promptOpen = state.actionPrompts?.visible === true;
+  if (promptOpen) {
+    const offered = precedingDiscard(round, 'bottom', now);
+    if (offered?.tile) round.ownClaimPrompt = { offered, timeMs: now };
+    else if (round.ownClaimPrompt && round.ownClaimPrompt.offered.id === latest?.id) round.ownClaimPrompt.timeMs = now;
+  }
+  const promptSource = round.ownClaimPrompt && round.ownClaimPrompt.offered.id === latest?.id &&
+    now - round.ownClaimPrompt.timeMs <= mergeWindowMs ? round.ownClaimPrompt.offered : null;
+  if (round.ownClaimPrompt && round.ownClaimPrompt.offered.id !== latest?.id) round.ownClaimPrompt = null;
+  if (call?.unknownReason === 'missing-preceding-discard' && call.groupIndex !== null &&
+      state.activeSeat === 'bottom' && now - call.observedTimeMs <= mergeWindowMs) {
+    const group = own.melds?.[call.groupIndex];
+    const source = precedingDiscard(round, 'bottom', now) ?? promptSource;
+    const type = classifyVisibleGroup(group);
+    const upstream = state.turnDirection === 'clockwise' ? 'right' : 'left';
+    if (source?.tile && group?.includes(source.tile) &&
+        (type === 'pon' || type === 'chi' && source.position === upstream)) {
+      call.source = source;
+      call.observedTimeMs = Math.max(call.observedTimeMs, source.source.timeMs);
+      call.unknownReason = null;
+    }
+  }
   if (call && (call.sawOwnActive && nextSeat || latest?.source.timeMs > call.observedTimeMs ||
       !call.sawOwnActive && now - call.observedTimeMs > mergeWindowMs)) call = null;
 
@@ -188,11 +210,11 @@ function noteOwnCall(round, observation, geometry, now) {
   if (visibleCount !== null && (before === null || visibleCount > before)) {
     round.ownMeldCount = visibleCount;
     if (visibleCount > 0 && (before !== null || !nextSeat)) {
-      const source = precedingDiscard(round, 'bottom', now);
+      const source = precedingDiscard(round, 'bottom', now) ?? promptSource;
       const reason = before === null || visibleCount !== before + 1 ? 'missing-prior-meld-count'
         : source === null ? 'missing-preceding-discard' : null;
       call = {
-        observedTimeMs: now, sawOwnActive: false, source, groupIndex: reason ? null : before,
+        observedTimeMs: now, sawOwnActive: false, source, groupIndex: reason === 'missing-prior-meld-count' ? null : before,
         result: null, unknownReason: reason,
       };
     }
@@ -201,7 +223,7 @@ function noteOwnCall(round, observation, geometry, now) {
   if (observation.signals?.confirmedOwnKong && state.activeSeat === 'bottom') call = null;
   if (call) {
     call.sawOwnActive ||= state.activeSeat === 'bottom';
-    if (call.groupIndex !== null && call.result === null) {
+    if (call.groupIndex !== null && call.source !== null && call.result === null) {
       const group = own.melds?.[call.groupIndex];
       const type = classifyVisibleGroup(group);
       const tile = call.source.tile;
@@ -392,7 +414,7 @@ function settlementIn(round, state) {
   };
 }
 
-export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs = 0, originalOffsetFrame = null }) {
+export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs = 0, originalOffsetFrame = null, evidenceGapGraceMs = 0 }) {
   if (![runId, matchId, mediaId].every(value => typeof value === 'string' && value.trim()) ||
       !Number.isFinite(originalOffsetMs) || originalOffsetMs < 0 ||
       !(originalOffsetFrame === null || Number.isSafeInteger(originalOffsetFrame) && originalOffsetFrame >= 0)) {
@@ -402,6 +424,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
   let round = null;
   let roundNumber = 0;
   let gap = null;
+  let practiceGapSince = null;
 
   function push({ source: locator, observedAtMs, availableAtMs, geometry, observation }) {
     const source = {
@@ -436,7 +459,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     const empty = board && rows.every(row => row !== null && row.length === 0);
     const landed = rows.reduce((sum, row) => sum + (row?.length ?? 0), 0);
     const practice = board ? observation.signals?.practiceTable : null;
-    if (round?.settled && observation.signals?.roundStartVisible === true) round.sawRoundStart = true;
+    if (round && observation.signals?.roundStartVisible === true) round.sawRoundStart = true;
     if (round?.settled && practice?.resumedAfterSettlement === true) round.practiceReentryAtMs = source.timeMs;
     const practiceReentry = round?.settled && round.practiceReentryAtMs !== null &&
       source.timeMs - round.practiceReentryAtMs <= practiceReentryWindowMs;
@@ -446,6 +469,8 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       confirmPracticeOpening(round, practice, source.timeMs, geometry.version, state.activeSeat);
     // A visible start prompt after settlement can corroborate a visibly empty
     // table even when the practice client's wall digits are unreadable.
+    const explicitPracticeOpening = round?.sawRoundStart && practice && positions.includes(state.activeSeat) &&
+      (empty || practice.riverCount === 0);
     const fresh = round && empty && (!practice || positions.includes(state.activeSeat)) &&
       ((Number.isSafeInteger(wall) && wall >= 55 &&
       (round.settled || round.wallAfterPlay !== null && wall - round.wallAfterPlay >= 12)) ||
@@ -454,10 +479,10 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     else if (round) round.resetSinceMs = null;
     const firstFrameAlreadyHasDiscard = completeHistory && confirmedHistory.length > 0 && round?.settled &&
       (round.sawRoundStart || (practice && practiceReentry));
-    if ((!round && (board || resultVisible)) || firstFrameAlreadyHasDiscard || practiceFresh ||
+    if ((!round && (board || resultVisible)) || explicitPracticeOpening || firstFrameAlreadyHasDiscard || practiceFresh ||
         round && empty && practice?.openingAfterGap === true ||
         fresh && source.timeMs - round.resetSinceMs >= openingConfirmationMs) {
-      const completeOpening = empty || (completeHistory && (!practiceFresh || confirmedHistory.length > 0));
+      const completeOpening = empty || explicitPracticeOpening || (completeHistory && (!practiceFresh || confirmedHistory.length > 0));
       round = createRound(++roundNumber, completeOpening);
       // The practice reader can witness an empty starting table and the
       // first flight even when no empty interactive frame was captured.
@@ -479,8 +504,12 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
     }
 
     const blocked = !board && !resultVisible;
-    if (gap !== blocked && (gap !== null || blocked)) emit('gap', { gap: { status: blocked ? 'open' : 'close' } });
-    gap = blocked;
+    const transientPracticeGap = blocked && gap === false && evidenceGapGraceMs > 0;
+    if (transientPracticeGap) practiceGapSince ??= source.timeMs;
+    else practiceGapSince = null;
+    const reportedGap = blocked && (!transientPracticeGap || source.timeMs - practiceGapSince >= evidenceGapGraceMs);
+    if (gap !== reportedGap && (gap !== null || reportedGap)) emit('gap', { gap: { status: reportedGap ? 'open' : 'close' } });
+    gap = reportedGap;
     if (round && blocked && !round.settled) {
       round.discardHistoryComplete = false;
       for (const river of round.rivers) {
@@ -489,8 +518,10 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
       }
       if (!round.orderedRiver.confirmedHistory) round.orderedRiver.last = null;
       round.orderedRiver.candidate = null;
-      round.ownMeldCount = null;
-      round.ownCall = null;
+      if (reportedGap) {
+        round.ownMeldCount = null;
+        round.ownCall = null;
+      }
     }
     if (round && resultVisible) {
       round.practiceReentryAtMs = null;

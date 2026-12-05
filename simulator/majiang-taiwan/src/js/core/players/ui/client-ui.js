@@ -47,6 +47,7 @@ class ClientUI extends ClientUIMaster {
     this.longPressTimeout = false;
     this.readyButton = this.gameBoard.querySelector('.ready-button');
     this.kongButton = this.gameBoard.querySelector('.own-kong-button');
+    this.readyDiscardButton = this.gameBoard.querySelector('.ready-discard-button');
     this.readyStatus = this.gameBoard.querySelector('.ready-status');
     this.readyWaits = document.querySelector('.ready-waits');
     this.readyWaitsLabel = this.readyWaits?.querySelector('.ready-waits-label');
@@ -60,12 +61,12 @@ class ClientUI extends ClientUIMaster {
   }
 
   activate(id) {
-    if (id !== this.player.id && this.discardTiles?.length) this.clearDiscardInteraction();
+    if (id !== this.player.id && (this.discardTiles?.length || this.readyDiscardButton?.hidden === false)) this.clearDiscardInteraction();
     return super.activate(id);
   }
 
   endOfHand(...args) {
-    if (this.discardTiles?.length) this.clearDiscardInteraction();
+    if (this.discardTiles?.length || this.readyDiscardButton?.hidden === false) this.clearDiscardInteraction();
     this.renderReadyWaits();
     return super.endOfHand(...args);
   }
@@ -477,21 +478,25 @@ class ClientUI extends ClientUIMaster {
       const detail = `打 ${tileFaceName(tile.getTileFace())} 後可聽 ${waits}，${offer.kinds} 種，未見 ${count} 張${status}`;
       badge.setAttribute("role", "img");
       badge.setAttribute("aria-label", detail);
-      const previousTitle = tile.getAttribute("title");
-      tile.setAttribute("title", detail);
       tile.appendChild(badge);
-      return { badge, tile, previousTitle };
+      return { badge };
     });
   }
 
   clearReadyBadges() {
-    for (const { badge, tile, previousTitle } of this.readyBadges ?? []) {
-      badge.remove();
-      if (previousTitle === null) tile.removeAttribute("title");
-      else tile.setAttribute("title", previousTitle);
-    }
+    for (const { badge } of this.readyBadges ?? []) badge.remove();
     this.readyBadges = [];
     this.maximumReadyWait = undefined;
+  }
+
+  confirmReadyDiscard(resolve) {
+    const button = this.readyDiscardButton;
+    button.hidden = false;
+    this.listen(button, 'click', () => {
+      this.clearDiscardInteraction();
+      resolve();
+    });
+    button.focus();
   }
 
   clearDiscardInteraction(suggestions = []) {
@@ -516,6 +521,7 @@ class ClientUI extends ClientUIMaster {
     this.readyTouchTile = undefined;
     this.readyButton.hidden = true;
     this.kongButton.hidden = true;
+    if (this.readyDiscardButton) this.readyDiscardButton.hidden = true;
     this.readyButton.setAttribute('aria-pressed', 'false');
     this.showRoundStatus();
   }

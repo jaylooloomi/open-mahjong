@@ -139,9 +139,55 @@ public sealed class MahjongWindowsOverlay : IDisposable
                 g.FillRectangle(background, mark.x, mark.y, mark.width, mark.height);
                 g.DrawRectangle(outline, mark.x, mark.y, mark.width - 1, mark.height - 1);
                 var bounds = new Rectangle(mark.x + 5, mark.y + 1, mark.width - 10, mark.height - 2);
-                TextRenderer.DrawText(g, mark.label, font, bounds, Color.FromArgb(248, 237, 211),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
-                    TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                var lines = mark.label.Split('\n');
+                var hasBadge = lines[0].Contains("\t") && lines.Length > 1;
+                var headerHeight = hasBadge ? Math.Min(24, bounds.Height / 3) : 0;
+                var rowHeight = hasBadge ? (bounds.Height - headerHeight) / (lines.Length - 1) : bounds.Height / lines.Length;
+                using (var seatFont = new Font("Microsoft JhengHei UI",
+                    Math.Max(8f, Math.Min(14f, Math.Min(rowHeight - 1f, bounds.Width / 15f))), FontStyle.Bold, GraphicsUnit.Pixel))
+                    for (var i = 0; i < lines.Length; i++)
+                    {
+                        var row = hasBadge && i == 0
+                            ? new Rectangle(bounds.X, bounds.Y, bounds.Width, headerHeight)
+                            : new Rectangle(bounds.X, bounds.Y + (hasBadge ? headerHeight + (i - 1) * rowHeight : i * rowHeight),
+                                bounds.Width, rowHeight);
+                        if (i == 0 && hasBadge)
+                        {
+                            var header = lines[i].Split('\t');
+                            var flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+                            using (var badgeFont = new Font(seatFont.FontFamily, Math.Max(8f, Math.Min(12f, headerHeight - 5f)),
+                                FontStyle.Regular, GraphicsUnit.Pixel))
+                            {
+                                var measured = TextRenderer.MeasureText(g, header[1], badgeFont, row.Size, flags);
+                                var badgeWidth = Math.Min(row.Width * 2 / 3, measured.Width + 12);
+                                var badge = new Rectangle(row.Right - badgeWidth, row.Y + 1, badgeWidth, row.Height - 3);
+                                var title = new Rectangle(row.X, row.Y, Math.Max(1, badge.X - row.X - 5), row.Height);
+                                TextRenderer.DrawText(g, header[0], seatFont, title, Color.FromArgb(248, 221, 160), flags);
+                                if (badge.Width <= 4 || badge.Height <= 2) continue;
+                                var diameter = Math.Min(8, Math.Min(badge.Height - 1, badge.Width - 1));
+                                using (var fill = new SolidBrush(Color.FromArgb(55, 49, 33)))
+                                using (var border = new Pen(Color.FromArgb(109, 94, 59)))
+                                using (var chip = new GraphicsPath())
+                                {
+                                    chip.AddArc(badge.Left, badge.Top, diameter, diameter, 180, 90);
+                                    chip.AddArc(badge.Right - diameter - 1, badge.Top, diameter, diameter, 270, 90);
+                                    chip.AddArc(badge.Right - diameter - 1, badge.Bottom - diameter - 1, diameter, diameter, 0, 90);
+                                    chip.AddArc(badge.Left, badge.Bottom - diameter - 1, diameter, diameter, 90, 90);
+                                    chip.CloseFigure();
+                                    g.FillPath(fill, chip);
+                                    g.DrawPath(border, chip);
+                                }
+                                TextRenderer.DrawText(g, header[1], badgeFont, badge, Color.FromArgb(235, 213, 155),
+                                    flags | TextFormatFlags.HorizontalCenter);
+                            }
+                            continue;
+                        }
+                        TextRenderer.DrawText(g, lines[i], seatFont, row,
+                            i == 0 ? Color.FromArgb(248, 221, 160) : Color.FromArgb(225, 238, 231),
+                            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    }
             }
             ink.x = mark.x + 2; ink.y = mark.y + 2;
             ink.labelX = mark.x; ink.labelY = mark.y; ink.labelWidth = mark.width; ink.labelHeight = mark.height;
@@ -225,7 +271,8 @@ public sealed class MahjongWindowsOverlay : IDisposable
     {
         return (bool)form.Invoke(new Func<bool>(() => {
             target = handle; processId = pid; cropX = x; cropY = y;
-            deadline = Math.Min(expiry, MahjongWindowsCapture.GetTickCount64() + 850);
+            deadline = Math.Min(expiry, MahjongWindowsCapture.GetTickCount64() +
+                (marks.All(mark => mark.role == "seat") ? 2200UL : 850UL));
             version = region.version;
             form.SetBounds(region.left, region.top, region.width, region.height);
             form.Marks = marks;
@@ -328,7 +375,7 @@ public sealed class MahjongWindowsOverlay : IDisposable
     {
         return (bool)form.Invoke(new Func<bool>(() => {
             if (!captureExclusionProven || !captureExclusionSet || !form.Visible || version != expectedVersion || !CanShow()) return false;
-            deadline = hardDeadline == 0 ? captureTick + 850 : Math.Min(hardDeadline, captureTick + 850);
+            deadline = hardDeadline == 0 ? captureTick + 2200 : Math.Min(hardDeadline, captureTick + 850);
             return CanShow();
         }));
     }

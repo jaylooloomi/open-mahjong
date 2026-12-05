@@ -59,7 +59,7 @@
 
 .table-tools {
   position: absolute;
-  inset-block-start: -2rem;
+  inset-block-end: -2rem;
   inset-inline-end: 0;
   z-index: var(--table-tools-layer, 101);
   display: flex;
@@ -116,7 +116,7 @@
   color: #ffebba;
 }
 
-.board .ready-controls {
+.board .ready-controls:not(:has(> button:not([hidden]))) {
   position: absolute;
   left: 50%;
   bottom: calc(var(--ph) + 0.5rem);
@@ -141,23 +141,14 @@
   bottom: calc(1.5 * var(--ph) + 0.5rem);
 }
 
-.board :is(.ready-button, .own-kong-button) {
-  padding: 0.35rem 0.6rem;
-  border: 1px solid #ffda75;
-  border-radius: 0.35rem;
-  color: #fff4c8;
-  background: #25390d;
-}
-
 .board .ready-status {
   color: #fff9e8;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 
-.board :is(.ready-button, .own-kong-button) { cursor: pointer; }
-.board .ready-button[aria-pressed="true"] { background: #5b420e; order: 1; }
-.board :is(.ready-button, .own-kong-button):focus-visible { outline: 2px solid #fff4c8; outline-offset: 3px; }
+.board :is(.ready-button, .own-kong-button, .ready-discard-button) { cursor: pointer; }
+.board .ready-button[aria-pressed="true"] { border-color: #a97727; order: 1; }
 .board .player:first-child game-tile.ready-discard { outline: 2px solid #ffda75; outline-offset: -2px; }
 
 .ready-wait-badge {

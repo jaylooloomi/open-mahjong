@@ -1,5 +1,5 @@
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision, readPhaseTwoObservation } from './phase2-contract.mjs';
-import { createHandAnalyzer, createOffenseEvaluator, knownMelds, knownVisibleCounts } from './phase2-hand-efficiency.mjs';
+import { createHandAnalyzer, createOffenseEvaluator, FACE_ORDER, knownMelds, knownVisibleCounts } from './phase2-hand-efficiency.mjs';
 import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 import { createRiskEvaluator } from './phase2-risk.mjs';
 import { compileRiskCalibration } from './phase2-calibration.mjs';
@@ -92,7 +92,7 @@ export function discardFlexibility(tile, handCounts) {
   return Math.min(Number(tile[0]), 10 - Number(tile[0]), 3);
 }
 
-export function rankCandidates(candidates, style, handCounts = new Map()) {
+export function rankCandidates(candidates, style, handCounts = new Map(), publicWhiteDragons = 0) {
   const weights = style.rules.includes('shape-tatsu') ? style.weights : { ...style.weights, tatsu: 0 };
   const legal = candidates.filter(candidate => candidate.legal === 'valid');
   // Compare estimates only with coverage for the same set of legal choices.
@@ -119,8 +119,47 @@ export function rankCandidates(candidates, style, handCounts = new Map()) {
         keys(comparableRisk(left.nextSeatImpact)) !== keys(comparableRisk(right.nextSeatImpact))) return 0;
     return compareNumber(discardFlexibility(left.tile, handCounts), discardFlexibility(right.tile, handCounts));
   };
-  const attack = offensives.toSorted((left, right) => byProgress(left, right) ||
+  let attack = offensives.toSorted((left, right) => byProgress(left, right) ||
     compareNumber(right.attack, left.attack) || left.risk - right.risk || byFlexibility(left, right))[0];
+  if (attack?.offense.missingGroups === 1 && Number.isFinite(attack.offense.twoDrawProgress)) {
+    const baseline = attack;
+    for (const candidate of offensives) {
+      if (candidate.offense.shanten !== baseline.offense.shanten ||
+          Math.abs(candidate.offense.ukeire - baseline.offense.ukeire) > 1 ||
+          keys(comparableRisk(candidate.dealInRisk)) !== keys(comparableRisk(baseline.dealInRisk)) ||
+          keys(comparableRisk(candidate.nextSeatImpact)) !== keys(comparableRisk(baseline.nextSeatImpact))) continue;
+      if (candidate.offense.twoDrawProgress > attack.offense.twoDrawProgress) attack = candidate;
+    }
+    if (attack !== baseline) attack = { ...attack, twoDrawPreferred: true };
+  }
+  // Keep a pair attached to an adjacent tile when an isolated edge can go
+  // for a small one-draw cost and leaves the same distance to ready.
+  if (attack?.offense.shanten >= 2 && /^[2-8][mps]$/u.test(attack.tile) &&
+      handCounts.get(attack.tile) === 2 &&
+      [-1, 1].some(offset => handCounts.has(`${Number(attack.tile[0]) + offset}${attack.tile[1]}`))) {
+    const baseline = attack;
+    const edge = offensives.filter(candidate => {
+      if (!/^[19][mps]$/u.test(candidate.tile) || handCounts.get(candidate.tile) !== 1) return false;
+      const [rank, suit] = candidate.tile;
+      const towardCenter = rank === '1' ? 1 : -1;
+      const neighbor = distance => handCounts.get(`${Number(rank) + distance * towardCenter}${suit}`) || 0;
+      return !neighbor(1) && !neighbor(2) && neighbor(3) >= 2 &&
+        candidate.offense.shanten === baseline.offense.shanten &&
+        candidate.offense.tatsu.quality >= baseline.offense.tatsu.quality &&
+        candidate.offense.ukeire > 0 && baseline.offense.ukeire - candidate.offense.ukeire <= 5 &&
+        keys(comparableRisk(candidate.dealInRisk)) === keys(comparableRisk(baseline.dealInRisk)) &&
+        keys(comparableRisk(candidate.nextSeatImpact)) === keys(comparableRisk(baseline.nextSeatImpact));
+    }).toSorted((left, right) => right.attack - left.attack)[0];
+    if (edge) attack = { ...edge, isolatedEdgePreferred: true };
+  }
+  if (attack && publicWhiteDragons >= 1 && handCounts.get('P') === 2) {
+    const whiteDragon = offensives.find(candidate => candidate.tile === 'P' &&
+      candidate.offense.shanten === attack.offense.shanten &&
+      (candidate.offense.ukeire > 0 || attack.offense.ukeire === 0) &&
+      (useDealIn ? estimate(candidate.dealInRisk) <= estimate(attack.dealInRisk) :
+        candidate.level <= Math.max(0, attack.level)));
+    if (whiteDragon && attack.tile !== 'P') attack = { ...whiteDragon, exposedWhiteDragonPreferred: true };
+  }
   const dealInOrder = (left, right) => useDealIn
     ? estimate(left.dealInRisk) - estimate(right.dealInRisk) : left.level - right.level;
   const defense = defenses.toSorted((left, right) => dealInOrder(left, right) || left.risk - right.risk ||
@@ -136,13 +175,13 @@ function groupRecommendations(candidates, leaders) {
   const signatures = new Map();
   for (const { slotId, legal, offense, dealInRisk, nextSeatImpact } of candidates) {
     if (legal !== 'valid' || !offense) continue;
-    const { shanten, ukeire, tatsu, inventory } = offense;
+    const { shanten, ukeire, tatsu, inventory, twoDrawProgress } = offense;
     if (![shanten, ukeire, tatsu?.quality].every(Number.isFinite)) continue;
     // A list of theoretically possible calls does not distinguish candidates
     // when the downstream impact has no measured risk or probability.
     const comparedImpact = nextSeatImpact?.level === null && nextSeatImpact.probability === null
       ? { ...nextSeatImpact, possibleCalls: null } : nextSeatImpact;
-    signatures.set(slotId, keys([shanten, ukeire, tatsu.quality, tatsu.groups, inventory, dealInRisk, comparedImpact]));
+    signatures.set(slotId, keys([shanten, ukeire, tatsu.quality, tatsu.groups, inventory, dealInRisk, comparedImpact, twoDrawProgress]));
   }
   return Object.fromEntries(Object.entries(leaders).map(([kind, leader]) => {
     if (leader === null) return [kind, []];
@@ -159,10 +198,11 @@ function groupRecommendations(candidates, leaders) {
 
 function assessCandidates(table, style, calibration, previewOnly = false) {
   const analyzer = createHandAnalyzer();
-  const visible = knownVisibleCounts(table.state.seats, table.state.visibleRiverFaces);
+  const visible = knownVisibleCounts(table.state.seats.map(seat => seat.position === table.turn.selfSeat
+    ? seat : { ...seat, hand: null }), table.state.visibleRiverFaces);
   const getOffense = createOffenseEvaluator(table, analyzer, visible);
   const getRisk = createRiskEvaluator(table, analyzer, style.rules, calibration);
-  return table.turn.candidateSlots.map(slot => {
+  const candidates = table.turn.candidateSlots.map(slot => {
     const legal = evaluatePhaseTwoDiscard(slot, table.turn);
     if (legal.status !== 'valid' && !(previewOnly && legal.status === 'unknown' && slot.tile)) return {
       slotId: slot.id, tile: slot.tile, legal: legal.status, offense: null, dealInRisk: null, nextSeatImpact: null,
@@ -190,9 +230,88 @@ function assessCandidates(table, style, calibration, previewOnly = false) {
     else reasons.push('依已知牌面或剩餘牌數，目前可排除下家的吃碰。');
     return { slotId: slot.id, tile: slot.tile, legal: legal.status, offense, dealInRisk, nextSeatImpact, reasons };
   });
+  const baseline = rankCandidates(candidates, style).attack;
+  if (baseline?.offense.missingGroups === 1 && baseline.offense.shanten >= 2) {
+    const close = candidates.filter(candidate => candidate.offense?.shanten === baseline.offense.shanten &&
+      Math.abs(candidate.offense.ukeire - baseline.offense.ukeire) <= 1 &&
+      keys(comparableRisk(candidate.dealInRisk)) === keys(comparableRisk(baseline.dealInRisk)) &&
+      keys(comparableRisk(candidate.nextSeatImpact)) === keys(comparableRisk(baseline.nextSeatImpact)));
+    if (close.some(candidate => candidate.offense.ukeire !== baseline.offense.ukeire)) {
+      const scores = new Map();
+      for (const candidate of close) {
+        if (!scores.has(candidate.tile)) scores.set(candidate.tile, getOffense.twoDrawProgress(candidate.tile));
+        candidate.offense = { ...candidate.offense, twoDrawProgress: scores.get(candidate.tile) };
+      }
+    }
+  }
+  return candidates;
 }
 
-export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, selectedStyle = profile.defaultStyle, { calibrationModel = null } = {}) {
+function rankPracticeBotDiscard(candidates, table, handCounts) {
+  const seats = table.state.seats;
+  const opponents = seats.filter(seat => seat.position !== table.turn.selfSeat && seat.declaredTenpai === true);
+  const visible = knownVisibleCounts(seats.map(seat => seat.position === table.turn.selfSeat
+    ? seat : { ...seat, hand: null }), table.state.visibleRiverFaces);
+  const left = index => Math.max(0, 4 - (visible?.[index] ?? 0));
+  const entries = candidates.filter(candidate => candidate.legal === 'valid' && candidate.offense).map(candidate => {
+    const index = FACE_ORDER.indexOf(candidate.tile);
+    const rank = index % 9;
+    const risks = opponents.map(seat => {
+      const river = new Set(seat.discards ?? []);
+      const sequence = (a, b, otherEnd) => Math.min(left(a), left(b)) *
+        (otherEnd !== undefined && river.has(FACE_ORDER[otherEnd]) ? 0.5 : 1);
+      let risk = Number(left(index) > 0) + Number(left(index) > 1);
+      if (index >= 0 && index < 27) {
+        if (rank >= 2) risk += sequence(index - 2, index - 1, rank >= 3 ? index - 3 : undefined);
+        if (rank >= 1 && rank <= 7) risk += sequence(index - 1, index + 1);
+        if (rank <= 6) risk += sequence(index + 1, index + 2, rank <= 5 ? index + 3 : undefined);
+      }
+      return river.has(candidate.tile) ? risk * 0.5 : risk;
+    }).sort((a, b) => b - a);
+    const risk = (risks[0] ?? 0) + risks.slice(1).reduce((sum, value) => sum + value * 0.5, 0);
+    const safety = opponents.filter(seat => (seat.discards ?? []).includes(candidate.tile)).length;
+    return { candidate, risk, safety, value: candidate.offense.ukeire - risk };
+  });
+  entries.sort((a, b) => a.candidate.offense.shanten - b.candidate.offense.shanten ||
+    b.value - a.value || b.candidate.offense.ukeire - a.candidate.offense.ukeire || b.safety - a.safety ||
+    b.candidate.offense.tatsu.quality - a.candidate.offense.tatsu.quality ||
+    compareNumber(discardFlexibility(a.candidate.tile, handCounts), discardFlexibility(b.candidate.tile, handCounts)));
+  const best = entries[0];
+  if (!best) return undefined;
+  const honors = entries.filter(({ candidate, risk }) => candidate.offense.shanten === best.candidate.offense.shanten &&
+    risk <= best.risk && /^[ESWNFCP]$/u.test(candidate.tile) && handCounts.get(candidate.tile) === 1);
+  if (honors.length) {
+    const first = honors[0];
+    const tied = honors.filter(entry => entry.risk === first.risk && entry.safety === first.safety &&
+      entry.candidate.offense.ukeire === first.candidate.offense.ukeire &&
+      entry.candidate.offense.tatsu.quality === first.candidate.offense.tatsu.quality);
+    return { ...first.candidate, singletonHonorPreferred: true, tiedHonorSlots: tied.map(entry => entry.candidate.slotId) };
+  }
+  const isolated = entries.find(({ candidate, risk }) => {
+    const tile = candidate.tile;
+    if (candidate.offense.shanten !== best.candidate.offense.shanten || risk > best.risk ||
+        !/^[19][mps]$/u.test(tile) || handCounts.get(tile) !== 1) return false;
+    const neighbors = tile[0] === '1' ? [2, 3] : [7, 8];
+    return neighbors.every(rank => !handCounts.has(rank + tile[1]));
+  });
+  if (isolated && isolated !== best) return { ...isolated.candidate, earlyIsolatedTerminalPreferred: true };
+  const [rankText, suit] = best.candidate.tile;
+  const rank = Number(rankText);
+  const inSequence = /^[1-9][mps]$/u.test(best.candidate.tile) && [-2, -1, 0].some(offset => {
+    const start = rank + offset;
+    return start >= 1 && start <= 7 && [0, 1, 2].every(step => handCounts.has((start + step) + suit));
+  });
+  const spare = inSequence && entries.find(({ candidate, risk }) => {
+    const tile = candidate.tile;
+    if (!/^[1-9][mps]$/u.test(tile) || handCounts.get(tile) !== 1 || risk > best.risk ||
+        candidate.offense.shanten !== best.candidate.offense.shanten ||
+        candidate.offense.ukeire !== best.candidate.offense.ukeire) return false;
+    return [-2, -1, 1, 2].every(offset => !handCounts.has((Number(tile[0]) + offset) + tile[1]));
+  });
+  return spare ? { ...spare.candidate, isolatedTilePreferred: true } : best.candidate;
+}
+
+export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, selectedStyle = profile.defaultStyle, { calibrationModel = null, practiceBotStrategy = false } = {}) {
   if (!Object.hasOwn(profile.styles, selectedStyle)) throw new Error(`未知打法「${selectedStyle}」。`);
   const calibration = compileRiskCalibration(calibrationModel);
   let styleName = selectedStyle;
@@ -211,7 +330,7 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
 
   let preference = null;
   function version() {
-    const strategy = profile.version + ':' + styleName + (preference ? ':' + preference : '');
+    const strategy = profile.version + ':' + styleName + (preference ? ':' + preference : '') + (practiceBotStrategy ? ':practice-bot-terminal-all-shanten' : '');
     return calibration ? strategy + ':' + calibration.version : strategy;
   }
 
@@ -300,7 +419,15 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     const hand = table.state.seats.find(seat => seat.position === table.turn.selfSeat)?.hand;
     const handCounts = new Map();
     for (const tile of hand ?? []) handCounts.set(tile, (handCounts.get(tile) ?? 0) + 1);
-    const { attack, defense, balanced } = ranked ? rankCandidates(ranked, activeStyle, handCounts) : {};
+    const publicWhiteDragons = handCounts.get('P') === 2 ? Math.max(
+      (table.state.visibleRiverFaces ?? table.state.seats.flatMap(seat => seat.discards ?? []))
+        .filter(tile => tile === 'P').length,
+      table.state.seats.flatMap(seat => seat.melds?.flat() ?? []).filter(tile => tile === 'P').length,
+    ) : 0;
+    const { attack, defense, balanced: standardBalanced } = ranked
+      ? rankCandidates(ranked, activeStyle, handCounts, publicWhiteDragons) : {};
+    const usePracticeBot = practiceBotStrategy && ranked && (preference === 'balanced' || preference === null && effective.mode === 'offense');
+    const balanced = usePracticeBot ? rankPracticeBotDiscard(ranked, table, handCounts) ?? standardBalanced : standardBalanced;
     const threshold = riskRank(activeStyle.autoDefense.threshold);
     const highRisk = riskRank(attack?.dealInRisk?.level) >= threshold;
     if (!previewOnly && !countedCurrentTurn && activeStyle.autoDefense.enabled && highRisk) {
@@ -319,6 +446,13 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
       ?? effective.reason;
     if (highRisk && recommendation === null) strategyReason += '進攻首選達風險門檻，此手沒有已確認較安全的候選。';
     else if (highRisk && preferredMode === 'offense') strategyReason = '進攻首選達風險門檻，此手優先防守。';
+    if (usePracticeBot && recommendation && recommendation === balanced) strategyReason += '依電腦策略比較向聽、進張及公開放槍線索。';
+    if (recommendation?.earlyIsolatedTerminalPreferred) strategyReason += '同向聽時先捨孤張么九，保留搭子。';
+    if (recommendation?.singletonHonorPreferred) strategyReason += '同向聽時優先捨單張字牌。';
+    if (recommendation?.isolatedTilePreferred) strategyReason += '同向聽、同受入時先捨孤張，保留順子。';
+    if (recommendation?.twoDrawPreferred) strategyReason += '向聽相同且受入差距最多一張，優先選擇兩摸內進兩步機會較高的出牌。';
+    if (recommendation?.isolatedEdgePreferred) strategyReason += '向聽相同且受入差距最多五張，先打同路孤張，保留有鄰牌的對子。';
+    if (recommendation?.exposedWhiteDragonPreferred) strategyReason += '台面已見白板，打白板不退向聽，保留其餘牌形。';
     const recommendations = { balanced: balanced?.slotId ?? null, attack: attack?.slotId ?? null, defense: defense?.slotId ?? null };
     const groups = groupRecommendations(ranked, { overall: recommendation?.slotId ?? null, ...recommendations });
     // Break equivalent recommendations by preferring isolated honors and
@@ -327,7 +461,20 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     const faces = new Map(candidates.map(candidate => [candidate.slotId, candidate.tile]));
     const flexibility = slotId => discardFlexibility(faces.get(slotId), handCounts);
     for (const [kind, slots] of Object.entries(groups)) {
+      if (balanced?.tiedHonorSlots && (kind === 'balanced' || kind === 'overall' && recommendation === balanced)) {
+        groups[kind] = balanced.tiedHonorSlots;
+        continue;
+      }
       if (slots.length < 2) continue;
+      if ((kind === 'attack' && attack?.exposedWhiteDragonPreferred) ||
+          (kind === 'overall' && recommendation?.exposedWhiteDragonPreferred)) {
+        groups[kind] = slots.filter(id => faces.get(id) === 'P');
+        continue;
+      }
+      if (usePracticeBot && (kind === 'balanced' || kind === 'overall' && recommendation === balanced)) {
+        groups[kind] = slots.filter(id => faces.get(id) === balanced?.tile);
+        continue;
+      }
       const lowest = Math.min(...slots.map(flexibility));
       groups[kind] = slots.filter(id => flexibility(id) === lowest);
     }
