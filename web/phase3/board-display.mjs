@@ -10,15 +10,17 @@ const suitRows = { s: 0, m: 1, p: 2 };
 const ranksByDiscard = ['1', '12', '123', '12347', '23578', '36789', '789', '89', '9'];
 const pressureRanks = ['', '1', '12', '123', '2378', '789', '89', '9', ''];
 
-export function publicLowEdgeMarks(counts) {
+export function publicEdgeMarks(counts) {
   const marked = new Set();
   for (const suit of Object.keys(suits)) {
-    const end = counts.get('3' + suit) === 3 ? 3 : counts.get('2' + suit) === 3 ? 2 : 1;
-    for (let rank = 1; rank < end; rank++) {
-      const tile = rank + suit;
-      if (counts.get(tile) > 0) marked.add(tile);
+    for (const [outer, adjacent, inner] of [[1, 2, 3], [9, 8, 7]]) {
+      if ((counts.get(inner + suit) === 3 || counts.get(adjacent + suit) === 3)
+          && counts.get(outer + suit) > 0) marked.add(outer + suit);
+      if (counts.get(inner + suit) === 3 && counts.get(adjacent + suit) > 0)
+        marked.add(adjacent + suit);
     }
   }
+
   return marked;
 }
 
@@ -1084,7 +1086,7 @@ export function mountBoardDisplay(root, {
     }
     for (const [tile, count] of publicHonors) if (count >= 2) sharedMarks.add(tile);
     const sharedKey = [...sharedMarks].sort();
-    const publicEdge = Array.isArray(model.publicTileCounts) ? publicLowEdgeMarks(visibleCounts) : new Set();
+    const publicEdge = Array.isArray(model.publicTileCounts) ? publicEdgeMarks(visibleCounts) : new Set();
     for (const [position, activity] of seatActivities) {
       const entries = array(bySeat.get(position ?? 'bottom')?.activity)
         .filter(entry => entry && ['discard', 'chi', 'peng', 'kong', 'pass'].includes(entry.kind));
