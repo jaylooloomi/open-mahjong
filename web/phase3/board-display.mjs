@@ -63,8 +63,15 @@ export function sandwichInference(discards, publicTiles = new Set()) {
         const low = lower + suit;
         const high = upper + suit;
         const gap = upper - lower - 1;
-        if (!(discards.has(low) && (discards.has(high) || publicTiles.has(high)) ||
-          publicTiles.has(low) && (discards.has(high) || gap <= 2 && publicTiles.has(high)))) continue;
+        const hasDiscardEndpoint = discards.has(low) && (discards.has(high) || publicTiles.has(high)) ||
+          publicTiles.has(low) && discards.has(high);
+        if (!hasDiscardEndpoint) {
+          if (gap <= 3 && publicTiles.has(low) && publicTiles.has(high)) {
+            marked.add((lower + 1) + suit);
+            marked.add((upper - 1) + suit);
+          }
+          continue;
+        }
         const inset = gap <= 3 ? 1 : gap - 2;
         for (let middle = lower + inset; middle <= upper - inset; middle++) marked.add(middle + suit);
       }
@@ -472,7 +479,7 @@ export function mountBoardDisplay(root, {
   const analysisLegend = query('[data-analysis-legend]');
   if (analysisLegend) {
     const examples = [
-      ['6p', ['marked'], '黑底', '已捨出、公開三張或四張、符合上下壓或夾擊，或同種字牌已捨兩張或被碰出。捨五會把同花色的二、三、七、八也標黑。夾擊的同花色兩端之間，隔一到三張全標黑，隔四張標中央兩張，隔五張標正中一張。數字標在實際公開三張或四張的牌上。同花色兩端各公開至少三張時，中間隔一或兩張都標黑。公開至少三張的牌與同側邊張之間，若該段最多四張，且該家捨過距它三格以內的牌，整段標黑。'],
+      ['6p', ['marked'], '黑底', '已捨出、公開三張或四張、符合上下壓或夾擊，或同種字牌已捨兩張或被碰出。捨五會把同花色的二、三、七、八也標黑。夾擊的同花色兩端之間，隔一到三張全標黑，隔四張標中央兩張，隔五張標正中一張。數字標在實際公開三張或四張的牌上。同花色兩端各公開至少三張時，中間隔一或兩張都標黑，隔三張只標靠兩端的兩張。公開至少三張的牌與同側邊張之間，若該段最多四張，且該家捨過距它三格以內的牌，整段標黑。'],
       ['2p', ['passed'], '紅叉', '監控記到這家未吃這張牌。同時有推估時，優先顯示紅叉。'],
       ['3p', ['estimated'], '白底＋灰叉', '同路推估。例如捨六筒，推三筒。未吃延伸以同一家、同花色的已確認未吃和實際捨牌為兩端，中間隔一到五種時，區間內同路且非黑底、非紅叉的牌加灰叉。'],
     ];

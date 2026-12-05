@@ -28,12 +28,14 @@ test('edge pressure is separate from the other suit inference', () => {
   assert(!pressure.has('7m'));
 });
 
-test('two public endpoints mark only the same-suit gap of at most two ranks', () => {
+test('two public endpoints mark the neighbors within a same-suit gap of at most three ranks', () => {
   const marked = (river, melds = []) =>
     [...sandwichInference(new Set(), publicThreeTiles(river, [{ melds }]))];
   assert.deepEqual(marked(['6p', '6p', '6p'], [['9p', '9p', '9p', '9p']]), ['7p', '8p']);
   assert.deepEqual(marked(['2m', '2m', '2m', '4m', '4m', '4m']), ['3m']);
-  assert.deepEqual(marked(['3s', '3s', '3s', '7s', '7s', '7s']), []);
+  assert.deepEqual(marked(['3s', '3s', '3s', '7s', '7s', '7s']), ['4s', '6s']);
+  assert.deepEqual(marked(['2p', '2p', '2p', '2p', '6p', '6p', '6p']), ['3p', '5p']);
+  assert.deepEqual(marked(['3s', '3s', '3s', '8s', '8s', '8s']), []);
   assert.deepEqual(marked(['6p', '6p', '9p', '9p', '9p']), []);
   assert.deepEqual(marked(['6p', '6p', '6p', '9s', '9s', '9s']), []);
 });
