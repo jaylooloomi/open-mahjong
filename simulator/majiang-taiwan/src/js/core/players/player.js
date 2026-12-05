@@ -176,6 +176,9 @@ class Player extends PlayerMaster {
       set.push(t);
     });
 
+    const handTiles = [t1, t2].sort((a, b) => a.getTileFace() - b.getTileFace());
+    [handTiles[0], discard, handTiles[1]].forEach((tile, index) => { tile.chowOrder = index; });
+
     this.lockClaim(set);
     return set;
   }
@@ -196,7 +199,7 @@ class Player extends PlayerMaster {
     });
 
     this.locked.push(tiles);
-    if (this.ui) this.ui.lockClaim(tiles);
+    if (this.ui) this.ui.lockClaim(tiles, concealedKong);
   }
 }
 

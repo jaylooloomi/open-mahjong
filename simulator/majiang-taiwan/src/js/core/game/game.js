@@ -222,6 +222,10 @@ class Game {
 
     await players.asyncAll(p => p.playWillStart());
 
+    // Give spectators time to see the dealt table before the first bot acts.
+    if (config.BOT_PLAY && typeof globalThis.document?.querySelector(".board")?.getBoundingClientRect === "function") {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
     this.PLAY_START = Date.now();
     this.play();
   }
@@ -335,6 +339,12 @@ class Game {
       }
     }
 
+    journal(this, "kong.committed", {
+      seat: player.id,
+      kind: melded ? "added" : "concealed",
+      face: !melded && player.id !== 0 ? null : kong[0].getTileFace(),
+    });
+
     // deal supplement tile(s) for as long as necessary
     let revealed = false;
     let kongReplacement = true;
@@ -430,6 +440,9 @@ class Game {
         player.exposedKongSupplementWinBlocked = player.tilesNeeded().waiting;
       }
       const directWin = claim.claimtype === CLAIM.WIN;
+      if (directWin) {
+        for (const observer of players) observer.ui?.markWinningSeat?.(player.id);
+      }
       const completesMeld = (claim.claimtype === CLAIM.PUNG || chowTypes.includes(claim.claimtype)) &&
         player.tilesNeeded().lookout[discard.getTileFace()]?.includes(`${CLAIM.WIN}s${claim.claimtype}`);
       if (directWin || completesMeld) {
@@ -540,11 +553,19 @@ class Game {
   async finishDraw() {
     journal(this, "round.draw", { remaining: this.wall.remaining });
     console.log(`Hand ${this.hand} is a draw.`);
+    // Keep the final discard and its seat cue visible until the tile settles.
+    const visibleTable = typeof globalThis.document?.querySelector(".board")?.getBoundingClientRect === "function";
+    if (visibleTable) {
+      const finalTileHold = config.BOT_PLAY ? Math.max(1000, config.BOT_PLAY_DELAY) : 1000;
+      await new Promise(resolve => setTimeout(resolve, finalTileHold));
+    }
     await this.players.asyncAll(p => p.endOfHand());
 
     const nextHand = () => this.startHand({ draw: true });
-    if (config.BOT_PLAY) return setTimeout(nextHand, this.playDelay);
-    return modal.gameplayChoice("流局", [{ label: "打下一局" }], nextHand);
+    if (config.BOT_PLAY && !visibleTable) return setTimeout(nextHand, this.playDelay);
+    return modal.gameplayChoice("流局", [{ label: "打下一局" }], nextHand, {
+      autoSelectAfter: config.BOT_PLAY ? Math.max(1000, config.HAND_INTERVAL) : null,
+    });
   }
 
   /**
@@ -766,8 +787,10 @@ class Game {
     journal(this, "claim.awarded", { from: player.id, claimant: claim.p, claim: claim.claimtype });
     let discard = this.discard;
     //console.log(`${claim.p} wants ${discard.getTileFace()} for ${claim.claimtype}`);
-    player.disable();
-    setTimeout(() => this.play(claim), config.BOT_PLAY ? config.BOT_PLAY_DELAY : this.playDelay);
+    setTimeout(() => {
+      player.disable();
+      this.play(claim);
+    }, config.BOT_PLAY ? config.BOT_PLAY_DELAY : this.playDelay);
   }
 }
 

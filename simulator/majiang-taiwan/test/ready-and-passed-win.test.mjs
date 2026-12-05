@@ -647,34 +647,38 @@ test('an ordinary own-turn win distinguishes a self-drawn tile from a claim', t 
   assert.equal(wins, 2);
 });
 
-test('the explicit own-turn kong chooser waits, cancels, then locks a drawn concealed kong', t => {
+test('the own-turn kong panel waits, returns, then locks a drawn concealed kong', t => {
   const { player, ui, tiles } = playerFixture(completeSets.concat(29, 27));
   const kong = tiles.filter(tile => tile.face === 27);
   const discarded = [];
   ui.remove = () => {};
   ui.lockClaim = () => {};
   let prompt;
-  t.mock.method(modal, 'choiceInput', (label, options, choose, cancel) => { prompt = { label, options, choose, cancel }; });
+  t.mock.method(ui, 'makeClaimPanel', () => ({ remove() {} }));
+  t.mock.method(ui, 'renderClaimButtons', (_panel, label, options) => {
+    prompt = { label, options };
+    return options.map(() => ({ focus() {} }));
+  });
+  const choose = label => prompt.options.find(option => option.label === label).select();
   ui.listenForDiscard(player.discardHandler(tile => discarded.push(tile)));
-  assert.equal(ui.kongButton.hidden, false);
+  assert.deepEqual(prompt.options.map(option => option.label), ['吃', '碰', '槓', '胡', '過']);
   assert.deepEqual(discarded, []);
   assert.deepEqual(player.locked, []);
 
-  ui.kongButton.click();
+  choose('槓');
   assert.equal(prompt.label, '選擇要槓的牌');
-  assert.deepEqual(prompt.options.map(option => option.label), ['暗槓 東', '取消']);
-  assert.equal(prompt.cancel, undefined);
-  prompt.choose(undefined);
+  assert.deepEqual(prompt.options.map(option => option.label), ['暗槓 東', '返回', '過']);
+  choose('返回');
   assert.deepEqual(player.locked, []);
   assert.deepEqual(discarded, []);
 
-  ui.kongButton.click();
-  prompt.choose(prompt.options[0].value);
+  choose('槓');
+  choose('暗槓 東');
   assert.deepEqual(player.locked, [kong]);
   assert(!player.tiles.some(tile => kong.includes(tile)));
   assert(kong.every(tile => tile.marked.has('locked') && tile.marked.has('concealed')));
   assert.equal(discarded[0].exception, CLAIM.KONG);
-  assert.equal(ui.kongButton.hidden, true);
+  assert.equal(ui.ownKongPanel, null);
 });
 
 test('an added own-turn kong requires a remaining supplement and an unrestricted hand', () => {

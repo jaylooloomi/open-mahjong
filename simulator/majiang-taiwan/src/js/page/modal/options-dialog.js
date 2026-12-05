@@ -10,7 +10,7 @@ class OptionsDialog {
    * to pick from. Buttons can be navigated with the
    * cursor keys for one handed play.
    */
-  show(label, options, resolve, cancel, { gameplay = false, focusPrompt = false } = {}) {
+  show(label, options, resolve, cancel, { gameplay = false, focusPrompt = false, autoSelectAfter = null } = {}) {
     let panel = this.modal.makePanel(gameplay ? "gameplay-choice" : "choice-panel");
     if (options.fixed) panel.fixed = true;
     const title = document.createElement("h1");
@@ -91,6 +91,11 @@ class OptionsDialog {
     }
 
     btns = panel.querySelectorAll(`button`);
+    if (Number.isFinite(autoSelectAfter) && autoSelectAfter > 0 && btns.length === 1) {
+      setTimeout(() => {
+        if (this.modal.isPanelActive(panel)) btns[0].click();
+      }, autoSelectAfter);
+    }
     if (focusPrompt) {
       panel.tabIndex = -1;
       panel.addEventListener("keydown", e => {

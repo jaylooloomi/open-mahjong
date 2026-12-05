@@ -117,6 +117,47 @@ test('ordinary discards play and record one sound for human and computer seats',
   assert.equal(attempts.length, 2);
 });
 
+test('concealed kong does not consume the previous discard', () => {
+  let removed = 0;
+  const ui = Object.assign(Object.create(ClientUIMaster.prototype), {
+    removeLastDiscard() { removed++; }, sortTiles() {}, append() {}, getLockedTiles: () => [],
+  });
+  const tiles = Array.from({ length: 4 }, () => ({ lock() {} }));
+  ui.lockClaim(tiles, true);
+  assert.equal(removed, 0);
+  ui.lockClaim(tiles);
+  assert.equal(removed, 1);
+});
+
+test('opponent discards and reveals consume unlocked placeholders and keep concealed kong backs', t => {
+  const previous = { SHOW_OPEN_HANDS: config.SHOW_OPEN_HANDS, BOT_PLAY: config.BOT_PLAY,
+    FORCE_OPEN_BOT_PLAY: config.FORCE_OPEN_BOT_PLAY };
+  Object.assign(config, { SHOW_OPEN_HANDS: false, BOT_PLAY: false, FORCE_OPEN_BOT_PLAY: false });
+  t.after(() => Object.assign(config, previous));
+  const kong = Array.from({ length: 4 }, () => ({ locked: true }));
+  const first = { locked: false };
+  const second = { locked: false };
+  const removed = [];
+  const tiles = [...kong, first, second];
+  const bank = {
+    querySelector(selector) {
+      if (selector === '.latest') return null;
+      return tiles.find(tile => !selector.includes(':not([locked])') || !tile.locked);
+    },
+    querySelectorAll() { return kong; },
+    removeChild(tile) { removed.push(...tiles.splice(tiles.indexOf(tile), 1)); },
+    appendChild(tile) { tiles.push(tile); },
+  };
+  const ui = Object.assign(Object.create(ClientUIMaster.prototype), {
+    id: 0, playerbanks: [null, bank], discards: new Element(), sortTiles() {},
+  });
+  const player = { id: 1 };
+  ui.playerDiscarded(player, 20, 2);
+  ui.see([17], player);
+  assert.deepEqual(removed, [first, second]);
+  assert.deepEqual(tiles.slice(0, 4), kong);
+});
+
 test('visual meld updates and history replay stay silent; completed wins announce only their real cause', async t => {
   const diagnostics = watchPlayback(t);
   const ui = Object.assign(Object.create(ClientUIMaster.prototype), {
@@ -209,7 +250,7 @@ test('the board toggle previews, synchronizes an open form, and persists without
   assert.equal((await import('../src/config.js?audio-case=explicit')).config.USE_SOUND, true);
   location.searchParams.delete('USE_SOUND');
   saved.delete('mahjongUseSound');
-  assert.equal((await import('../src/config.js?audio-case=fresh')).config.USE_SOUND, true);
+  assert.equal((await import('../src/config.js?audio-case=fresh')).config.USE_SOUND, false);
 });
 
 test('a browser-blocked autoplay retries after a trusted gesture and does not replay the stale clip', async () => {
