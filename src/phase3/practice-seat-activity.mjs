@@ -161,7 +161,9 @@ export function createPracticeSeatActivity() {
           elapsed >= 0 && elapsed <= chiWindowMs && tiles.includes(discard.tile) ? discard.tile : null;
         const ordered = tiles.filter(tile => tile !== claimed);
         if (claimed) ordered.splice(1, 0, claimed);
-        byId.set(id, { id, kind, position, tiles: ordered, roundId, timeMs: meldTime, ...(kongKind && { kongKind }) });
+        const claimedTile = claimed ?? (kongKind === 'exposed' || kind === 'peng' && riverConfirmsTransfer ? discard.tile : null);
+        byId.set(id, { id, kind, position, tiles: ordered, roundId, timeMs: meldTime,
+          ...(claimedTile && { claimedTile }), ...(kongKind && { kongKind }) });
       }
       reading.stable = { groups: current, signature, lastSeenMs: timeMs };
       reading.pending = null;

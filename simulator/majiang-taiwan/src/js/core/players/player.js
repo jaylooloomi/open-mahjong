@@ -16,6 +16,12 @@ class Player extends PlayerMaster {
   reset(...args) {
     this.passedPungs = new Set();
     this.blockedDiscards = new Set();
+    this.declaredReady = false;
+    this.declaredWaitFaces = null;
+    this.unwonDiscardsAfterReady = new Set();
+    this.readyDeclarationLogged = false;
+    this.readyAutoDiscard = null;
+    this.earlyReady = undefined;
     super.reset(...args);
   }
 

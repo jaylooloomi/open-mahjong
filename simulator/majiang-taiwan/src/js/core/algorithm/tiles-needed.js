@@ -176,4 +176,51 @@ function readyDiscardsFor(tiles, locked, knownCounts) {
   return ready;
 }
 
-export { readyDiscardsFor, tilesNeeded };
+/** Standard-hand shanten and shape quality among equally close arrangements. */
+function standardHandProgress(tiles, lockedCount) {
+  const counts = new Array(34).fill(0);
+  for (const tile of tiles) counts[tile]++;
+  let best = 2 * REQUIRED_SETS;
+  let bestMelds = lockedCount;
+  let bestTwoSided = 0;
+
+  function search(start, melds, shapes, pair, twoSided) {
+    while (start < counts.length && !counts[start]) start++;
+    const space = REQUIRED_SETS - melds;
+    if (start === counts.length) {
+      const shanten = 2 * space - Math.min(space, shapes) - pair;
+      if (shanten < best || (shanten === best &&
+          (twoSided > bestTwoSided || (twoSided === bestTwoSided && melds > bestMelds)))) {
+        best = shanten;
+        bestMelds = melds;
+        bestTwoSided = twoSided;
+      }
+      return;
+    }
+
+    function take(group, nextMelds, nextShapes, nextPair, nextTwoSided = twoSided) {
+      for (const face of group) counts[face]--;
+      search(start, nextMelds, nextShapes, nextPair, nextTwoSided);
+      for (const face of group) counts[face]++;
+    }
+
+    const rank = start % 9;
+    const suited = start < 27;
+    if (space && counts[start] >= 3) take([start, start, start], melds + 1, shapes, pair);
+    if (space && suited && rank <= 6 && counts[start + 1] && counts[start + 2])
+      take([start, start + 1, start + 2], melds + 1, shapes, pair);
+    if (!pair && counts[start] >= 2) take([start, start], melds, shapes, 1);
+    if (shapes < space) {
+      if (counts[start] >= 2) take([start, start], melds, shapes + 1, pair);
+      if (suited && rank <= 7 && counts[start + 1])
+        take([start, start + 1], melds, shapes + 1, pair, twoSided + Number(rank > 0 && rank < 7));
+      if (suited && rank <= 6 && counts[start + 2]) take([start, start + 2], melds, shapes + 1, pair);
+    }
+    take([start], melds, shapes, pair);
+  }
+
+  search(0, lockedCount, 0, 0, 0);
+  return { shanten: best, melds: bestMelds, twoSided: bestTwoSided };
+}
+
+export { readyDiscardsFor, standardHandProgress, tilesNeeded };

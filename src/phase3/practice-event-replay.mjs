@@ -1,4 +1,4 @@
-import { publicTileCounts } from '../../web/phase3/board-display.mjs';
+import { practiceSuitLineSummaries, practiceTileMarks, publicTileCounts, showsSuspectedTenpai } from '../../web/phase3/board-display.mjs';
 import { createReadStream } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -9,6 +9,69 @@ import { practiceClaimAdvice } from './practice-claim-advice.mjs';
 
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const counter = value => Number(/(?:round-|turn-)(\d+)$/u.exec(value ?? '')?.[1]) || null;
+const analysisRulesVersion = 1;
+
+function eventAnalysis(model) {
+  const input = { ...model, publicTileCounts: [...publicTileCounts(model.visibleRiverFaces, model.seats)] };
+  const marks = practiceTileMarks(input);
+  const lines = practiceSuitLineSummaries(input);
+  return {
+    rulesVersion: analysisRulesVersion,
+    table: Object.fromEntries(model.seats.map(seat => [seat.position, {
+      activity: seat.activity ?? [],
+      marks: Object.fromEntries(Object.entries(marks[seat.position] ?? {}).flatMap(([tile, mark]) =>
+        mark.darkened || mark.crossed || mark.inferred || mark.highlighted
+          ? [[tile, { ...(mark.darkened ? { black: true, count: mark.countMark } :
+            mark.crossed ? { cross: 'red' } : mark.inferred ? { cross: 'gray' } : {}),
+            ...(mark.highlighted && { eaten: true }) }]] : [])),
+    }])),
+    hands: lines.map(({ position, name, lines: suitLines }) => ({
+      position, name, lines: suitLines, estimate: suitLines.length ? Math.round(100 / suitLines.length) : null,
+      suspectedTenpai: showsSuspectedTenpai(suitLines),
+    })),
+  };
+}
+
+function snapshotEvents(model, before, events, id, at) {
+  const confirmed = new Map((before?.seats ?? []).flatMap(seat => seat.activity ?? []).map(entry => [entry.id, entry]));
+  const melds = new Map((before?.seats ?? []).map(seat => [seat.position, seat.melds?.slice() ?? []]));
+  const currentActivity = model.seats.flatMap(seat => seat.activity ?? []);
+  const river = [...(before?.state.visibleRiverFaces ?? [])];
+  let priorAnalysis;
+  return events.map((event, index) => {
+    const activity = event.activityId && currentActivity
+      .find(entry => entry.id === event.activityId || entry.id.endsWith('/' + event.activityId));
+    if (activity) {
+      const alreadyRead = confirmed.get(activity.id)?.tiles[0];
+      if (activity.kind === 'discard' && activity.tiles[0] && !alreadyRead) river.push(activity.tiles[0]);
+      if (event.type === 'meld-action' && !confirmed.has(activity.id)) {
+        const groups = melds.get(activity.position) ?? [];
+        if (activity.claimedTile) {
+          const claimedIndex = river.lastIndexOf(activity.claimedTile);
+          if (claimedIndex >= 0) {
+            river.splice(claimedIndex, 1);
+            groups.push(activity.tiles);
+          }
+        } else if (activity.kongKind === 'added') {
+          const pong = groups.findIndex(group => group.length === 3 && group.every(tile => tile === activity.tiles[0]));
+          if (pong >= 0) groups[pong] = activity.tiles;
+        }
+        melds.set(activity.position, groups);
+      }
+      confirmed.set(activity.id, activity);
+    }
+    const intermediate = index < events.length - 1;
+    const seats = intermediate ? model.seats.map(seat => {
+      return { ...seat, melds: melds.get(seat.position) ?? null, activity: [...confirmed.values()]
+        .filter(entry => entry.position === seat.position || seat.activity?.some(item => item.id === entry.id)) };
+    }) : model.seats;
+    const analysis = eventAnalysis({ ...model, seats, visibleRiverFaces: intermediate ? river : model.visibleRiverFaces });
+    const analysisPatch = Object.fromEntries(Object.entries(analysis).filter(([key, value]) => !equal(value, priorAnalysis?.[key])));
+    priorAnalysis = analysis;
+    return { type: 'replay-event', version: 1, at, sessionId: model.sessionId, snapshotId: id, event,
+      ...(Object.keys(analysisPatch).length && { analysisPatch }) };
+  });
+}
 
 function displayState(model) {
   const keys = ['status', 'blockedReason', 'activeSeat', 'adviceState', 'turnDirection', 'remainingTiles',
@@ -70,7 +133,7 @@ export function createPracticePublicTileProjection() {
     push(row) {
       if (row.type !== 'replay-state') return;
       if (row.previousId === null) {
-        state = { id: null, river: null, seats: {} };
+        state = { id: null, river: null, seats: {}, decision: null, historical: false, claimAdvice: null };
         counts = [];
       }
       if (!state || state.id !== row.previousId) {
@@ -80,6 +143,11 @@ export function createPracticePublicTileProjection() {
       }
       state.id = row.id;
       if (Object.hasOwn(row.state, 'visibleRiverFaces')) state.river = row.state.visibleRiverFaces;
+      if (Object.hasOwn(row.state, 'claimAdvice')) state.claimAdvice = row.state.claimAdvice;
+      if (Object.hasOwn(row, 'decision')) {
+        state.decision = row.decision;
+        state.historical = row.historical;
+      }
       for (const [position, patch] of Object.entries(row.seats)) {
         const previous = state.seats[position];
         state.seats[position] = { position, ...previous, ...patch.fields,
@@ -87,7 +155,11 @@ export function createPracticePublicTileProjection() {
       }
       counts = [...publicTileCounts(state.river, Object.values(state.seats))];
     },
-    snapshot: () => ({ publicTileCounts: counts, ...(state && { seats: Object.values(state.seats) }) }),
+    snapshot: () => ({ publicTileCounts: counts, ...(state && {
+      seats: Object.values(state.seats), claimAdvice: state.claimAdvice,
+      decision: state.historical ? null : state.decision,
+      lastPreviewDecision: state.historical ? state.decision : null,
+    }) }),
   };
 }
 
@@ -107,7 +179,8 @@ export function createPracticeReplayWriter() {
     const input = incoming ? inputChanges(incoming, full ? null : previous.input) : null;
     const decision = model.decision ?? model.lastPreviewDecision ?? null;
     const historical = !model.decision && Boolean(model.lastPreviewDecision);
-    const decisionKey = decision && [decision.recommendedSlotId, decision.recommendationGroups, decision.candidates, historical];
+    const decisionKey = decision && [decision.recommendedSlotId, decision.recommendationGroups, decision.candidates,
+      decision.eligible, historical];
     const decisionChanged = full || !equal(decisionKey, previous.decisionKey);
     const patchedState = full ? state : Object.fromEntries(Object.entries(state).filter(([key, value]) => !equal(value, previous.state[key])));
     const changed = full || Object.keys(seats).length || Object.keys(patchedState).length ||
@@ -122,11 +195,10 @@ export function createPracticeReplayWriter() {
       ...(incoming ? { input: { ...input, header: incoming.header, computedAtMs: incoming.computedAtMs } } : {}),
       ...(decisionChanged ? { decision, historical } : {}),
     };
+    const eventRows = snapshotEvents(model, full ? null : previous, events, id, at);
     previous = { id, scope, state, seats: structuredClone(model.seats),
       input: incoming ?? (full ? null : previous.input), decisionKey };
-    return { snapshotId: id, rows: [snapshot, ...events.map(event => ({
-      type: 'replay-event', version: 1, at, sessionId: model.sessionId, snapshotId: id, event,
-    }))] };
+    return { snapshotId: id, rows: [snapshot, ...eventRows] };
   }
   return { capture, reset };
 }
@@ -135,19 +207,21 @@ export function createPracticeReplayReader(sessionId, eventId) {
   let current;
   let input;
   let strategy;
+  let analysis;
   const analyzer = createHandAnalyzer();
 
   return {
     push(row) {
       if (row.version !== 1 || row.sessionId !== sessionId) return null;
       if (row.type === 'replay-state') {
+        analysis = undefined;
         const checkpoint = row.previousId === null;
         if (!checkpoint && current?.id !== row.previousId) {
           current = input = undefined;
           return null;
         }
         if (checkpoint) {
-          if (!current || current.runId !== row.runId) strategy = createStrategyRuntime();
+          if (!current || current.runId !== row.runId) strategy = createStrategyRuntime(undefined, undefined, { practiceBotStrategy: true });
           current = { state: {}, seats: {}, decision: null, historical: false };
           input = undefined;
         }
@@ -178,8 +252,17 @@ export function createPracticeReplayReader(sessionId, eventId) {
         } else current.recomputed = current.observedOptions = null;
         return null;
       }
-      if (row.type !== 'replay-event' || row.event?.id !== eventId || current?.id !== row.snapshotId) return null;
-      return { ...current, event: row.event, seats: Object.values(current.seats),
+      if (row.type !== 'replay-event' || current?.id !== row.snapshotId) return null;
+      if (row.analysisPatch) analysis = { ...analysis, ...row.analysisPatch };
+      if (row.event?.id !== eventId) return null;
+      const seats = Object.values(current.seats).map(seat => analysis?.table[seat.position]
+        ? { ...seat, activity: analysis.table[seat.position].activity } : seat);
+      const own = input?.state.seats?.find(seat => seat.position === input.turn?.selfSeat) ??
+        seats.find(seat => seat.position === 'bottom');
+      const ownHand = own && { concealed: own.hand ?? null, melds: own.melds ?? null,
+        concealedKongs: (seats.find(seat => seat.position === 'bottom')?.activity ?? [])
+          .filter(entry => entry.kind === 'kong' && entry.kongKind === 'concealed').map(entry => entry.tiles) };
+      return { ...current, event: row.event, seats, analysis, ownHand,
         monitorRound: counter(current.roundId), monitorTurn: counter(current.turnId) };
     },
   };

@@ -310,8 +310,9 @@ test('a stable seat marker is not refreshed when the compositor retained it, and
     hideOverlay() { calls.push('hidden'); } };
   await overlay.update(source, obs, state);
   assert.deepEqual(calls[0].marks.filter(mark => mark.role === 'seat').map(mark => mark.label.split(' ')[0]),
-    ['上家', '對家', '下家']);
-  assert.equal(calls[0].marks.length, 3);
+    ['下家', '對家', '上家', '自己']);
+  assert.equal(calls[0].marks.length, 4);
+  assert.ok(calls[0].marks.every(mark => mark.label.includes('每路') && mark.label.split('\n').length === 4));
   assert.deepEqual(calls[0].options.guardRegions,
     calls[0].marks.map(({ x, y, width, height }) => [x, y, width, height]));
   await overlay.update(source, { ...obs, frame: { ...obs.frame, overlayVisible: true } }, state);
@@ -343,7 +344,7 @@ test('click-through mode changes disarm an in-flight overlay and hold an expired
   assert.equal(expired.lastPreviewDecision.recommendedSlotId, 'slot-2');
 });
 
-test('retains three native seat captions through advice changes and claim prompts', async () => {
+test('retains four native seat captions through advice changes and claim prompts', async () => {
   const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
   const display = createPracticeDisplayModel({ now: () => 1030 });
   const original = sample();
@@ -364,7 +365,7 @@ test('retains three native seat captions through advice changes and claim prompt
   const claim = sample(51, 1025, { active: 'left', family: 'claim' });
   claim.frame.overlayVisible = true;
   assert.equal((await overlay.update(source, claim, model)).retainedInFrameIndex, 51);
-  assert.equal(calls[0].length, 3);
+  assert.equal(calls[0].length, 4);
   assert.ok(calls[0].every(mark => mark.role === 'seat'));
   const variants = sample(52, 1028, { active: 'left', family: 'variants' });
   variants.frame.overlayVisible = true;
@@ -372,7 +373,33 @@ test('retains three native seat captions through advice changes and claim prompt
   assert.equal(calls.length, 1);
 });
 
-test('expired advice stays in the analysis while the game keeps only the three seat captions', async () => {
+test('seat captions keep their previous analysis until the next own turn', async () => {
+  const overlay = createPracticeDisplayOverlay({ now: () => 1030 });
+  const original = sample();
+  const model = createPracticeDisplayModel({ now: () => 1030 }).observe(original);
+  const captions = [];
+  const source = {
+    showOverlay(_frame, marks) {
+      captions.push(marks);
+      return { visible: true };
+    },
+    hideOverlay() {},
+  };
+  await overlay.update(source, original, model);
+  const changed = { ...model, seats: model.seats.map(seat => seat.position === 'left'
+    ? { ...seat, activity: [{ kind: 'discard', tiles: ['5s'] }] } : seat) };
+  const opponent = sample(49, 1010, { active: 'left', turnId: null });
+  opponent.frame.overlayVisible = true;
+  await overlay.update(source, opponent, changed);
+  assert.equal(captions.length, 1);
+  const following = sample(50, 1020, { turnId: 'round-1/turn-9' });
+  following.frame.overlayVisible = true;
+  await overlay.update(source, following, changed);
+  assert.equal(captions.length, 2);
+  assert.notDeepEqual(captions[0], captions[1]);
+});
+
+test('expired advice stays in the analysis while the game keeps only the four seat captions', async () => {
   let now = 1030;
   const overlay = createPracticeDisplayOverlay({ now: () => now });
   const display = createPracticeDisplayModel({ now: () => now });
@@ -397,7 +424,7 @@ test('expired advice stays in the analysis while the game keeps only the three s
   const source = { showOverlay(_frame, next) { marks = next; return { visible: true, captureExcluded: true }; },
     hideOverlay() { cleared = true; }, releaseOverlay() { released = true; } };
   await overlay.update(source, expired, model);
-  assert.deepEqual(marks.map(mark => mark.anchor).sort(), ['left', 'right', 'top']);
+  assert.deepEqual(marks.map(mark => mark.anchor).sort(), ['bottom', 'left', 'right', 'top']);
   assert.ok(marks.every(mark => mark.role === 'seat' && !mark.recommended));
   const background = sample(50, 4130, { foreground: false, active: 'left', family: 'claim' });
   background.frame.overlayVisible = true;

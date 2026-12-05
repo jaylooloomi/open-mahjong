@@ -51,10 +51,19 @@ test('practice overlay binds guard and presentation to the immutable current fra
   assert.equal(result.pixelGuardRgbSha256Base64, guardDigest);
   assert.equal(frame.overlayVisible, true);
   assert.deepEqual(sent[1], { op: 'overlay-show', handle: -16, region, processId: 27, version: 'current',
-    digest: sha(pixels), until: 5750, practiceOverlay: true,
+    digest: sha(pixels), until: 5750, practiceOverlay: true, captureMode: 'screen',
     marks: [{ ...tile, role: 'tile' }, { ...seat, recommended: false }],
     pixelGuard: { kind: 'practice-overlay-rectangles', regions: guardRegions, rgbSha256Base64: guardDigest } });
   assert.deepEqual(result.presentation, sent[1].marks.map(presentedMark));
+  source.close();
+});
+
+test('a seat label can show its badge, stats and all three suits', async () => {
+  const { source } = fixture();
+  const frame = await source.capture();
+  const label = '上家\t疑似听牌\n剩 4 路 · 每路 25%\n萬 1\n筒 2\n條 3 / 4';
+  const result = await source.showOverlay(frame, [{ ...seat, label }], deadline);
+  assert.equal(result.visible, true);
   source.close();
 });
 

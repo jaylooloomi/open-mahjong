@@ -56,6 +56,7 @@ class Element extends EventTarget {
 }
 
 const board = new Element();
+
 const overlay = new Element();
 overlay.mark('hidden');
 Object.assign(globalThis, {
@@ -418,8 +419,8 @@ test('every eligible ready discard shows its remaining count and all maximum tie
   assert.equal(badge(tiles[6]), undefined);
   assert.deepEqual([green, white].map(tile => badge(tile).textContent), ['3張', '3張']);
   assert([green, white].every(tile => badge(tile).dataset.best === 'true'));
-  assert.match(green.getAttribute('title'), /打 發 後可聽 白 3 張，1 種，未見 3 張，最多/u);
-  assert.equal(badge(green).getAttribute('aria-label'), green.getAttribute('title'));
+  assert.match(badge(green).getAttribute('aria-label'), /打 發 後可聽 白 3 張，1 種，未見 3 張，最多/u);
+  assert.equal(green.getAttribute('title'), 'Original title');
   assert.match(ui.readyStatus.textContent, /最多 3 張/u);
 
   ui.readyButton.click();
@@ -523,13 +524,14 @@ test('ordinary discards show only real positive waits and the picker distinguish
   for (const tile of duplicates) {
     assert.equal(readyBadge(tile).textContent, '4張');
     assert.equal(readyBadge(tile).dataset.waitState, 'live');
-    assert.match(tile.getAttribute('title'), /可聽 中 4 張/u);
+    assert.match(readyBadge(tile).getAttribute('aria-label'), /可聽 中 4 張/u);
+    assert.equal(tile.getAttribute('title'), null);
     assert.equal(readyBadge(tile).dataset.best, 'true');
   }
   ui.readyButton.click();
   assert.equal(readyBadge(dead).textContent, '0張');
   assert.equal(readyBadge(dead).dataset.waitState, 'exhausted');
-  assert.match(dead.getAttribute('title'), /可聽 發 0 張.*等牌已全數可見/u);
+  assert.match(readyBadge(dead).getAttribute('aria-label'), /可聽 發 0 張.*等牌已全數可見/u);
   assert.equal(readyBadge(dead).dataset.best, undefined);
   assert.match(ui.readyStatus.textContent, /最多 4 張/u);
   duplicates[1].dispatchEvent(new Event('mouseover'));
@@ -710,7 +712,7 @@ test('passing a legal win blocks discard wins and self-draw until a nonwinning d
   assert.equal(player.canWinOnOwnTurn(), false);
   assert.equal(player.canWinOnDiscard(new Element(31)), false);
   assert.equal(player.tiles.filter(readyBadge).length, player.tiles.length);
-  assert.match(player.latest.getAttribute('title'), /打 發 後可聽 發 2 張/u);
+  assert.match(readyBadge(player.latest).getAttribute('aria-label'), /打 發 後可聽 發 2 張/u);
   player.latest.click();
   assert.equal(player.tiles.filter(readyBadge).length, 0);
   assert.equal(player.passedWin, true);
@@ -759,4 +761,352 @@ test('a declared-ready winner receives one extra tai through Taiwan settlement s
   assert.equal(declared.tai, baseline.tai + 1);
   assert.equal(declared.total, baseline.total + config.TAI_SCORE);
   assert.deepEqual(declared.log.filter(line => line.includes('宣告聽牌')), ['1 台 宣告聽牌']);
+});
+
+test('shanten values a two-sided shape in a four-through-eight run', async () => {
+  const { standardHandProgress } = await import('../src/js/core/algorithm/tiles-needed.js');
+  const end = standardHandProgress([22, 23, 24, 25, 27, 27, 33], 3);
+  const middle = standardHandProgress([21, 22, 23, 25, 27, 27, 33], 3);
+  assert.equal(end.shanten, middle.shanten);
+  assert.ok(end.twoSided > middle.twoSided);
+});
+
+test('bot prefers reaching ready after a pung over a lower keep score', () => {
+  const faces = [3, 4, 22, 23, 24, 25, 27, 27];
+  const tiles = faces.map(face => new Element(face));
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    wind: 1,
+    windOfTheRound: 0,
+    locked: [[2, 2, 2], [5, 5, 5], [28, 28, 28, 28]],
+    getAvailableTiles: () => tiles,
+    getTileFaces: () => faces,
+    getSingleTileFromHand: face => tiles.find(tile => tile.getTileFace() === face),
+    canDiscardTile: () => true,
+    tracker: { get: () => 2 },
+    personality: { deadTile: face => face === 3 ? 70 : 0 },
+  });
+  bot.determineDiscardCarefully(11, candidates => {
+    const suggestedFaces = candidates.map(tile => tile.getTileFace());
+    assert.ok(suggestedFaces.includes(25), 'discarding eight circles should be recommended');
+    assert.ok(!suggestedFaces.includes(3), 'discarding four bamboo breaks ready');
+  }, true);
+});
+
+test('bot prioritizes remaining winning copies over keep score and accepts a legal ron', async () => {
+  const faces = [0, 1, 2, 5, 7];
+  const tiles = faces.map(face => new Element(face));
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 3,
+    wind: 1,
+    windOfTheRound: 0,
+    locked: [[9, 9, 9], [10, 10, 10], [11, 11, 11], [28, 28, 28, 28]]
+      .map(group => group.map(face => new Element(face))),
+    getAvailableTiles: () => tiles,
+    getTileFaces: () => faces,
+    getSingleTileFromHand: face => tiles.find(tile => tile.getTileFace() === face),
+    canDiscardTile: () => true,
+    tracker: { get: face => face === 7 ? 3 : 1 },
+    personality: { deadTile: face => face === 7 ? 1 : face === 5 ? 100 : 0,
+      determineWhetherToWin: () => false },
+  });
+  bot.determineDiscardCarefully(11, candidates => {
+    assert.deepEqual(candidates.map(tile => tile.getTileFace()), [5]);
+  }, true);
+  const { tilesNeeded } = await import('../src/js/core/algorithm/tiles-needed.js');
+  const waitingHand = [0, 1, 27, 27];
+  bot.getTileFaces = () => waitingHand.slice();
+  bot.tilesNeeded = () => tilesNeeded(waitingHand, bot.locked);
+  bot.markWaiting = () => {};
+  await bot.determineClaim(0, new Element(2), 11, claim => {
+    assert.equal(claim.claimtype, CLAIM.WIN);
+  }, undefined, undefined, new Set());
+});
+
+test('bot accepts a legal chow or pung that immediately opens a live wait', async () => {
+  const { tilesNeeded } = await import('../src/js/core/algorithm/tiles-needed.js');
+  for (const [shape, claimtype] of [[[1, 2], CLAIM.CHOW1], [[0, 0], CLAIM.PUNG]]) {
+    const hand = [...shape, 9, 10, 11, 27, 31];
+    const bot = Object.assign(Object.create(BotPlayer.prototype), {
+      id: 1,
+      locked: [[28, 28, 28], [29, 29, 29], [30, 30, 30]],
+      getTileFaces: () => hand.slice(),
+      tilesNeeded: () => tilesNeeded(hand, bot.locked),
+      tracker: { get: () => 2 },
+      personality: { want: () => false },
+    });
+    await bot.determineClaim(0, new Element(0), 20, claim => {
+      assert.equal(claim.claimtype, claimtype);
+    }, undefined, undefined, new Set([claimtype]));
+  }
+});
+
+test('bot passes a legal chow when it only exposes a finished sequence', async () => {
+  const { tilesNeeded } = await import('../src/js/core/algorithm/tiles-needed.js');
+  const hand = [0, 1, 2, 9, 12, 27, 31];
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 1,
+    locked: [[28, 28, 28], [29, 29, 29], [30, 30, 30]],
+    getTileFaces: () => hand.slice(),
+    tilesNeeded: () => tilesNeeded(hand, bot.locked),
+    tracker: { get: () => 2 },
+    personality: { want: () => true },
+  });
+  await bot.determineClaim(0, new Element(0), 20, claim => {
+    assert.equal(claim.claimtype, CLAIM.IGNORE);
+  }, undefined, undefined, new Set([CLAIM.CHOW1]));
+});
+
+test('a ready opponent breaks an equal wait-copy tie in favor of two characters over three', () => {
+  const faces = [33, 11, 33, 3, 11, 4, 2, 10];
+  const tiles = faces.map(face => new Element(face));
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 1,
+    locked: [[3, 2, 1], [17, 16, 15], [22, 24, 23]],
+    game: { players: [{ id: 3, declaredReady: true, discards: [new Element(9)] }] },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.getTileFace() === face),
+    canDiscardTile: () => true,
+    tracker: { get: face => face === 9 ? 1 : face === 12 ? 3 : 2 },
+    personality: { deadTile: () => 0 },
+  });
+  bot.determineDiscardCarefully(14, candidates => {
+    assert.deepEqual(candidates.map(tile => tile.getTileFace()), [10]);
+  }, true);
+});
+
+test('public safety breaks a tie between identical waits and risk', () => {
+  const faces = [33, 11, 33, 3, 11, 4, 2, 10];
+  const tiles = faces.map(face => new Element(face));
+  const remaining = face => face === 9 ? 1 : face === 12 ? 3 : 2;
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 1,
+    locked: [[3, 2, 1], [17, 16, 15], [22, 24, 23]],
+    game: { players: [{ declaredReady: true, unwonDiscardsAfterReady: new Set([11]) }] },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.face === face),
+    canDiscardTile: () => true,
+    tracker: { get: remaining },
+    personality: { deadTile: () => 0 },
+    estimateReadyOpponentRisk: () => 3,
+  });
+  bot.determineDiscardCarefully(14, candidates => {
+    assert.deepEqual(candidates.map(tile => tile.face), [11]);
+  }, true);
+});
+
+test('automatic discards can give up one winning copy to reduce danger', () => {
+  const faces = [33, 11, 33, 3, 11, 4, 2, 10];
+  const tiles = faces.map(face => new Element(face));
+  const locked = [[3, 2, 1], [17, 16, 15], [22, 24, 23]];
+  const remaining = face => face === 9 ? 1 : face === 12 ? 4 : 2;
+  const wins = readyDiscardsFor(faces, locked, Array.from({ length: 34 }, (_, face) => 4 - remaining(face)));
+  assert.equal(wins.get(11).count, wins.get(10).count + 1);
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 1,
+    locked,
+    game: { players: [{ id: 3, declaredReady: true }] },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.getTileFace() === face),
+    canDiscardTile: () => true,
+    tracker: { get: remaining },
+    personality: { deadTile: () => 0 },
+    estimateReadyOpponentRisk: face => face === 11 ? 3 : 0,
+  });
+  bot.determineDiscardCarefully(14, candidates => {
+    assert.deepEqual(candidates.map(tile => tile.getTileFace()), [10]);
+  }, true);
+});
+
+test('the recorded seven bamboo deal-in can be avoided while still one away from ready', () => {
+  const faces = [5, 27, 1, 27, 21, 2, 3, 22, 0, 6, 3];
+  const tiles = faces.map(face => new Element(face));
+  const unseenCopies = [3, 0, 3, 1, 2, 2, 1, 2, 3, 2, 2, 1, 2, 0, 2, 1, 4, 2, 1, 3, 4, 2, 2, 1, 1, 2, 4, 2, 1, 3, 3, 0, 1, 0];
+  const publicDiscards = [[23, 32, 14, 22, 4, 11, 19, 28], [28, 17, 15, 31, 23, 9, 3, 28, 1, 4, 10, 13]];
+  let logged;
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 3,
+    locked: [[23, 25, 24], [4, 6, 5]],
+    game: {
+      players: publicDiscards.map(faces => ({ declaredReady: true, discards: faces.map(face => new Element(face)) })),
+      recordBotDiscardDecision: (_, decision) => { logged = decision; },
+    },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.face === face),
+    canDiscardTile: () => true,
+    tracker: { get: face => unseenCopies[face] },
+    personality: { deadTile: () => 0 },
+  });
+  bot.determineDiscardCarefully(20, pick => assert.ok([0, 27].includes(pick.face)), false);
+  const east = logged.candidates.find(candidate => candidate.tile === 27);
+  const sevenBamboo = logged.candidates.find(candidate => candidate.tile === 6);
+  assert.equal(east.shanten, sevenBamboo.shanten);
+  assert.equal(east.improvingCopies, sevenBamboo.improvingCopies - 1);
+  assert.ok(east.adjustedImprovementScore > sevenBamboo.adjustedImprovementScore);
+});
+
+test('public river weakens only the associated two-sided wait', () => {
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    tracker: { get: () => 3 },
+  });
+  const empty = { discards: [] };
+  const oppositeEnd = { discards: [new Element(21)] };
+  const unrelated = { discards: [new Element(20)] };
+  const score = bot.estimateReadyOpponentRisk(24, [empty]);
+  assert.equal(score, 11);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [oppositeEnd]), score - 1.5);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [unrelated]), score);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [oppositeEnd, empty]), score + (score - 1.5) * 0.5);
+});
+
+test('an unclaimed discard after ready discounts only the relevant opponent and shape', () => {
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    tracker: { get: () => 3 },
+  });
+  const unknown = { discards: [], unwonDiscardsAfterReady: new Set() };
+  const direct = { discards: [], unwonDiscardsAfterReady: new Set([24]) };
+  const otherEnd = { discards: [], unwonDiscardsAfterReady: new Set([21]) };
+  const base = bot.estimateReadyOpponentRisk(24, [unknown]);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [direct]), base * 0.25);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [otherEnd]), base - 2.25);
+  assert.equal(bot.estimateReadyOpponentRisk(24, [direct, unknown]), base + base * 0.125);
+});
+
+test('the three ready opponents in round eight favor four dots over three', () => {
+  const faces = [15, 17, 21, 16, 23, 13, 12, 23, 20, 20, 11];
+  const tiles = faces.map(face => new Element(face));
+  const unseen = [3, 4, 4, 3, 2, 3, 1, 0, 4, 3, 3, 3, 2, 1, 3, 3, 1, 2, 2, 3, 1, 3, 4, 2, 3, 2, 1, 1, 0, 2, 2, 1, 1, 2];
+  const rivers = [[27, 16, 30, 33, 4, 4, 6, 19, 14, 27], [30, 31, 6, 6, 7, 17, 33, 31, 28, 25, 16], [24, 29, 31, 32, 26, 13, 32, 7, 9]];
+  let decision;
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 3,
+    locked: [[7, 7, 7], [28, 28, 28, 28]],
+    game: {
+      players: rivers.map(river => ({ declaredReady: true, discards: river.map(face => new Element(face)) })),
+      recordBotDiscardDecision: (_, result) => { decision = result; },
+    },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.face === face),
+    canDiscardTile: () => true,
+    tracker: { get: face => unseen[face] },
+    personality: { deadTile: () => 0 },
+  });
+  bot.determineDiscardCarefully(20, pick => assert.equal(pick.face, 21), false);
+  assert.equal(decision.candidates.find(candidate => candidate.tile === 21).waitCopies, 3);
+  assert.equal(decision.candidates.find(candidate => candidate.tile === 20).waitCopies, 7);
+});
+
+test('bot discards isolated eight bamboo ahead of breaking a sequence at equal progress', t => {
+  const previousMode = config.BOT_PLAY;
+  config.BOT_PLAY = true;
+  t.after(() => { config.BOT_PLAY = previousMode; });
+  const faces = [0, 1, 2, 2, 2, 3, 7, 18, 19, 20, 21, 23, 23, 24];
+  const tiles = faces.map(face => new Element(face));
+  let decision;
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 0,
+    locked: [[14, 15, 16]],
+    game: { players: [], recordBotDiscardDecision: (_, details) => { decision = details; } },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => tiles,
+    getSingleTileFromHand: face => tiles.find(tile => tile.face === face),
+    canDiscardTile: () => true,
+    tracker: { get: face => 4 - faces.filter(held => held === face).length },
+    personality: { deadTile: () => 0 },
+  });
+  bot.determineDiscardCarefully(20, pick => assert.equal(pick.face, 7), true);
+  assert.equal(decision.face, 7);
+});
+
+test('bot keeps a legal self-draw ahead of an available kong', async () => {
+  const bot = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 2,
+    canKongAfterClaim: () => true,
+    tilesNeeded: () => ({ winner: true }),
+    getTileFaces: () => [0, 0, 0, 0],
+    lockClaim: () => assert.fail('a winning draw should not be converted into a kong'),
+  });
+  assert.equal(await bot.checkKong(0), false);
+});
+
+test('committed melds show a seat and action even with sound disabled', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const status = new Element();
+  const ui = Object.assign(Object.create(ClientUIMaster.prototype), {
+    gameBoard: { querySelector: () => status },
+  });
+  ui.announceTableAction('chow', 2);
+  assert.equal(status.textContent, '電腦 2 · 吃牌');
+  t.mock.timers.tick(1000);
+  ui.announceTableAction('added-kong', 1);
+  assert.equal(status.textContent, '電腦 1 · 補槓');
+  t.mock.timers.tick(800);
+  assert.equal(status.textContent, '電腦 1 · 補槓');
+  t.mock.timers.tick(1000);
+  assert.equal(status.textContent, '');
+});
+
+test('watch mode shows each confirmed meld beside the acting seat', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previousMode = config.BOT_PLAY;
+  config.BOT_PLAY = true;
+  t.after(() => { config.BOT_PLAY = previousMode; });
+  const announcements = [];
+  const status = new Element();
+  const ui = Object.assign(Object.create(ClientUIMaster.prototype), {
+    gameBoard: { querySelector: () => status },
+    renderClaimAnnouncement: (seat, label) => announcements.push([seat, label]),
+  });
+  ui.announceTableAction('chow', 0);
+  ui.announceTableAction('pung', 1);
+  ui.announceTableAction('exposed-kong', 2);
+  ui.announceTableAction('concealed-kong', 3);
+  ui.announceTableAction('added-kong', 0);
+  ui.announceTableAction('ready', 2);
+  assert.deepEqual(announcements, [[0, '吃牌'], [1, '碰牌'], [2, '明槓'], [3, '暗槓'], [0, '補槓'], [2, '聽牌']]);
+});
+
+test('the original player seat records its actual automatic discard only in watch mode', t => {
+  const previousMode = config.BOT_PLAY;
+  t.after(() => { config.BOT_PLAY = previousMode; });
+  const faces = [0, 1, 2, 5, 7];
+  const rack = faces.map(face => new Element(face));
+  const events = [];
+  const seat = Object.assign(Object.create(BotPlayer.prototype), {
+    id: 0,
+    locked: [[9, 9, 9], [10, 10, 10], [11, 11, 11], [28, 28, 28, 28]],
+    game: { recordBotDiscardDecision: (id, details) => events.push({ id, ...details }) },
+    tracker: { get: () => 2 },
+    personality: { deadTile: () => 0 },
+    getTileFaces: () => faces,
+    getAvailableTiles: () => rack,
+    getSingleTileFromHand: face => rack.find(tile => tile.getTileFace() === face),
+    canDiscardTile: () => true,
+  });
+  config.BOT_PLAY = false;
+  let suggestions;
+  seat.determineDiscardCarefully(20, value => { suggestions = value; }, true);
+  assert.equal(events.length, 0);
+  config.BOT_PLAY = true;
+  let choice;
+  seat.determineDiscardCarefully(20, value => { choice = value; }, true);
+  assert.equal(choice.getTileFace(), suggestions[0].getTileFace());
+  assert.equal(events[0].id, 0);
+  assert.equal(events[0].face, choice.getTileFace());
+  assert.equal(events[0].candidates.length, faces.length);
+  assert.ok(events[0].candidates.every(candidate => Number.isInteger(candidate.waitCopies)));
+  assert.equal(seat.declaredReady, true);
+  assert.ok(seat.declaredWaitFaces.length > 0);
+  config.BOT_PLAY = false;
+  const opponent = Object.assign(Object.create(BotPlayer.prototype), seat, {
+    id: 1, declaredReady: false, declaredWaitFaces: null,
+  });
+  opponent.determineDiscardCarefully(20, value => { choice = value; }, false);
+  assert.equal(opponent.declaredReady, true);
+  assert.ok(opponent.declaredWaitFaces.length > 0);
+  assert.equal(events.at(-1).id, 1);
 });

@@ -18,6 +18,26 @@ function screen({ roundId = 'round-1', frameIndex = 0, seats = [], state = {}, .
       ...seats.find(item => item.position === position) })), ...state, ...rest };
 }
 
+test('same-frame discard events preserve their own marks and suit lines', () => {
+  const writer = createPracticeReplayWriter();
+  const initial = writer.capture(screen({ state: { visibleRiverFaces: [] } }), [], null, at);
+  const activity = ['1p', '5s'].map((tile, index) => ({
+    id: 'discard/' + index, kind: 'discard', position: 'bottom', tiles: [tile],
+  }));
+  const events = activity.map((item, index) => ({ id: index + 1, type: 'discard', activityId: item.id }));
+  const update = writer.capture(screen({ frameIndex: 1, seats: [{ position: 'bottom', activity }],
+    state: { visibleRiverFaces: ['1p', '5s'] } }), events, null, at);
+  const snapshots = events.map(event => {
+    const reader = createPracticeReplayReader(sessionId, event.id);
+    return [...initial.rows, ...update.rows].map(row => reader.push(row)).find(Boolean);
+  });
+  assert.deepEqual(snapshots[0].analysis.table.bottom.activity, activity.slice(0, 1));
+  assert.equal(snapshots[0].analysis.table.bottom.marks['5s'], undefined);
+  assert.equal(snapshots[1].analysis.table.bottom.marks['5s'].black, true);
+  assert.ok(snapshots[0].analysis.hands.at(-1).lines.some(line => line.includes('5s')));
+  assert.ok(!snapshots[1].analysis.hands.at(-1).lines.some(line => line.includes('5s')));
+});
+
 test('all actual Windows baseline discards can be restored at their own event with no fabricated fast actions', async () => {
   const fixture = JSON.parse(await readFile(new URL('../fixtures/phase3/windows-event-baseline.json', import.meta.url)));
   for (const rounds of [fixture.normal, fixture.fast]) {
@@ -115,6 +135,34 @@ test('a matched resume continues the observed own turn count and an unmatched on
     { startObserved: false, ownTurns: 1 });
 });
 
+test('resume waits for a complete river and accepts a short confirmed continuation', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'practice-resume-delayed-river-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = { handle: 91, processId: 37 };
+  const make = () => createPracticeResume(join(root, 'capture', 'monitor.ndjson'));
+  const before = make();
+  await before.select(target, false);
+  const initial = screen({
+    runId: 'first', geometryVersion: 'geometry', board: [0, 0, 800, 800], remainingTiles: 32,
+    visibleRiverFaces: ['2p', '3p', '4p', '5p'],
+    events: [{ id: 15, type: 'discard', label: '上家捨牌 5筒' }],
+    seats: ['bottom', 'left', 'top', 'right'].map(position => ({
+      position, melds: [], hand: position === 'bottom' ? ['1s', '2s', '3s', '4m', '5m', '6m'] : null,
+    })),
+  });
+  const original = before.project(initial);
+  await before.save(initial, original);
+  const resumed = make();
+  await resumed.select(target, false);
+  const partial = { ...initial, runId: 'second', visibleRiverFaces: null, events: [] };
+  const waiting = resumed.project(partial);
+  assert.notEqual(waiting.sessionId, original.sessionId);
+  await resumed.save(partial, waiting);
+  const result = resumed.project({ ...partial, visibleRiverFaces: [...initial.visibleRiverFaces, '6p'], remainingTiles: 31 });
+  assert.equal(result.sessionId, original.sessionId);
+  assert.equal(result.events.at(-1).label, '上家捨牌 5筒');
+});
+
 test('public counts and seat activity project from replay events without counting a claimed discard twice', () => {
   const projection = createPracticePublicTileProjection();
   projection.push({ type: 'replay-state', id: 1, previousId: null, state: { visibleRiverFaces: ['6p'] },
@@ -130,5 +178,7 @@ test('public counts and seat activity project from replay events without countin
     seats: { bottom: { fields: { melds: [call.tiles, concealed.tiles] }, append: [concealed] } } });
   assert.deepEqual(projection.snapshot().publicTileCounts, [['6p', 3]]);
   projection.push({ type: 'replay-state', id: 4, previousId: null, state: { visibleRiverFaces: [] }, seats: {} });
-  assert.deepEqual(projection.snapshot(), { publicTileCounts: [], seats: [] });
+  assert.deepEqual(projection.snapshot(), {
+    publicTileCounts: [], seats: [], claimAdvice: null, decision: null, lastPreviewDecision: null,
+  });
 });

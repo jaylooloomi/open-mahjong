@@ -10,6 +10,177 @@ const suitRows = { s: 0, m: 1, p: 2 };
 const ranksByDiscard = ['1', '12', '123', '12347', '23578', '36789', '789', '89', '9'];
 const pressureRanks = ['', '1', '12', '123', '2378', '789', '89', '9', ''];
 
+export function publicEdgeMarks(counts) {
+  const marked = new Set();
+  for (const suit of Object.keys(suits)) {
+    for (const [outer, adjacent, inner] of [[1, 2, 3], [9, 8, 7]]) {
+      if ((counts.get(inner + suit) === 3 || counts.get(adjacent + suit) === 3)
+          && counts.get(outer + suit) > 0) marked.add(outer + suit);
+      if (counts.get(inner + suit) === 3 && counts.get(adjacent + suit) > 0)
+        marked.add(adjacent + suit);
+    }
+  }
+
+  return marked;
+}
+
+export function remainingSuitLines(tiles) {
+  const available = new Set(tiles);
+  return Object.keys(suits).flatMap(suit =>
+    ['147', '258', '369'].map(ranks =>
+      [...ranks].map(rank => rank + suit).filter(tile => available.has(tile)))
+      .filter(line => line.length).sort((left, right) => left[0].localeCompare(right[0]))
+  );
+}
+
+export const practiceOverlayDefaultPositions = Object.freeze({
+  left: Object.freeze([0.14979735494880547, 0.233122]),
+  top: Object.freeze([0.3839285714285714, 0.17363481228668942]),
+  right: Object.freeze([0.617454138225256, 0.233122]),
+  bottom: Object.freeze([0.3839285714285714, 0.28775510204081634]),
+});
+
+export const practiceOverlayWidth = 182 / 784;
+export const practiceOverlayHeight = 88 / 784;
+
+export function fitPracticeOverlayPosition(x, y) {
+  const width = practiceOverlayWidth;
+  const height = practiceOverlayHeight;
+  const left = Math.max(.11, Math.min(.89 - width, x));
+  let top = Math.max(.11, Math.min(.89 - height, y));
+  const aboveRiver = .40 - height;
+  if (top > aboveRiver && top < .72) {
+    top = top - aboveRiver <= .72 - top ? aboveRiver : .72;
+  }
+  return [left, top];
+}
+
+export function findFreePracticeOverlayPosition(x, y, occupied) {
+  const [left, top] = fitPracticeOverlayPosition(x, y);
+  const width = practiceOverlayWidth;
+  const height = practiceOverlayHeight;
+  const xs = [left, .11, .89 - width, ...occupied.flatMap(([otherX]) => [otherX - width, otherX + width])];
+  const ys = [top, .11, .40 - height, .72, .89 - height,
+    ...occupied.flatMap(([, otherY]) => [otherY - height, otherY + height])];
+  let best;
+  let distance = Infinity;
+  for (const candidateX of xs) {
+    for (const candidateY of ys) {
+      const [nextX, nextY] = fitPracticeOverlayPosition(candidateX, candidateY);
+      if (occupied.some(([otherX, otherY]) =>
+        Math.abs(nextX - otherX) < width - 1e-9 && Math.abs(nextY - otherY) < height - 1e-9)) continue;
+      const nextDistance = (nextX - left) ** 2 + (nextY - top) ** 2;
+      if (nextDistance >= distance) continue;
+      best = [nextX, nextY];
+      distance = nextDistance;
+    }
+  }
+  return best;
+}
+
+export function practiceSuitLineSummaries(model) {
+  const seats = model.seats ?? [];
+  const byPosition = new Map(seats.map(seat => [seat.position, seat]));
+  const counts = Array.isArray(model.publicTileCounts) ? new Map(model.publicTileCounts)
+    : publicTileCounts(model.visibleRiverFaces, seats);
+  const publicTiles = publicThreeTiles(model.visibleRiverFaces, seats, counts);
+  const edge = publicEdgeMarks(counts);
+  const ownKongs = new Set((byPosition.get('bottom')?.activity ?? []).filter(entry =>
+    entry.kind === 'kong' && entry.kongKind === 'concealed' && entry.tiles?.length === 4 &&
+    entry.tiles[0] && entry.tiles.every(tile => tile === entry.tiles[0])).map(entry => entry.tiles[0]));
+  const downstream = downstreamSeat(model.turnDirection);
+  const upstream = downstream === 'right' ? 'left' : 'right';
+  return [[downstream, '下家'], ['top', '對家'], [upstream, '上家'], ['bottom', '自己']]
+    .map(([position, name]) => {
+      const entries = byPosition.get(position)?.activity ?? [];
+      const confirmed = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => entry.tiles ?? []));
+      const previous = model.roundId === 'round-1' ? model.previousDiscards?.[position] ?? [] : [];
+      const thrown = new Set([...confirmed, ...previous.filter(entry => entry.kind === 'discard').flatMap(entry => entry.tiles ?? [])]);
+      const passed = new Set(entries.filter(entry => entry.kind === 'pass').flatMap(entry => entry.tiles ?? []));
+      const sandwich = sandwichInference(confirmed, publicTiles);
+      const projected = discardInference(thrown);
+      const passLine = passLineInference(confirmed, passed, [...sandwich, ...edge], publicTiles);
+      const excluded = new Set([...projected, ...passed, ...publicTiles, ...sandwich, ...edge, ...passLine, ...ownKongs]);
+      const available = Object.keys(suits).flatMap(suit => [...'123456789'].map(rank => rank + suit))
+        .filter(tile => !excluded.has(tile));
+      return { position, name, lines: remainingSuitLines(available) };
+    });
+}
+
+export function practiceTileMarks(model) {
+  const tableSeats = model.seats ?? [];
+  const bySeat = new Map(tableSeats.map(seat => [seat.position, seat]));
+  const downstream = downstreamSeat(model.turnDirection);
+  const upstream = downstream === 'right' ? 'left' : 'right';
+  const visibleCounts = Array.isArray(model.publicTileCounts)
+    ? new Map(model.publicTileCounts) : publicTileCounts(model.visibleRiverFaces, tableSeats);
+  const publicHonors = new Map();
+  const sharedMarks = new Set();
+  const exposedHonors = new Set();
+  const publicTiles = publicThreeTiles(model.visibleRiverFaces, tableSeats, visibleCounts);
+  const exactlyThree = new Set([...publicTiles].filter(tile => visibleCounts.get(tile) === 3));
+  const exhausted = new Set([...visibleCounts].filter(([, count]) => count === 4).map(([tile]) => tile));
+  for (const position of [downstream, 'top', upstream, 'bottom']) {
+    for (const entry of array(bySeat.get(position)?.activity)) {
+      const tile = entry?.tiles?.[0];
+      if (!['E', 'S', 'W', 'N', 'C', 'F', 'P'].includes(tile)) continue;
+      if (entry.kind === 'discard') {
+        publicHonors.set(tile, (publicHonors.get(tile) ?? 0) + 1);
+      }
+    if (entry.kind === 'peng' && entry.tiles.length === 3 && entry.tiles.every(face => face === tile)) exposedHonors.add(tile);
+    }
+  }
+  for (const [tile, count] of publicHonors) if (count >= 2) sharedMarks.add(tile);
+  const publicEdge = Array.isArray(model.publicTileCounts) ? publicEdgeMarks(visibleCounts) : new Set();
+  const ownConcealedKongs = new Set(array(bySeat.get('bottom')?.activity).filter(entry =>
+    entry.kind === 'kong' && entry.kongKind === 'concealed' && entry.tiles?.length === 4 &&
+    entry.tiles[0] && entry.tiles.every(tile => tile === entry.tiles[0])).map(entry => entry.tiles[0]));
+  const allTiles = [...Object.keys(suits).flatMap(suit => [...'123456789'].map(rank => rank + suit)), 'E', 'S', 'W', 'N', 'C', 'F', 'P'];
+  return Object.fromEntries([downstream, 'top', upstream, 'bottom'].map(position => {
+    const entries = array(bySeat.get(position ?? 'bottom')?.activity)
+      .filter(entry => entry && ['discard', 'chi', 'peng', 'kong', 'pass'].includes(entry.kind));
+    const previous = model.roundId === 'round-1' ? array(model.previousDiscards?.[position ?? 'bottom']) : [];
+    const ordered = [...previous, ...entries];
+    const thrown = new Set(ordered.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
+    const passed = new Set(entries.filter(entry => entry.kind === 'pass').flatMap(entry => array(entry.tiles)));
+    const eaten = new Set(entries.filter(entry => entry.kind === 'chi').flatMap(entry => array(entry.tiles)));
+    const confirmedDiscards = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
+    const sandwiched = sandwichInference(confirmedDiscards, publicTiles);
+    const passedLine = passLineInference(confirmedDiscards, passed, [...sandwiched, ...publicEdge], publicTiles);
+    const pressured = new Set();
+    const marked = discardInference(thrown, sharedMarks, pressured);
+    return [position, Object.fromEntries(allTiles.map(tile => {
+      const discarded = thrown.has(tile);
+      const pressure = pressured.has(tile);
+      const exposed = exposedHonors.has(tile);
+      const sharedDiscard = sharedMarks.has(tile);
+      const sandwich = sandwiched.has(tile);
+      const edge = publicEdge.has(tile);
+      const ownKong = ownConcealedKongs.has(tile);
+      const allVisible = exhausted.has(tile) || ownKong;
+      const countMark = ownKong ? '4' : discarded ? null : allVisible ? '4' : exactlyThree.has(tile) ? '3' : null;
+      const darkened = discarded || pressure || sandwich || edge || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
+      const inferred = (marked.has(tile) || passedLine.has(tile)) && !darkened;
+      const crossed = passed.has(tile);
+      const highlighted = eaten.has(tile);
+      return [tile, { discarded, pressure, exposed, sharedDiscard, sandwich, edge, ownKong, allVisible, countMark, darkened, inferred, crossed, highlighted, passedLine: passedLine.has(tile) }];
+    }))];
+  }));
+}
+
+export function highestOpponentLineEstimate(tile, opponentLines) {
+  if (!tile) return null;
+  const estimates = opponentLines.filter(lines => lines.some(line => line.includes(tile)))
+    .map(lines => Math.round(100 / lines.length));
+  return Math.max(0, ...estimates);
+}
+
+export const suspectedTenpaiLabel = '疑似听牌';
+
+export function showsSuspectedTenpai(lines) {
+  return lines.length > 0 && 100 / lines.length >= 25;
+}
+
 export function discardInference(thrown, sharedMarks = [], pressured = new Set()) {
   const marked = new Set([...thrown, ...sharedMarks]);
   for (const tile of thrown) {
@@ -80,17 +251,18 @@ export function sandwichInference(discards, publicTiles = new Set()) {
   return marked;
 }
 
-export function passLineInference(discards, passed, otherBlackTiles = []) {
+export function passLineInference(discards, passed, otherBlackTiles = [], publicEndpoints = []) {
   const marked = new Set();
   const pressed = new Set();
   discardInference(discards, [], pressed);
-  const excluded = new Set([...discards, ...pressed, ...otherBlackTiles, ...passed]);
-  const endpoints = [...discards].filter(tile => /^[1-9][mps]$/u.test(tile));
+  const blackTiles = new Set([...discards, ...pressed, ...otherBlackTiles, ...publicEndpoints]);
+  const excluded = new Set([...blackTiles, ...passed]);
+  const endpoints = [...new Set([...discards, ...publicEndpoints])].filter(tile => /^[1-9][mps]$/u.test(tile));
   for (const tile of passed) {
     if (!/^[1-9][mps]$/u.test(tile)) continue;
     const rank = Number(tile[0]);
     for (const endpoint of endpoints) {
-      if (endpoint[1] !== tile[1]) continue;
+      if (endpoint[1] !== tile[1] || !discards.has(endpoint) && blackTiles.has(tile)) continue;
       const edge = Number(endpoint[0]);
       const low = Math.min(rank, edge);
       const high = Math.max(rank, edge);
@@ -322,9 +494,9 @@ export function mountBoardDisplay(root, {
           <div class="display-preview-empty">等待牌桌畫面</div>
           <div class="display-annotations" aria-hidden="true"></div>
         </section>
-        <section class="display-panel display-our-waits" aria-label="出牌後的聽張">
-          <div class="display-heading"><h2>出牌後的聽張</h2><small data-board-own-waits></small></div>
-          <div class="display-pills" data-board-own-tiles></div>
+        <section class="display-panel display-our-waits" aria-label="四家手牌分析">
+          <div class="display-heading"><h2>四家手牌分析</h2></div>
+          <div data-board-suit-lines style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem"></div>
         </section>
         <section class="display-panel display-stream">
           <div class="display-heading"><h2>即時事件流</h2><small>最新在上</small></div>
@@ -422,15 +594,17 @@ export function mountBoardDisplay(root, {
         content.textContent = '這筆事件沒有可回放的快照。';
         return;
       }
-      const { event, state, seats, decision, historical, recomputed } = snapshot;
-      const heading = node('h4', [timestamp(event.timeMs), event.label].filter(Boolean).join(' · '));
+      const { event, state, seats, decision, historical, recomputed, analysis, ownHand } = snapshot;
+      const eventLabel = event.label?.replaceAll('本人', '自己').replace(/^(輪到)?我/u, (_, prefix = '') => prefix + '自己');
+      const heading = node('h4', [timestamp(event.timeMs), eventLabel].filter(Boolean).join(' · '));
       const cards = node('div', undefined, 'display-replay-seats');
+      const markerCards = node('div', undefined, 'display-replay-seats');
       for (const position of ['right', 'top', 'left', 'bottom']) {
         const seat = seats.find(item => item.position === position);
         const card = node('section');
-        card.append(node('h4', position === 'bottom' ? '本人' : seatHeading(position, state.turnDirection)));
+        card.append(node('h4', position === 'bottom' ? '自己' : seatHeading(position, state.turnDirection)));
         const hand = seat?.hand;
-        if (position === 'bottom' || Array.isArray(hand)) {
+        if (position !== 'bottom' && Array.isArray(hand) || position === 'bottom' && !ownHand) {
           const tiles = node('div', undefined, 'display-replay-hand');
           if (hand?.length) tiles.append(...hand.map(tile => {
             const icon = tileIcon(tile);
@@ -445,6 +619,43 @@ export function mountBoardDisplay(root, {
           card.append(node('div', kind + ' ' + array(action.tiles).map(tileLabel).join('、')));
         }
         if (!seat?.activity?.length) card.append(node('div', '無已確認動作'));
+        const marks = analysis?.table?.[position]?.marks;
+        if (marks) {
+          const markerCard = node('section');
+          markerCard.append(node('h4', position === 'bottom' ? '自己' : seatHeading(position, state.turnDirection)));
+          for (const action of array(seat?.activity)) {
+            const kind = activityKinds.get(action.kind)?.[0] ?? '動作';
+            markerCard.append(node('div', kind + ' ' + array(action.tiles).map(tileLabel).join('、')));
+          }
+          for (const [label, tiles] of [
+            ['萬', [...'123456789'].map(rank => rank + 'm')],
+            ['筒', [...'123456789'].map(rank => rank + 'p')],
+            ['條', [...'123456789'].map(rank => rank + 's')],
+            ['三元', ['C', 'F', 'P']],
+            ['四風', ['E', 'S', 'W', 'N']],
+          ]) {
+            markerCard.append(node('strong', label));
+            const row = node('div', undefined, 'display-replay-hand');
+            for (const tile of tiles) {
+              const mark = marks[tile] ?? {};
+              const cell = node('span', undefined, 'display-inference-group display-replay-inference-tile');
+              cell.toggleAttribute('data-inference-marked', Boolean(mark.black));
+              cell.toggleAttribute('data-inference-eaten', Boolean(mark.eaten));
+              cell.toggleAttribute('data-inference-passed', mark.cross === 'red');
+              cell.toggleAttribute('data-inference-estimated', mark.cross === 'gray');
+              if (mark.count) cell.dataset.inferenceCount = mark.count;
+              const marker = mark.black ? mark.count ? '公開' + mark.count + '張' : '黑底'
+                : mark.cross === 'red' ? '紅叉' : mark.cross === 'gray' ? '灰叉' : mark.eaten ? '吃牌' : '';
+              cell.title = [tileLabel(tile), marker].filter(Boolean).join(' · ');
+              cell.setAttribute('role', 'img');
+              cell.setAttribute('aria-label', cell.title);
+              cell.append(tileIcon(tile));
+              row.append(cell);
+            }
+            markerCard.append(row);
+          }
+          markerCards.append(markerCard);
+        }
         cards.append(card);
       }
       const restored = recommendations(decision, array(decision?.candidates), 'overall');
@@ -454,6 +665,7 @@ export function mountBoardDisplay(root, {
       const callLabels = { chi: '吃', peng: '碰', kong: '槓', pass: '過', hu: '胡牌', 'self-draw': '自摸' };
       const replayAdvice = node('div', undefined, 'display-replay-advice');
       replayAdvice.append(
+        node('h4', '當時建議與重算'),
         node('div', (historical ? '當時出牌參考' : '當時出牌建議') + ' · ' + (distinctTiles(restored).join('、') || '未知')),
         node('div', '當時進牌建議 · ' + (claim?.recommendedVariant || callLabels[claim?.recommended] || '未知')),
         node('div', '重算出牌 · ' + (distinctTiles(rerunFaces).join('、') || '未知')),
@@ -470,8 +682,49 @@ export function mountBoardDisplay(root, {
       }
       const options = array(snapshot.observedOptions).filter(option => option.state === 'enabled' && option.label);
       if (options.length) candidateList.append(node('div', '畫面選項 · ' + options.map(option => option.label).join('、')));
-      if (candidates.length || options.length) replayAdvice.append(candidateList);
-      content.replaceChildren(heading, replayAdvice, cards);
+      if (!candidates.length && !options.length) candidateList.append(node('div', '這筆事件沒有記錄候選或可選動作。'));
+      replayAdvice.append(candidateList);
+      const ownCard = node('section', undefined, 'display-replay-advice');
+      if (ownHand) {
+        ownCard.append(node('h4', '自己牌況'));
+        const addRack = (label, tiles, empty) => {
+          const row = node('div', undefined, 'display-replay-hand');
+          row.append(node('strong', label));
+          if (tiles?.length) row.append(...tiles.map(tile => {
+            const icon = tileIcon(tile);
+            icon.removeAttribute('aria-hidden');
+            return icon;
+          }));
+          else row.append(node('span', empty));
+          ownCard.append(row);
+        };
+        addRack('手牌', ownHand.concealed, '手牌未知');
+        const kongs = ownHand.concealedKongs ?? [];
+        for (const group of ownHand.melds ?? []) {
+          const concealed = group?.length === 4 && kongs.some(kong => group.every((tile, index) => tile === kong[index]));
+          if (!concealed) addRack('副露', group, '牌面未知');
+        }
+        for (const group of kongs) addRack('暗槓', group, '牌面未知');
+        if (!ownHand.melds?.length && !kongs.length) {
+          ownCard.append(node('div', ownHand.melds === null ? '副露狀態未知' : '無副露或暗槓'));
+        }
+      }
+      const original = [heading, replayAdvice, ...(ownHand ? [ownCard] : []), node('h4', '當時手牌與動作'), cards];
+      if (analysis) {
+        const hands = node('div', undefined, 'display-replay-seats');
+        for (const { name, lines, estimate, suspectedTenpai } of analysis.hands) {
+          const section = node('section');
+          section.append(node('h4', [name === '本人' || name === '我' ? '自己' : name,
+            suspectedTenpai && suspectedTenpaiLabel].filter(Boolean).join(' · ')),
+            node('div', '剩 ' + lines.length + ' 路' + (estimate === null ? '' : ' · 每路 ' + estimate + '%')));
+          for (const line of lines) section.append(node('div', line.map(tileLabel).join('、')));
+          hands.append(section);
+        }
+        content.replaceChildren(...original, node('h4', '四家分析'), markerCards,
+          node('h4', '四家手牌分析'), hands);
+      } else {
+        content.replaceChildren(...original);
+      }
     } catch {
       if (!request.signal.aborted) content.textContent = '無法讀取事件快照。';
     }
@@ -521,8 +774,9 @@ export function mountBoardDisplay(root, {
   const seatList = query('.display-seats');
   const events = query('.display-events');
   const pills = query('.display-decision .display-pills');
-  const ownWaitTitle = query('[data-board-own-waits]');
-  const ownWaitTiles = query('[data-board-own-tiles]');
+  const suitLineSummary = query('[data-board-suit-lines]');
+  let suitLineSummaryKey;
+  let opponentLines = [];
   const recommendedTiles = query('.display-recommended-tiles');
   const lastAdvice = query('[data-board-last-advice]');
   const analysisState = query('[data-board-analysis-state]');
@@ -544,7 +798,6 @@ export function mountBoardDisplay(root, {
   let claimTile;
   let claimOptionsKey;
   let comparisonKey;
-  let ownWaitsKey;
   let candidatesById = new Map();
   let selectedCandidate;
   let inspecting = null;
@@ -622,8 +875,11 @@ export function mountBoardDisplay(root, {
     const evidence = state?.boardEvidence;
     const count = coverage => Number.isSafeInteger(coverage?.read) && Number.isSafeInteger(coverage?.seen)
       ? (coverage.partial ? '已辨識 ' + coverage.read + ' 張' : coverage.read + '/' + coverage.seen + ' 張') : unknown;
-    const rivers = array(evidence?.rivers).filter(river => seats.has(river?.position)).map(({ position, coverage }) =>
-      seatHeading(position, turnDirection) + ' ' + count(coverage));
+    const rivers = array(evidence?.rivers).flatMap(river => {
+      if (!seats.has(river?.position)) return [];
+      const label = count(river.coverage);
+      return label === unknown ? [] : [seatHeading(river.position, turnDirection) + ' ' + label];
+    });
     const result = state?.lastResult;
     const outcome = { draw: '流局', win: '胡牌' }[result?.outcome];
     const activeSeat = state?.activeSeat ?? state?.turn?.activeSeat;
@@ -634,7 +890,7 @@ export function mountBoardDisplay(root, {
       Number.isSafeInteger(countdown) ? '畫面倒數 ' + countdown + ' 秒' : null,
       Number.isSafeInteger(evidence?.remainingTiles) ? '牌牆剩餘 ' + evidence.remainingTiles + ' 張' : null,
       evidence?.hand ? '手牌辨識 ' + count(evidence.hand) : null,
-      rivers.some(label => !label.endsWith(unknown)) ? '牌河 ' + rivers.join('／') : null,
+      rivers.length ? '牌河 ' + rivers.join('／') : null,
       outcome ? '最近結算 ' + outcome + (Number.isFinite(result.netDelta) ? ' · 本人 ' + result.netDelta : '') : null,
       overlay?.visible && Number.isSafeInteger(overlay.markers) ? '原視窗標註 ' + overlay.markers + ' 個' : null,
     ].filter(Boolean);
@@ -785,7 +1041,7 @@ export function mountBoardDisplay(root, {
     while (annotations.childElementCount > labels.length) annotations.lastElementChild.remove();
   }
 
-  function showDecision(model, decision, candidates, displayed, saved) {
+  function showDecision(model, decision, candidates, displayed) {
     const selected = displayed[0];
     const remaining = model.remainingMs;
     if (readOnly) setText(query('[data-board-deadline]'), Number.isFinite(remaining)
@@ -799,8 +1055,8 @@ export function mountBoardDisplay(root, {
       return tileLabel(candidate.tile) + ' → ' + waits.map(item => tileLabel(item.tile)).join('、') +
         '（最多 ' + candidate.offense.ukeire + ' 張，風險' + riskLabel(candidate.dealInRisk) + '）';
     }))].join('　');
-    const stateLabel = !readOnly ? adviceStates.get(model.adviceState) : null;
-    const slots = saved ? stateLabel : selected ? '牌位 ' + displayed.map(item => slotLabel(item.slotId)).join(' · ')
+    const stateLabel = !readOnly && model.adviceState !== 'expired' ? adviceStates.get(model.adviceState) : null;
+    const slots = !readOnly && selected ? '' : selected ? '牌位 ' + displayed.map(item => slotLabel(item.slotId)).join(' · ')
       : stateLabel ?? (decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料');
     const heldReasons = candidates.length && candidates.every(candidate => candidate.legal !== 'valid')
       ? [...new Set(candidates.map(reasons).filter(Boolean))] : [];
@@ -813,21 +1069,29 @@ export function mountBoardDisplay(root, {
     });
     const action = model.action;
     if (action) tags.unshift((nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status));
-    const nextDecisionKey = JSON.stringify([names, tied, saved, slots, reason, tags, waitsLabel]);
+    const estimates = faces.map(tile => highestOpponentLineEstimate(tile, opponentLines));
+    const nextDecisionKey = JSON.stringify([names, tied, slots, reason, tags, waitsLabel, estimates]);
     if (nextDecisionKey !== decisionKey) {
       decisionKey = nextDecisionKey;
-      recommendedTiles.replaceChildren(...(!readOnly && selected ? faces.map(tile => {
+      recommendedTiles.replaceChildren(...(!readOnly && selected ? faces.map((tile, index) => {
+        const item = node('div', undefined, 'display-recommended-item');
         const card = node('span', undefined, 'display-tile');
         card.setAttribute('role', 'img');
         card.setAttribute('aria-label', tileLabel(tile));
         card.append(tileIcon(tile));
-        return card;
+        item.append(card);
+        const estimate = estimates[index];
+        if (estimate !== null) {
+          const risk = node('span', '槍 ' + estimate + '%', 'display-recommended-risk');
+          risk.setAttribute('aria-label', tileLabel(tile) + '放槍估計 ' + estimate + '%');
+          item.append(risk);
+        }
+        return item;
       }) : names.map(name => node('span', name, 'display-tile'))));
       query('.display-hero').toggleAttribute('data-tied', tied);
       const choice = query('.display-choice');
-      choice.textContent = saved ? (selected.legal === 'unknown' ? '參考建議 · 可出牌待確認' : '本巡最後建議')
-        : tied ? '並列推薦' : selected ? (readOnly ? '打 ' + names[0] : '建議打出') : unknown;
-      if (waitsLabel) {
+      choice.textContent = readOnly ? (tied ? '並列推薦' : selected ? '打 ' + names[0] : unknown) : '';
+      if (readOnly && waitsLabel) {
         const badge = node('span', '聽', 'display-pill display-listening-label');
         choice.prepend(badge);
       }
@@ -839,31 +1103,50 @@ export function mountBoardDisplay(root, {
       lastAdvice.hidden = true;
     }
 
-    setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates)
-      ? (saved ? '本巡最後候選 · ' : '') + candidates.length + ' 個' : unknown);
     const recommendedIds = new Set(displayed.map(candidate => candidate.slotId));
     const orderedCandidates = [...displayed, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
     const entries = orderedCandidates.map(candidate => ({ id: candidate.slotId, tile: tileLabel(candidate.tile),
       recommended: recommendedIds.has(candidate.slotId), metrics: [numberLabel(candidate.offense?.shanten),
         numberLabel(candidate.offense?.ukeire), riskLabel(candidate.dealInRisk), impactLabel(candidate.nextSeatImpact)],
       detail: reasons(candidate) || unknown }));
-    const nextComparisonKey = JSON.stringify(entries);
+    const groups = new Map();
+    for (const entry of entries) {
+      const key = JSON.stringify([entry.tile, entry.metrics, entry.detail, entry.tile === unknown ? entry.id : null]);
+      const group = groups.get(key);
+      if (group) {
+        group.ids.push(entry.id);
+        group.recommended ||= entry.recommended;
+      } else groups.set(key, { ...entry, ids: [entry.id] });
+    }
+    setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates)
+      ? groups.size + ' 列' : unknown);
+    const claimActions = array(model.claimAdvice?.available).map(action => ({ chi: '吃', peng: '碰', kong: '槓' })[action]).filter(Boolean);
+    const waitingMessage = model.adviceState !== 'waiting-action' ? '候選牌位未知'
+      : model.claimAdvice?.selectingSequence ? '等待選擇吃牌組合'
+        : claimActions.length ? '等待選擇' + claimActions.join('、') + '或過'
+          : '等待完成目前的牌桌動作';
+    const nextComparisonKey = JSON.stringify([waitingMessage, ...groups.values()]);
     if (nextComparisonKey === comparisonKey) return;
     comparisonKey = nextComparisonKey;
     hovering = null;
-    const rows = entries.flatMap(({ id, tile, recommended, metrics, detail }) => {
+    const rows = [...groups.values()].flatMap(({ id, ids, tile, recommended, metrics, detail }) => {
       const row = node('tr');
       if (id != null) row.dataset.slotId = String(id);
       row.dataset.recommended = String(recommended);
       const heading = node('th');
       heading.scope = 'row';
-      const inspect = node('button', undefined, 'display-inspect-slot');
-      inspect.type = 'button';
-      inspect.append(node('span', tile + ' '), node('small', slotLabel(id)));
-      inspect.addEventListener('click', () => { inspecting = id; showOwnWaits(); });
-      row.addEventListener('pointerenter', () => { hovering = id; showOwnWaits(); });
-      row.addEventListener('pointerleave', () => { hovering = null; showOwnWaits(); });
-      heading.append(inspect);
+      heading.append(node('span', tile + ' '));
+      for (const slot of ids) {
+        const inspect = node('button', undefined, 'display-inspect-slot');
+        inspect.type = 'button';
+        inspect.append(node('small', slotLabel(slot)));
+        inspect.setAttribute('aria-label', tile + ' ' + slotLabel(slot));
+        inspect.addEventListener('click', () => { inspecting = slot; showSelectedCandidateRisk(); });
+        inspect.addEventListener('pointerenter', () => { hovering = slot; showSelectedCandidateRisk(); });
+        heading.append(inspect);
+      }
+      row.addEventListener('pointerleave', () => { hovering = null; showSelectedCandidateRisk(); });
+
       row.append(heading, ...metrics.map(metric => node('td', metric)), node('td', detail, 'display-candidate-detail'));
       if (readOnly) return [row];
       const note = node('tr', undefined, 'display-candidate-note');
@@ -875,7 +1158,7 @@ export function mountBoardDisplay(root, {
       return [row, note];
     });
     if (!rows.length) {
-      const blank = node('td', '候選牌位未知');
+      const blank = node('td', waitingMessage);
       blank.colSpan = 6;
       const row = node('tr');
       row.append(blank);
@@ -884,18 +1167,8 @@ export function mountBoardDisplay(root, {
     comparison.replaceChildren(...rows);
   }
 
-  function showOwnWaits() {
+  function showSelectedCandidateRisk() {
     const candidate = candidatesById.get(inspecting ?? hovering) ?? selectedCandidate;
-    setText(ownWaitTitle, candidate ? '打 ' + tileLabel(candidate.tile) + ' ' + slotLabel(candidate.slotId) : '等待候選牌');
-    const waits = candidate?.waits;
-    const values = Array.isArray(waits) ? waits.map(({ tile, remaining }) =>
-      tileLabel(tile) + (Number.isSafeInteger(remaining) ? ' ×' + remaining : '')) : [];
-    if (!values.length) values.push(Array.isArray(waits) ? '尚未聽牌' : unknown);
-    const key = JSON.stringify(values);
-    if (key !== ownWaitsKey) {
-      ownWaitsKey = key;
-      ownWaitTiles.replaceChildren(...values.map(value => node('span', value, 'display-pill')));
-    }
     showCandidateRisk(candidate);
   }
 
@@ -907,7 +1180,7 @@ export function mountBoardDisplay(root, {
     const heading = readOnly ? card : node('header', undefined, 'display-seat-heading');
     const body = readOnly ? card : node('div', undefined, 'display-seat-data');
     heading.append(node('h3', name));
-    if (!handOnly && waits.status && (readOnly || !publicView || waits.groups.length)) {
+    if (!handOnly && waits.status && waits.status !== unknown && (readOnly || !publicView || waits.groups.length)) {
       heading.append(node('small', waits.status));
     }
     if (!publicView && readOnly) {
@@ -1043,24 +1316,7 @@ export function mountBoardDisplay(root, {
     cards.forEach((card, index) => {
       if (seatList.children[index] !== card) seatList.insertBefore(card, seatList.children[index] ?? null);
     });
-    const publicHonors = new Map();
-    const sharedMarks = new Set();
-    const exposedHonors = new Set();
-    const publicTiles = publicThreeTiles(model.visibleRiverFaces, tableSeats, visibleCounts);
-    const exactlyThree = new Set([...publicTiles].filter(tile => visibleCounts.get(tile) === 3));
-    const exhausted = new Set([...visibleCounts].filter(([, count]) => count === 4).map(([tile]) => tile));
-    for (const position of [downstream, 'top', upstream, 'bottom']) {
-      for (const entry of array(bySeat.get(position)?.activity)) {
-        const tile = entry?.tiles?.[0];
-        if (!['E', 'S', 'W', 'N', 'C', 'F', 'P'].includes(tile)) continue;
-        if (entry.kind === 'discard') {
-          publicHonors.set(tile, (publicHonors.get(tile) ?? 0) + 1);
-        }
-      if (entry.kind === 'peng' && entry.tiles.length === 3 && entry.tiles.every(face => face === tile)) exposedHonors.add(tile);
-      }
-    }
-    for (const [tile, count] of publicHonors) if (count >= 2) sharedMarks.add(tile);
-    const sharedKey = [...sharedMarks].sort();
+    const tileMarks = practiceTileMarks(model);
     for (const [position, activity] of seatActivities) {
       const entries = array(bySeat.get(position ?? 'bottom')?.activity)
         .filter(entry => entry && ['discard', 'chi', 'peng', 'kong', 'pass'].includes(entry.kind));
@@ -1068,30 +1324,14 @@ export function mountBoardDisplay(root, {
       const ordered = [...previous, ...entries];
       activity.discardRow.hidden = ordered.length === 0;
       showSeatActivity(activity, scope, ordered, activityScroll.get(position));
-      const thrown = new Set(ordered.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
-      const passed = new Set(entries.filter(entry => entry.kind === 'pass').flatMap(entry => array(entry.tiles)));
-      const eaten = new Set(entries.filter(entry => entry.kind === 'chi').flatMap(entry => array(entry.tiles)));
-      const confirmedDiscards = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
-      const sandwiched = sandwichInference(confirmedDiscards, publicTiles);
-      const passedLine = passLineInference(confirmedDiscards, passed, [...sandwiched, ...exhausted]);
-      const inferenceKey = JSON.stringify([[...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
+      const marks = tileMarks[position ?? 'bottom'];
+      const inferenceKey = JSON.stringify(marks);
       if (activity.inferenceKey === inferenceKey) continue;
       activity.inferenceKey = inferenceKey;
-      const pressured = new Set();
-      const marked = discardInference(thrown, sharedMarks, pressured);
       for (const cell of activity.cells.querySelectorAll('[data-inference-tile]')) {
         const tile = cell.dataset.inferenceTile;
-        const discarded = thrown.has(tile);
-        const pressure = pressured.has(tile);
-        const exposed = exposedHonors.has(tile);
-        const sharedDiscard = sharedMarks.has(tile);
-        const sandwich = sandwiched.has(tile);
-        const allVisible = exhausted.has(tile);
-        const countMark = discarded ? null : allVisible ? '4' : exactlyThree.has(tile) ? '3' : null;
-        const darkened = discarded || pressure || sandwich || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
-        const inferred = (marked.has(tile) || passedLine.has(tile)) && !darkened;
-        const crossed = passed.has(tile);
-        const highlighted = eaten.has(tile);
+        const { discarded, pressure, exposed, sharedDiscard, sandwich, edge, ownKong, allVisible,
+          countMark, darkened, inferred, crossed, highlighted, passedLine } = marks[tile] ?? {};
         cell.toggleAttribute('data-inference-eaten', highlighted);
         cell.toggleAttribute('data-inference-passed', crossed && !darkened);
         cell.toggleAttribute('data-inference-marked', darkened);
@@ -1099,13 +1339,35 @@ export function mountBoardDisplay(root, {
         if (countMark) cell.dataset.inferenceCount = countMark;
         else delete cell.dataset.inferenceCount;
         cell.setAttribute('aria-label', [tileLabel(tile), highlighted && '吃牌', crossed && '未吃',
-          inferred && (passedLine.has(tile) ? '未吃同路推估' : '斷牌推估'), !discarded && pressure && '上下壓推估',
-          !discarded && sandwich && '夾擊或邊段推估', countMark === '3' && '已公開三張', allVisible && '已公開四張',
+          inferred && (passedLine ? '未吃同路推估' : '斷牌推估'), !discarded && pressure && '上下壓推估',
+          !discarded && edge && '公開牌邊段推估', !discarded && sandwich && '夾擊或邊段推估', countMark === '3' && '已公開三張', ownKong && '本人暗槓四張', !ownKong && allVisible && '已公開四張',
           exposed && '字牌已被碰出', sharedDiscard && !discarded && '同種字牌已捨兩張',
           discarded && '已捨牌'].filter(Boolean).join('，'));
       }
       if (focused === activity.list && doc.activeElement !== focused && !activity.list.hidden)
         activity.list.focus({ preventScroll: true });
+    }
+    const summaries = practiceSuitLineSummaries(model);
+    const summaryKey = JSON.stringify(summaries);
+    if (summaryKey !== suitLineSummaryKey) {
+      suitLineSummaryKey = summaryKey;
+      opponentLines = summaries.slice(0, 3).map(summary => summary.lines);
+      suitLineSummary.replaceChildren(...summaries.map(({ name, lines }) => {
+        const section = node('section');
+        const heading = node('div');
+        heading.style.cssText = 'display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap';
+        heading.append(node('strong', name));
+        if (showsSuspectedTenpai(lines)) {
+          const badge = node('span', suspectedTenpaiLabel);
+          badge.style.cssText = 'display:inline-block;padding:0 4px;border-radius:4px;background:#594825;color:#ffe2a0;font-size:.78em;line-height:1.4';
+          heading.append(badge);
+        }
+        section.append(heading, node('div', '剩 ' + lines.length + ' 路'));
+        for (const line of lines) {
+          section.append(node('div', line.map(tileLabel).join('、') + ' · 放槍估計 ' + Math.round(100 / lines.length) + '%'));
+        }
+        return section;
+      }));
     }
   }
 
@@ -1230,8 +1492,8 @@ export function mountBoardDisplay(root, {
       practicePreference.disabled = !model.practiceControls || controlsLocked || needsTarget;
     }
     if (practiceOverlay) {
-      practiceOverlay.checked = model.practiceControls?.captureMode !== 'window' && model.practiceControls?.overlayEnabled === true;
-      practiceOverlay.disabled = !model.practiceControls || controlsLocked || model.practiceControls.captureMode === 'window';
+      practiceOverlay.checked = model.practiceControls?.overlayEnabled === true;
+      practiceOverlay.disabled = !model.practiceControls || controlsLocked;
     }
     if (captureButtons) {
       captureButtons.hidden = !captureAvailable;
@@ -1256,7 +1518,7 @@ export function mountBoardDisplay(root, {
     const holdReason = nonempty(model.blockedReason);
     const backgroundPreview = !readOnly && model.frameIndex != null && model.board && holdReason === 'window-not-foreground';
     query('[data-board-status]').textContent = holdReason === 'capture-region-occluded' && !readOnly
-      ? '牌桌遭遮擋' : backgroundPreview ? '牌桌已辨識（背景）' : statusLabel(model.status);
+      ? '牌桌遭遮擋' : backgroundPreview ? '牌桌已辨識（背景）' : statusLabel(model.headerStatus ?? model.status);
     blocked.textContent = holdReason && !backgroundPreview
       ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
     blocked.hidden = !holdReason || backgroundPreview;
@@ -1266,6 +1528,14 @@ export function mountBoardDisplay(root, {
       : scope + ' · ' + scopeLabel(model.turnId, '巡', /(?:turn-?|[-/]t)(\d+)$/iu);
     const clock = timestamp(model.sourceTimeMs);
     query('[data-board-clock]').textContent = clock + ' · 影格 ' + numberLabel(model.frameIndex);
+
+    replaySessionId = model.sessionId;
+    showEvents(!readOnly && model.roundId
+      ? array(model.events).filter(event => event.roundId === model.roundId)
+      : model.events);
+    // Unrecognized frames can update the status and timeline without replacing
+    // the last confirmed cards or disturbing interactions in the comparison.
+    if (!readOnly && model.retainBoardContent) return;
 
     const bySeat = new Map(array(model.seats).filter(Boolean).map(seat => [seat.position, seat]));
     const currentCandidates = array(model.decision?.candidates).filter(Boolean);
@@ -1280,7 +1550,8 @@ export function mountBoardDisplay(root, {
     candidatesById = new Map(candidates.filter(candidate => candidate.slotId != null).map(candidate => [candidate.slotId, candidate]));
     if (model.turnId !== lastTurn) { inspecting = null; hovering = null; lastTurn = model.turnId; }
     drawPreview(model, imageUrl, bySeat, recommended);
-    showDecision(model, saved ? previous : model.decision, candidates, displayed, saved);
+    showSeats(model, bySeat);
+    showDecision(model, saved ? previous : model.decision, candidates, displayed);
     const claimPanel = query('[data-claim-advice]');
     const claim = model.claimAdvice;
     claimPanel.hidden = !claim && !claimPanel.parentElement.hasAttribute('data-split-advice');
@@ -1308,7 +1579,9 @@ export function mountBoardDisplay(root, {
         option.discard && '打' + tileLabel(option.discard),
         option.shanten === 0 ? (option.waits?.length ? '聽' + option.waits.map(tileLabel).join('、') : '聽牌')
           : option.shanten + ' 進聽',
-        option.replacementPending ? '待補牌' : '受入上限 ' + option.ukeire + ' 張',
+        option.replacement ? '補牌進步估計 ' + Math.round(100 * option.replacement.improvingCopies /
+          option.replacement.possibleCopies) + '%' :
+          option.replacementPending ? '待補牌' : '受入上限 ' + option.ukeire + ' 張',
       ].filter(Boolean).join(' · '));
       const highlighted = claim.recommendedIndices ?? [];
       const key = JSON.stringify([lines, highlighted]);
@@ -1331,10 +1604,7 @@ export function mountBoardDisplay(root, {
         optionList.replaceChildren();
       }
     }
-    showOwnWaits();
-    showSeats(model, bySeat);
-    replaySessionId = model.sessionId;
-    showEvents(model.events);
+    showSelectedCandidateRisk();
   }
 
   render();

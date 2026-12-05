@@ -1,11 +1,12 @@
 const pageSize = 100;
 const confirmationMs = 120;
 
-export function createWindowsEventTimeline() {
+export function createWindowsEventTimeline({ captureGraceMs = 0 } = {}) {
   const events = [];
   const evidence = new Map();
   const discardFaces = new Map();
   let captureKey = null;
+  let pendingCapture = null;
   let roundKey = null;
 
   function append(type, source, fields) {
@@ -15,7 +16,17 @@ export function createWindowsEventTimeline() {
 
   function capture(status, reason, table) {
     const key = JSON.stringify([status, reason]);
-    if (captureKey === key) return;
+    if (captureKey === key) {
+      pendingCapture = null;
+      return;
+    }
+    const time = table?.source?.timeMs;
+    if (captureGraceMs > 0 && captureKey === JSON.stringify(['live', null]) &&
+        status === 'unrecognized' && Number.isFinite(time)) {
+      pendingCapture ??= time;
+      if (time - pendingCapture < captureGraceMs) return;
+    }
+    pendingCapture = null;
     captureKey = key;
     append('capture', table?.source, { status, reason });
   }
@@ -93,6 +104,7 @@ export function createWindowsEventTimeline() {
     capture,
     target() {
       captureKey = roundKey = null;
+      pendingCapture = null;
       evidence.clear();
       discardFaces.clear();
       append('target', null, {});

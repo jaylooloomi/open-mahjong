@@ -1,3 +1,4 @@
+import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 import { matchMajiangTaiwanTile } from '../phase1/majiang-taiwan-tiles.mjs';
 
 const size = 784;
@@ -113,7 +114,7 @@ function topEdges(pixel, geometry, flower) {
     // solid green band. The rest of the slot may still look like a tile face.
     const capped = !flower && geometry === compact && lip.every(isConcealedCap) &&
       sample(9.5).filter(pixel => Math.min(...pixel) > 226).length >= 3;
-    const candidate = { center: tileCenter, flower, backed: capped || backing >= 11 && bodies - backing <= 1,
+    const candidate = { center: tileCenter, flower, capped, backed: capped || backing >= 11 && bodies - backing <= 1,
       strength: length + bodies / 5 };
     const previous = candidates.findIndex(value => Math.abs(value.center - tileCenter) < 4);
     if (previous < 0) candidates.push(candidate);
@@ -142,7 +143,7 @@ function readTile(frame, board, scale, rotation, candidate, geometry, matchTile)
       break;
     }
   }
-  return { tile, bounds, backed: candidate.backed, center: candidate.center };
+  return { tile, bounds, backed: candidate.backed, capped: candidate.capped, center: candidate.center };
 }
 
 function groupMelds(slots) {
@@ -153,6 +154,28 @@ function groupMelds(slots) {
     else current.push(slot);
   }
   return groups;
+}
+
+function splitTouchingMelds(slots) {
+  if (slots.length <= 4) return [slots];
+  // A compact kong and the next meld can touch. Keep the physical order
+  // and split only when the read faces allow exactly one full partition.
+  const partitions = [];
+  function visit(rest, groups) {
+    if (partitions.length > 1 || groups.length > 5) return;
+    if (!rest.length) {
+      partitions.push(groups);
+      return;
+    }
+    for (const length of [3, 4]) {
+      const group = rest.slice(0, length);
+      if (group.length === length && classifyVisibleGroup(group.map(slot => slot.tile))) {
+        visit(rest.slice(length), [...groups, group]);
+      }
+    }
+  }
+  visit(slots, []);
+  return partitions.length === 1 ? partitions[0] : [slots];
 }
 
 function completeVisibleGroup(group) {
@@ -211,10 +234,23 @@ export function readPracticeMelds(frame, board, { matchTile = matchMajiangTaiwan
       .map(({ tile, geometry }) => readTile(frame, board, scale, rotation, tile, geometry, matchTile));
     const meldSlots = topEdges(pixel, compact, false).filter(tile => !overlapsFlower(tile))
       .map(tile => readTile(frame, board, scale, rotation, tile, compact, matchTile));
-    const groups = groupMelds(meldSlots);
+    const groups = groupMelds(meldSlots).flatMap(splitTouchingMelds);
     const meldCountReliable = groups.length <= 5 && groups.every(group => group.length === 3 || group.length === 4);
     const flowerCountReliable = flowerSlots.length <= 8;
-    if (meldCountReliable) groups.forEach(completeVisibleGroup);
+    if (meldCountReliable) {
+      for (const group of groups) {
+        if (seat === 'bottom' && group.length === 4 && group.every(slot => slot.capped)) {
+          // The local player's concealed-kong faces are drawn below a green cap.
+          // Require agreement across all four slots before using the shifted faces.
+          const faces = group.map(({ bounds }) =>
+            matchTile(frame, { ...bounds, y: bounds.y + 6 * scale }, { rotation, compact: true })?.tile);
+          if (faces[0] && !faces[0].startsWith('flower-') && faces.every(face => face === faces[0])) {
+            group.forEach(slot => { slot.tile = faces[0]; slot.source = 'own-concealed-atlas'; });
+          }
+        }
+        completeVisibleGroup(group);
+      }
+    }
     return [seat, {
       melds: meldCountReliable ? groups.map(group => group.map(slot => slot.tile)) : null,
       flowers: flowerCountReliable ? flowerSlots.map(slot => slot.tile) : null,

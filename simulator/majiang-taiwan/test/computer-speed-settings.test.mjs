@@ -108,6 +108,42 @@ const input = (field, value) => {
 };
 const delays = config => [config.PLAY_INTERVAL, config.BOT_PLAY_DELAY];
 
+test("return to mode selection restarts with saved settings instead of submitting the form", () => {
+  const previous = location.query;
+  const navigations = location.navigations;
+  location.query = "?show_open_hands=true&play_immediately=true";
+  modal.pickPlaySettings();
+  const settings = modal.panels.at(-1);
+  const button = settings.querySelector(".settings-mode-picker");
+  assert.equal(button.textContent, "回到模式選擇");
+  assert.equal(button.type, "button");
+  button.click();
+  const params = new URLSearchParams(location.query);
+  assert.equal(params.get("return_to_mode"), "1");
+  assert.equal(params.get("show_open_hands"), "true");
+  assert.equal(params.get("play_immediately"), "true");
+  assert.equal(location.navigations, navigations + 1);
+  location.query = previous;
+  location.navigations = navigations;
+  modal.close();
+});
+
+test("watch mode leaves the score panel open when automatic next hand is disabled", async t => {
+  const previous = [config.BOT_PLAY, config.AUTO_NEXT_HAND, config.HAND_INTERVAL];
+  t.after(() => { [config.BOT_PLAY, config.AUTO_NEXT_HAND, config.HAND_INTERVAL] = previous; });
+  config.BOT_PLAY = true;
+  config.AUTO_NEXT_HAND = false;
+  config.HAND_INTERVAL = 1;
+  modal.reveal();
+  const panel = modal.makePanel("scores");
+  let advanced = 0;
+  modal.addFooter(panel, "打下一局", () => advanced++, true);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(advanced, 0);
+  panel.querySelector("button").click();
+  assert.equal(advanced, 1);
+});
+
 test("settings and themes can open from each start prompt without advancing it or duplicating tools", () => {
   for (const gameplay of [false, true]) {
     const accepted = [];
@@ -250,7 +286,7 @@ test("actual settings opens at 正常, applies every preset, and saves or resets
   ]);
   assert.equal(overlay.querySelector(".settings").attributes.get("role"), "dialog");
   assert.deepEqual(form.querySelector(".settings-actions").children.map(button => [button.tag, button.type]), [
-    ["button", "button"], ["button", "button"], ["button", "submit"],
+    ["button", "button"], ["button", "button"], ["button", "button"], ["button", "submit"],
   ]);
   for (const key of ["play_interval", "bot_play_delay", "claim_interval", "hand_interval", "bot_delay_before_discard_ends"]) {
     const field = form.querySelector(`.${key}`);

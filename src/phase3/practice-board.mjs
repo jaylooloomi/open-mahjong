@@ -58,14 +58,14 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
   const centerY = top + Math.round(height / 2);
   const radius = Math.round(11 * scale);
   const nearby = x => [x - 1, x, x + 1];
-  function columnShows(x, color) {
+  function columnShows(x, color, coverage = 0.72) {
     if (x < board.x || x >= board.x + board.width) return false;
     let hits = 0;
     for (let y = centerY - radius; y <= centerY + radius; y++) {
       const at = byteIndex(frame, x, y);
       if (color(frame.rgb[at], frame.rgb[at + 1], frame.rgb[at + 2])) hits++;
     }
-    return hits >= (radius * 2 + 1) * 0.72;
+    return hits >= (radius * 2 + 1) * coverage;
   }
   function tileRightEdges(left) {
     return nearby(Math.round(left + width - 1)).filter(x => columnShows(x, rackDark));
@@ -99,6 +99,30 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
     return { tile: faces[0].tile, bounds: [left, top, Math.round(width), height] };
   }
 
+  function readBeforeFocusedTile(left, next) {
+    if (!showsFocusedTile(next) || !nearby(left).some(x => columnShows(x, rackDark)) ||
+        ![2, 3, 4].some(offset => columnShows(left + Math.round(offset * scale), rackLight)) ||
+        ![1, 2, 3].some(offset => columnShows(next - Math.round(offset * scale), rackLime))) return null;
+    const cropWidth = Math.round(width);
+    const matches = nearby(left).map(x => matchTile(frame, { x, y: top, width: cropWidth, height }))
+      .filter(match => match?.tile && match.error <= 20 && match.margin >= 5);
+    if (matches.length < 2 || matches.some(match => match.tile !== matches[0].tile) ||
+        matches[0].tile.startsWith('flower-')) return null;
+    return { tile: matches[0].tile, bounds: [left, top, cropWidth, height] };
+  }
+
+  function readInteriorFace(left) {
+    if (![3, 4, 5].some(offset => columnShows(left + Math.round(offset * scale), rackLight, 0.5)) ||
+        ![2, 3, 4, 5].some(offset => columnShows(left + Math.round(width - offset * scale), rackLight))) return null;
+    const cropWidth = Math.round(width);
+    const matches = nearby(left).flatMap(x => [-1, 0, 1].map(dy =>
+      matchTile(frame, { x, y: top + dy, width: cropWidth, height })))
+      .filter(match => match?.tile && match.error <= 12 && match.margin >= 6);
+    if (matches.length < 2 || matches.some(match => match.tile !== matches[0].tile) ||
+        matches[0].tile.startsWith('flower-')) return null;
+    return { tile: matches[0].tile, bounds: [left, top, cropWidth, height] };
+  }
+
   if (missing === 2) {
     // A pointer may obscure the first face. Its physical edges still count
     // as evidence for an unknown slot when the adjacent face is legible.
@@ -114,9 +138,10 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
     const [previous] = slots[at - 1].bounds;
     const next = slots[at]?.bounds[0];
     if (next !== undefined && Math.abs(next - previous - 2 * pitch) > Math.max(2, Math.ceil(scale))) continue;
-    if (!showsFocusedTile(previous)) continue;
-    // A drawn tile bordering the focused slot can be the last physical tile.
-    const tile = readNeighbor(Math.round(next === undefined ? previous + pitch : next - pitch));
+    const left = Math.round(next === undefined ? previous + pitch : next - pitch);
+    // Focus can obscure a neighbor on either side of the highlighted tile.
+    const tile = (showsFocusedTile(previous) ? readNeighbor(left) : null) ??
+      (next === undefined ? null : readBeforeFocusedTile(left, next) ?? readInteriorFace(left));
     if (tile) gaps.push({ at, slots: [tile] });
   }
   return gaps.length === 1 ? gaps[0] : null;
@@ -174,8 +199,17 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
       { ...bounds, y: bounds.y + 1 },
       { ...bounds, y: bounds.y + 2 },
     ].map(box => matchTile(pixels, box)).filter(candidate => candidate?.error <= 10);
-    return candidates.length >= 2 && candidates.every(candidate => candidate.tile === candidates[0].tile)
-      ? candidates[0] : null;
+    if (candidates.length >= 2) {
+      return candidates.every(candidate => candidate.tile === candidates[0].tile) ? candidates[0] : null;
+    }
+    // Chrome can rasterize a fractional CSS box onto whole-pixel boundaries.
+    // Re-test an unresolved face at those boundaries using tight agreement.
+    const raster = Object.fromEntries(Object.entries(bounds).map(([key, value]) => [key, Math.round(value)]));
+    const rasterMatches = [-1, 0, 1, 2].map(offset => matchTile(pixels, { ...raster, y: raster.y + offset }))
+      .filter(candidate => candidate?.error <= 8 && candidate.margin >= 1.25);
+    const combined = [...candidates, ...rasterMatches];
+    return rasterMatches.length >= 2 && combined.every(candidate => candidate.tile === rasterMatches[0].tile)
+      ? rasterMatches[0] : null;
   }
   const rack = readMajiangTaiwanRack(frame, board, matchRackTile);
   const flowers = rack.slots.filter(slot => slot.tile?.startsWith('flower-')).map(slot => slot.tile);
@@ -535,6 +569,15 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
   }
 }
 
+function readRasterRiverTail(frame, bounds, matchTile) {
+  const pixels = Object.fromEntries(Object.entries(bounds).map(([key, value]) => [key, Math.round(value)]));
+  const matches = [0, 1].flatMap(dx => [0, 1, 2].flatMap(dy => [-1, -2].flatMap(dw => {
+    const match = matchTile(frame, { ...pixels, x: pixels.x + dx, y: pixels.y + dy, width: pixels.width + dw });
+    return match?.tile && match.error <= 8 && match.margin >= 1.75 ? [match.tile] : [];
+  })));
+  return matches.length >= 2 && matches.every(tile => tile === matches[0]) ? matches[0] : null;
+}
+
 export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTile) {
   const faces = new Map();
   function readFace(bounds, stable = false) {
@@ -588,7 +631,9 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
       findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
   }
   const tiles = grid.map(bounds => {
-    const tile = bounds === tail && offsetTail ? tailFace : readFace(bounds, true);
+    const tile = bounds === tail
+      ? (offsetTail ? tailFace : readFace(bounds, true) ?? readRasterRiverTail(frame, bounds, matchTile))
+      : readFace(bounds, true);
     return { bounds, tile, ...(tile === null && callCoversRiverTile(frame, bounds) && { covered: true }) };
   });
   return { tiles, settled: tiles.every(entry => entry.tile !== null) ? tiles.map(entry => entry.tile) : null,

@@ -135,6 +135,10 @@ game-tile + [tile] {
   border-top-color: var(--tile-winning);
 }
 
+.player > .round-winning-tile {
+  margin-inline-start: .45em;
+}
+
 [tile][concealed] {
   background-color: var(--tile-concealed);
   background-position: center calc(var(--lh) / 6);

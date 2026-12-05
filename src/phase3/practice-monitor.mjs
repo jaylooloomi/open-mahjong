@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createPracticeDisplayModel } from './practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from './practice-display-overlay.mjs';
@@ -18,6 +18,19 @@ const incompleteBoardHint = '已取得畫面，未辨識到完整桌框。請重
 const recoveryLimit = 6;
 const recoveryDelayMs = 250;
 const recoveryWindowMs = 12000;
+
+function validHiddenSeats(seats) {
+  return Array.isArray(seats) && seats.length <= 4 && new Set(seats).size === seats.length &&
+    seats.every(seat => ['bottom', 'left', 'top', 'right'].includes(seat));
+}
+
+function validOverlayPositions(positions) {
+  return positions && typeof positions === 'object' && !Array.isArray(positions) &&
+    Object.entries(positions).every(([seat, point]) => ['bottom', 'left', 'top', 'right'].includes(seat) &&
+      Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
+      point[0] >= 0 && point[0] <= 1 - 182 / 784 &&
+      point[1] >= 0 && point[1] <= 1 - 88 / 784);
+}
 
 export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget, onReady, displayPort, displayMode,
   initialTarget = null, allowAuto = false, validateTarget = async () => true, recoverTarget,
@@ -57,7 +70,19 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
   let autoEnabled = false;
   let strategyPreference = 'balanced';
   let overlayEnabled = true;
-  let captureMode = 'screen';
+  let overlayPositions = {};
+  let overlayHiddenSeats = [];
+  const overlayPositionPath = log.path && join(dirname(dirname(log.path)), 'overlay-positions.json');
+  if (overlayPositionPath) {
+    const savedPositions = await readFile(overlayPositionPath, 'utf8').then(JSON.parse).catch(() => null);
+    const positions = savedPositions?.positions ?? savedPositions;
+    if (validOverlayPositions(positions)) {
+      overlayPositions = positions;
+      overlayHiddenSeats = validHiddenSeats(savedPositions?.hidden) ? savedPositions.hidden : [];
+      overlay.setPositions?.(positions, overlayHiddenSeats);
+    }
+  }
+  let captureMode = 'window';
   let nativeArmed = false;
   let settlementVisible = false;
   let inputNeedsReselect = false;
@@ -116,16 +141,22 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       : null);
     return { ...model, events: model.events.slice(0, 250), overlay: visual, autoAllowed: !selecting && autoAllowed(),
       autoHint: autoHint || null,
-      practiceControls: { strategyPreference, overlayEnabled, captureMode }, previousDiscards,
+      practiceControls: { strategyPreference, overlayEnabled, overlayPositions, overlayHiddenSeats, captureMode }, previousDiscards,
       captureControls: { paused, selecting, hasTarget: live !== null && !recovery,
         targetSelectionStatus: selecting ? 'selecting' : recovery ? 'recovering' : targetSelectionStatus } };
   }
 
-  async function publish(model = display.snapshot(), frame = null, visual = null, observation) {
+  async function publish(model = display.snapshot(), frame = null, visual = null, observation, source) {
     const current = projection(model, visual);
     const restored = resume.project(current);
-    const eventState = await log.observe(current, { projected: restored, observation });
-    panel.publish({ ...restored, ...(restored.roundId && eventState) }, frame);
+    const renderOverlay = Boolean(observation && source && overlayEnabled);
+    const eventState = await log.observe(current, { projected: restored, observation, deferOverlay: renderOverlay });
+    const viewModel = { ...restored, ...(restored.roundId && eventState) };
+    if (renderOverlay && !change && !paused && !signal.aborted) {
+      viewModel.overlay = await overlay.update(source, observation, viewModel);
+      await log.recordOverlay({ ...current, overlay: viewModel.overlay });
+    }
+    if (!renderOverlay || (!change && !paused && !signal.aborted)) panel.publish(viewModel, frame);
     await resume.save(current, restored).catch(error =>
       log.record('resume-save-error', { reason: error.message }).catch(() => {}));
   }
@@ -158,8 +189,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     }
     discardDiagnostics?.observe(observation);
     const model = display.observe(observation);
-    const visual = overlayEnabled && captureMode === 'screen' ? await overlay.update(source, observation, model) : null;
-    if (!change && !paused && !signal.aborted) await publish(display.snapshot(), observation.frame, visual, observation);
+    if (!change && !paused && !signal.aborted) await publish(model, observation.frame, null, observation, source);
     try {
       await roundFrames.observe(observation);
       frameArchiveError = undefined;
@@ -314,6 +344,8 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       throw new Error('控制指令無效。');
     if (change) throw new Error('請等目前的擷取設定完成。');
     const [kind] = Object.keys(update);
+    const positions = update.overlayPositions?.positions ?? update.overlayPositions;
+    const hidden = update.overlayPositions?.hidden ?? [];
     if (!((kind === 'selectTarget' && update.selectTarget === true) ||
         (kind === 'restartMonitoring' && update.restartMonitoring === true && activeTarget && live && !recovery) ||
         (kind === 'captureMode' && ['screen', 'window'].includes(update.captureMode) && typeof live?.setCaptureMode === 'function' && !recovery) ||
@@ -322,6 +354,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
         (kind === 'strategyPreference' && typeof live?.setStrategyPreference === 'function' &&
           ['offense', 'balanced', 'defense'].includes(update.strategyPreference)) ||
         (kind === 'overlayEnabled' && typeof update.overlayEnabled === 'boolean') ||
+        (kind === 'overlayPositions' && validOverlayPositions(positions) && validHiddenSeats(hidden) && typeof overlay.setPositions === 'function') ||
         (kind === 'mode' && ['attached', 'side'].includes(update.mode)))) throw new Error('這個控制在本次擷取中無法使用。');
     const request = { kind };
     change = request;
@@ -368,6 +401,15 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
         strategyPreference = update.strategyPreference;
         display.resetAdvice();
         await log.record('strategy-preference', { strategyPreference });
+      } else if (kind === 'overlayPositions') {
+        await activeTick?.catch(() => {});
+        if (overlayPositionPath) {
+          await writeFile(overlayPositionPath + '.tmp', JSON.stringify({ positions, hidden }));
+          await rename(overlayPositionPath + '.tmp', overlayPositionPath);
+        }
+        overlayPositions = positions;
+        overlayHiddenSeats = hidden;
+        overlay.setPositions(positions, hidden);
       } else if (kind === 'overlayEnabled') {
         await activeTick?.catch(() => {});
         overlayEnabled = update.overlayEnabled;

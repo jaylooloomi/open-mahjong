@@ -76,8 +76,8 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
     recordActionIntent, practiceControls: true, initialFrameIndex, captureMode });
   const runId = randomUUID();
   const matchId = `practice:${runId}`;
-  const vision = createPhaseTwoVision({ runId, mediaId: matchId, matchId });
-  const strategy = createStrategyRuntime(profile);
+  const vision = createPhaseTwoVision({ runId, mediaId: matchId, matchId, evidenceGapGraceMs: 1000 });
+  const strategy = createStrategyRuntime(profile, undefined, { practiceBotStrategy: true });
   const input = createPracticeActionRunner(source, { now });
   let openedAtMs = null;
   let lastTimeMs = -1;
@@ -90,6 +90,9 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
   let roundStartObserved = false;
   let awaitingObservedOpening = false;
   let observedOwnTurns = 0;
+  // A replay-confirmed call may restore manual advice for the exact hand at attachment.
+  let recoveredCall = JSON.parse(process.env.OPEN_MAHJONG_REPLAYED_CALL ?? 'null');
+  let recoveredTurn;
 
   return {
     setAutoEnabled: input.setEnabled,
@@ -129,6 +132,20 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
           observedAtMs: frame.observedAtMs, availableAtMs: now(), geometry: frame.geometry, observation });
         for (const event of events) strategy.observe(event);
         const table = events.at(-1);
+        let adviceTable = table;
+        if (recoveredCall && view.family === 'table' && table.state.activeSeat === 'bottom') {
+          const own = table.state.seats.find(seat => seat.position === 'bottom');
+          const hand = own?.hand;
+          if (hand?.length && hand.every(Boolean) && own.melds && table.state.visibleRiverFaces?.length) {
+            const signature = JSON.stringify([[...hand].sort(), own.melds, table.state.visibleRiverFaces]);
+            if (signature !== recoveredCall.signature || (recoveredTurn && recoveredTurn !== table.turnId)) {
+              recoveredCall = null;
+            } else if (!table.turn.precedingCall && table.turn.precedingCallUnknownReason) {
+              recoveredTurn = table.turnId;
+              adviceTable = { ...table, turn: { ...table.turn, precedingCall: recoveredCall.call, precedingCallUnknownReason: null } };
+            }
+          }
+        }
         if (observation.signals?.roundStartVisible === true) awaitingObservedOpening = true;
         if (scopeRound !== table.roundId) {
           scopeRound = table.roundId;
@@ -142,13 +159,13 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
         const time = now();
         const decision = deadline !== null && time < deadline ? strategy.recommend(table, time) : null;
         const key = deadline !== null && view.family === 'table' && table.state.activeSeat === 'bottom' &&
-          (!frame.geometry.foreground || time >= deadline || !decision?.recommendedSlotId)
+          (adviceTable !== table || !frame.geometry.foreground || time >= deadline || !decision?.recommendedSlotId)
           ? JSON.stringify([table.roundId, table.turnId, table.state.seats.map(({ hand, melds, discards }) => [hand, melds, discards]),
-            table.state.visibleRiverFaces, table.turn.candidateSlots, table.turn.precedingCall,
-            table.turn.precedingCallUnknownReason]) : null;
+            table.state.visibleRiverFaces, table.turn.candidateSlots, adviceTable.turn.precedingCall,
+            adviceTable.turn.precedingCallUnknownReason]) : null;
         if (previewKey !== key) {
           previewKey = key;
-          previewDecision = key ? strategy.preview(table, time) : null;
+          previewDecision = key ? strategy.preview(adviceTable, time) : null;
         }
         const screen = screenIdentity(view, table, river);
         if (screen !== screenState.id) screenState = { id: screen, seenAtMs: frame.observedAtMs };

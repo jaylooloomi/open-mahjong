@@ -18,7 +18,13 @@ import { bindTableSound } from "./audio.js";
   // functions are always "hoisted" to above any
   // actual code, so the following lines work,
   // despite the functions being declared "later".
-  if (config.PLAY_IMMEDIATELY) play();
+  const pageUrl = new URL(globalThis.location.href);
+  const returnToMode = pageUrl.searchParams.get("return_to_mode") === "1";
+  if (returnToMode) {
+    pageUrl.searchParams.delete("return_to_mode");
+    globalThis.history.replaceState(globalThis.history.state, "", pageUrl);
+  }
+  if (config.PLAY_IMMEDIATELY && !returnToMode) play();
   else offerChoice();
 
   // Forced bot play

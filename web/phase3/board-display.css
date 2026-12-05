@@ -219,10 +219,16 @@ body { margin: 0; }
 .live-board-display { --toolbar-height: 36px; max-width: 1440px; }
 .live-board-display .display-status {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
   grid-template-rows: 1.5em 1.85em;
   row-gap: 3px;
 }
+.live-board-display .display-status > :is([data-board-status], [data-board-clock]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-board-display .display-status > [data-board-clock] { text-align: end; }
 .live-board-display .display-status > [data-board-scope] {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -433,6 +439,21 @@ body { margin: 0; }
 .display-replay-seats > section, .display-replay-advice { border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
 .display-replay-seats h4, .display-event-replay h4 { margin: 0 0 6px; }
 .display-replay-hand { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; }
+.display-replay-hand > :is(.display-activity-tile, .display-replay-inference-tile) {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 26px;
+  block-size: 30px;
+}
+.display-replay-inference-tile { padding: 0; }
+.display-replay-inference-tile > .display-activity-tile {
+  min-inline-size: 0;
+  min-block-size: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  border: 0;
+  border-radius: inherit;
+}
 .display-replay-advice { margin-bottom: 8px; }
 .display-event-replay-button { margin-top: 4px; border: 0; padding: 0; color: var(--accent); background: transparent; cursor: pointer; font: inherit; }
 .display-preview {
@@ -494,7 +515,24 @@ body { margin: 0; }
 
 .display-hero { display: flex; align-items: center; gap: 10px; margin: 8px 0 6px; }
 .display-hero[data-tied] { flex-wrap: wrap; }
-.display-recommended-tiles { display: flex; flex-wrap: wrap; gap: 4px; }
+.display-recommended-tiles { display: flex; flex-wrap: wrap; gap: 6px; }
+.display-recommended-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.display-recommended-risk {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: .28em .48em;
+  border-radius: .42em;
+  background: rgba(8,16,12,.65);
+  color: #f4d596;
+  font-size: clamp(1rem, 2.8vw, 1.5rem);
+  font-weight: 750;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
 .display-listening-label { display: inline-block; margin-inline-end: 6px; vertical-align: middle; }
 .display-tile {
   display: grid;

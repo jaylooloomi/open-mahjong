@@ -8,6 +8,38 @@ const offensePriority = (a, b) => Number(b.ukeire > 0) - Number(a.ukeire > 0) ||
   a.shanten - b.shanten || scoreOffense(b, weights) - scoreOffense(a, weights);
 const suitLabels = { m: '萬', p: '筒', s: '條' };
 
+function estimateReplacement(rack, meldCount, inventory, baseline, analyzer) {
+  if (!inventory) return null;
+  let weightedShanten = 0;
+  let improvingCopies = 0;
+  let possibleCopies = 0;
+  for (const [index, count] of inventory.entries()) {
+    const copies = 4 - count;
+    if (copies <= 0 || rack[index] >= 4) continue;
+    const drawn = rack.slice();
+    drawn[index]++;
+    let best = analyzer.analyzeCounts(drawn, meldCount).shanten;
+    if (best >= 0) {
+      best = Infinity;
+      for (const [discard, held] of drawn.entries()) {
+        if (!held) continue;
+        drawn[discard]--;
+        best = Math.min(best, analyzer.analyzeCounts(drawn, meldCount).shanten);
+        drawn[discard]++;
+      }
+    }
+    weightedShanten += best * copies;
+    if (best < baseline) improvingCopies += copies;
+    possibleCopies += copies;
+  }
+  return possibleCopies ? { expectedShanten: weightedShanten / possibleCopies, improvingCopies, possibleCopies } : null;
+}
+
+function kongPriority(option, other) {
+  return (option.replacement?.expectedShanten ?? option.shanten) -
+    (other.replacement?.expectedShanten ?? other.shanten);
+}
+
 export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
   if (!['claim', 'win-choice', 'variants'].includes(view?.family) || !state) return null;
   const win = view.controls.find(control => control.action === 'hu' && control.state === 'enabled');
@@ -34,7 +66,7 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
   if (ownKongMenu && actions.includes('pass')) {
     const base = { tile: null, available: ['kong'], options: [], recommended: null };
     if (!counts || !melds || self.hand.length + 3 * melds.length !== 17) return base;
-    const visible = knownVisibleCounts(state.seats, state.visibleRiverFaces);
+    const visible = knownVisibleCounts(state.seats.map(seat => seat === self ? seat : { ...seat, hand: null }), state.visibleRiverFaces);
     const evaluate = createOffenseEvaluator({ state: { seats: [self] }, turn: { selfSeat: 'bottom' } }, analyzer, visible);
     const discards = [...new Set(self.hand)].map(evaluate).filter(Boolean).sort(offensePriority);
     if (!discards.length) return base;
@@ -45,11 +77,12 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
       const rack = counts.slice();
       rack[index] -= concealed ? 4 : 1;
       const { shanten } = analyzer.analyzeCounts(rack, melds.length + Number(concealed));
-      return [{ action: 'kong', group: Array(4).fill(tile), shanten, ukeire: null, replacementPending: true }];
+      const replacement = estimateReplacement(rack, melds.length + Number(concealed), visible, pass.shanten, analyzer);
+      return [{ action: 'kong', group: Array(4).fill(tile), shanten, ukeire: null, replacementPending: true, replacement }];
     });
     if (!kongs.length) return base;
     const options = [pass, ...kongs];
-    const best = kongs.reduce((winner, option) => option.shanten < winner.shanten ? option : winner, pass);
+    const best = kongs.reduce((winner, option) => kongPriority(option, winner) < 0 ? option : winner, pass);
     return { ...base, tile: best.group?.[0] ?? kongs[0].group[0], options, recommended: best.action,
       recommendedIndices: [options.indexOf(best)] };
   }
@@ -58,14 +91,14 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
   const index = FACE_ORDER.indexOf(tile);
   const base = { tile: index < 0 ? null : tile, available, options: [], recommended: null, selectingSequence };
   if (index < 0 || !counts || !melds || self.hand.length + 3 * melds.length !== 16) return base;
-  const visible = knownVisibleCounts(state.seats, state.visibleRiverFaces);
+  const visible = knownVisibleCounts(state.seats.map(seat => seat === self ? seat : { ...seat, hand: null }), state.visibleRiverFaces);
   const inventory = visible ?? counts;
   const handCounts = new Map(FACE_ORDER.map((face, i) => [face, counts[i]]));
   const compare = (a, b) => offensePriority(a, b) ||
     (a.discard && b.discard ? Math.sign(discardFlexibility(a.discard, handCounts) -
       discardFlexibility(b.discard, handCounts)) || 0 : 0);
   const standing = (rack, groups) => {
-    const { shanten, quality } = analyzer.analyzeCounts(rack, groups);
+    const { shanten, quality, missingGroups } = analyzer.analyzeCounts(rack, groups);
     const ukeire = rack.reduce((total, count, i) => {
       const remaining = 4 - inventory[i];
       if (!remaining || count === 4) return total;
@@ -73,7 +106,7 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
       drawn[i]++;
       return total + (analyzer.analyzeCounts(drawn, groups).shanten < shanten ? remaining : 0);
     }, 0);
-    return { shanten, ukeire, tatsu: { quality } };
+    return { shanten, ukeire, tatsu: { quality }, missingGroups };
   };
   const pass = { action: 'pass', ...standing(counts, melds.length) };
   const variants = [];
@@ -96,7 +129,9 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
       if (selectingSequence && !visibleSequences.includes(variant)) continue;
       const seat = { ...self, hand: rack, melds: [...melds, group] };
       if (action === 'kong') {
-        variants.push({ action, group, ...standing(tileCounts(rack), seat.melds.length), replacementPending: true });
+        const rackCounts = tileCounts(rack);
+        const replacement = estimateReplacement(rackCounts, seat.melds.length, visible, pass.shanten, analyzer);
+        variants.push({ action, group, ...standing(rackCounts, seat.melds.length), replacementPending: true, replacement });
         continue;
       }
       const evaluate = createOffenseEvaluator({ state: { seats: [seat] }, turn: { selfSeat: 'bottom' } }, analyzer, visible);
@@ -111,20 +146,24 @@ export function practiceClaimAdvice(view, state, analyzer, ownDraw = null) {
       }).sort(compare);
       const readyChoices = choices.filter(choice => choice.shanten === 0);
       for (const choice of readyChoices.length ? readyChoices : choices.slice(0, 1)) {
-        variants.push({ action, group, variant, ...choice });
+        const option = { action, group, variant, ...choice };
+        variants.push(option);
       }
     }
   }
   if (available.some(action => !variants.some(option => option.action === action))) return base;
   if (selectingSequence && visibleSequences.some(label => !variants.some(option => option.variant === label))) return base;
-  variants.sort(compare);
-  const best = variants.find(option => option.shanten < pass.shanten ||
-    (!option.replacementPending && option.shanten === pass.shanten && option.ukeire > pass.ukeire));
-  const options = actions.includes('pass') ? [pass, ...variants] : variants;
+  variants.sort((a, b) => (a.replacementPending || b.replacementPending ? kongPriority(a, b) : 0) || compare(a, b));
+  const canPass = actions.includes('pass');
+  const progresses = option => option.replacementPending ? kongPriority(option, pass) < 0 :
+    option.shanten < pass.shanten && (option.shanten !== 0 || option.ukeire > 0);
+  const best = variants.find(progresses);
+  const options = canPass ? [pass, ...variants] : variants;
   const recommended = best ?? options[0];
   const recommendedIndices = options.flatMap((option, index) =>
     (option === recommended || best && !option.replacementPending && !best.replacementPending &&
-      option.action !== 'pass' && compare(option, best) === 0) ? [index] : []);
+      option.action !== 'pass' && progresses(option) &&
+      compare(option, best) === 0) ? [index] : []);
   return { ...base, options, recommended: recommended.action, recommendedIndices,
     recommendedVariant: selectingSequence ? recommended.variant ?? null : null };
 }

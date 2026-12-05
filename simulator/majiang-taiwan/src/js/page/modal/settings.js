@@ -28,6 +28,7 @@ const settingsGroups = [
         clockwise: "順時針（下家在左）",
       } },
       { key: "play_immediately", label: "直接開始遊戲（下次開啟時）", choices: toggleLabels },
+      { key: "auto_next_hand", label: "觀戰時自動打下一局", choices: toggleLabels },
       { key: "pause_on_blur", label: "切出視窗時暫停", choices: toggleLabels },
     ],
   },
@@ -188,6 +189,17 @@ class SettingsModal {
 
     const actions = document.createElement("div");
     actions.className = "settings-actions";
+    const modePicker = document.createElement("button");
+    modePicker.type = "button";
+    modePicker.className = "settings-mode-picker";
+    modePicker.textContent = "回到模式選擇";
+    modePicker.title = "結束目前牌局並回到遊戲模式選擇";
+    modePicker.addEventListener("click", () => {
+      if (this.modal.panels.at(-1) !== panel) return;
+      const params = new URLSearchParams(globalThis.location.search);
+      params.set("return_to_mode", "1");
+      restartWith(`?${params}`);
+    });
     const reset = document.createElement("button");
     reset.type = "button";
     reset.id = "reset";
@@ -222,7 +234,7 @@ class SettingsModal {
     };
     for (const control of controls.values()) control.addEventListener("input", updateSaveAction);
     updateSaveAction();
-    actions.append(reset, cancel, apply);
+    actions.append(reset, modePicker, cancel, apply);
     form.append(groups, actions);
     panel.append(heading, intro, form);
     panel.gainFocus = () => heading.focus();

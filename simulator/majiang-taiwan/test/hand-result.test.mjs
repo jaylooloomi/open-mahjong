@@ -85,7 +85,7 @@ test("discard win identifies the oriented 放槍 seat and shows genuine melds, f
     flowers: [34, 38],
   });
   assert.equal(card.dataset.winningFace, "18");
-  assert.equal(card.children[0].textContent, "你胡一筒，右家（電腦 1）放槍");
+  assert.equal(card.children[0].textContent, "你胡一筒，下家（電腦 1）放槍");
   assert.deepEqual(faces(group(card, "concealed")), concealed);
   assert.deepEqual(faces(group(card, "winning")), [18]);
   assert.deepEqual(faces(group(card, "chow")), [3, 4, 5]);
@@ -102,7 +102,7 @@ test("seat zero as the discard source remains explicit, and an unknown winning f
     source: { kind: "discard", seat: 0, position: "bottom" },
     concealed: null, melds: [], flowers: [],
   });
-  assert.equal(card.children[0].textContent, "左家（電腦 1）胡牌，你放槍");
+  assert.equal(card.children[0].textContent, "下家（電腦 1）胡牌，你放槍");
   assert.equal(card.dataset.winningFace, undefined);
   assert.deepEqual(faces(card), []);
 });
@@ -176,5 +176,37 @@ test("a legacy score, unauthoritative pattern, unsupported ruleset or draw shows
     const modal = new ScoreModal({ makePanel: () => panel, addFooter() {} });
     modal.show(1, { scoretype }, [winnerScore, other, other, other], [0, 0, 0, 0], undefined, hand);
     assert.equal(findAll(panel, node => node.className === "hand-result-patterns").length, 0);
+  }
+});
+
+test("settlement can reveal the table and restore the same score panel without advancing", () => {
+  const previousCreate = document.createElement;
+  document.createElement = tag => {
+    const element = new Element(tag);
+    element.addEventListener = (name, handler) => { element[name] = handler; };
+    element.focus = () => {};
+    element.remove = () => { board.children = board.children.filter(child => child !== element); };
+    return element;
+  };
+  const panel = new Element("section");
+  const board = new Element("main");
+  let hidden = false;
+  const modal = {
+    gameBoard: board, panels: [panel],
+    isPanelActive: value => value === panel && !hidden,
+    hide: () => { hidden = true; },
+    reveal: () => { hidden = false; },
+  };
+  try {
+    new ScoreModal(modal).addTablePeek(panel);
+    panel.children[0].click();
+    assert.equal(hidden, true);
+    assert.equal(board.children[0].textContent, "返回計分");
+    board.children[0].click();
+    assert.equal(hidden, false);
+    assert.equal(board.children.length, 0);
+    assert.equal(modal.panels[0], panel);
+  } finally {
+    document.createElement = previousCreate;
   }
 });

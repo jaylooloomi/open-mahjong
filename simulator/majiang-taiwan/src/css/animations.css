@@ -45,7 +45,8 @@ game-tile.discard[from="2"] { animation: p2-discard 0.3s; }
 :root[data-turn-direction="clockwise"] .announcement[data-player="3"],
 :root:not([data-turn-direction="clockwise"]) .announcement[data-player="1"] { right: var(--ph); top: 28%; }
 
-.claim-options {
+.claim-options,
+.board .ready-controls:has(> button:not([hidden])) {
   position: absolute;
   z-index: 105;
   inset-inline-start: 50%;
@@ -87,6 +88,7 @@ game-tile.discard[from="2"] { animation: p2-discard 0.3s; }
 }
 
 .claim-options button,
+.ready-controls button,
 .action-button {
   min-inline-size: 2.6em;
   padding: 0.4em 0.6em;
@@ -106,6 +108,7 @@ game-tile.discard[from="2"] { animation: p2-discard 0.3s; }
 }
 
 .claim-options button:focus-visible,
+.ready-controls button:focus-visible,
 .action-button:focus-visible {
   outline: 2px solid white;
   outline-offset: 2px;

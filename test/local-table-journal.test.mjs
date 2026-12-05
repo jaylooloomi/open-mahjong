@@ -12,8 +12,12 @@ test('retry, concurrent page exit and service restart preserve one log entry per
   const row = seq => ({ session, seq, at: new Date().toISOString(), type: 'claim.responses' });
   const append = createTableJournal(directory);
   await Promise.all([append([row(1),row(2)]), append([row(2),row(3)])]);
-  await createTableJournal(directory)([row(3),row(4)]);
+  const restarted = createTableJournal(directory);
+  await restarted([row(3),row(4)]);
   assert.deepEqual((await readFile(join(directory, session + '.ndjson'), 'utf8')).trim().split('\n').map(line => JSON.parse(line).seq), [1,2,3,4]);
   await assert.rejects(append([{ ...row(5), session: '../outside' }]));
   await assert.rejects(append([row(5),row(7)]));
+  await assert.rejects(restarted([row(6)]), /expected 5, received 6/);
+  await restarted([{ ...row(5), type: 'bot.claim.win-check' }, row(6)]);
+  assert.deepEqual((await readFile(join(directory, session + '.ndjson'), 'utf8')).trim().split('\n').map(line => JSON.parse(line).seq), [1,2,3,4,5,6]);
 });

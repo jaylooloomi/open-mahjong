@@ -42,6 +42,7 @@ const { readyDiscardsFor, tilesNeeded } = await import('../core/algorithm/tiles-
 const { Game } = await import('../core/game/game.js');
 const { createHandResult } = await import('../core/game/hand-result.js');
 const { create } = await import('../core/game/game-tile.js');
+const { ClientUIMaster } = await import('../core/players/ui/client-ui-master.js');
 const { BotPlayer } = await import('../core/players/bot.js');
 const { HumanPlayer } = await import('../core/players/human.js');
 const { Ruleset } = await import('../core/scoring/ruleset.js');
@@ -87,6 +88,7 @@ function openingFixture(t, name, ownAction) {
     handWillStart(_redraw, choose) { choose(); },
     listenForDiscard(choose, _suggestions, _claim, { readyDiscards }) { ownAction(game, own, choose, readyDiscards); },
     askForWinConfirmation(choose) { ownAction(game, own, choose); },
+    confirmReadyDiscard(choose) { choose(); },
     listenForClaim(_from, _tile, _suggestion, choose, interrupt) {
       interrupt();
       choose({ claimtype: CLAIM.IGNORE });
@@ -195,6 +197,17 @@ test('a real 123-dot chow reduces only the newly revealed waits after declaring'
     assert.deepEqual(own.declaredReadyWaits(), bothThree);
   });
   const [own, right, opposite] = game.players;
+  // Exercise the real claim and tile tracking using the fixture's scripted actions.
+  t.mock.method(right, 'determineDiscard', (_remaining, resolve) => {
+    const tile = right.getSingleTileFromHand(20);
+    assert.ok(tile);
+    resolve(tile);
+  });
+  const determineClaim = opposite.determineClaim.bind(opposite);
+  t.mock.method(opposite, 'determineClaim', (pid, tile, remaining, resolve, interrupt, timer, legalMelds) => {
+    if (pid === right.id && tile.getTileFace() === 20) return resolve({ claimtype: CLAIM.CHOW3 });
+    return determineClaim(pid, tile, remaining, resolve, interrupt, timer, legalMelds);
+  });
   const observed = [];
   const playerDiscarded = own.playerDiscarded.bind(own);
   t.mock.method(own, 'playerDiscarded', (player, tile, turn) => {
@@ -599,8 +612,39 @@ test('a bot robbery records seat zero, the actual fourth tile, and a genuine ear
   assert.equal(result.concealed.length + result.melds[0].tiles.length + 1, 17);
   const { opening } = game.scoreHistory[0].fullDisclosure[1];
   assert.equal(opening.fromFirstDiscard, false);
-  assert.deepEqual(emitted.find(event => event.type === 'round.win').details, { winner: 1, from: 0, result, opening });
+  const { hands: winningHands, ...winDetails } = emitted.find(event => event.type === 'round.win').details;
+  assert.deepEqual(winningHands.map(hand => hand.seat), [0, 1, 2, 3]);
+  assert.deepEqual(winDetails, { winner: 1, from: 0, result, opening });
   assert.equal(shown.mock.calls[0].arguments[5], result);
+});
+
+test('robbing the upper player’s concealed two-dot kong redraws the three remaining backs and settles', async t => {
+  const game = fixtureTurn('open_mahjong_win_on_discard', 1);
+  const [own, , winner, declarer] = game.players;
+  declarer.reset(3, 0, 1, 0);
+  [16, 16, 16, 16, 19, 19, 19, 19].forEach(face => declarer.append(face));
+  declarer.lockClaim(declarer.getAvailableTiles().filter(tile => tile.getTileFace() === 16), true);
+  const kong = declarer.getAvailableTiles().filter(tile => tile.getTileFace() === 19);
+  declarer.lockClaim(kong, true);
+  winner.reset(2, 0, 1, 0);
+  [1, 1, 1, 29, 29, 29, 33, 33, 33, 23, 22, 20, 18, 31, 31, 24].forEach(face => winner.append(face));
+  for (const face of [1, 29, 33]) {
+    winner.lockClaim(winner.getAvailableTiles().filter(tile => tile.getTileFace() === face));
+  }
+  assert.equal(tilesNeeded([...winner.getTileFaces(), 19], winner.locked).winner, true);
+  const calls = [];
+  const ui = {
+    id: 0,
+    renderOpenHand(player) {
+      calls.push(player.locked.at(-1).map(tile => tile.isConcealed() ? -1 : tile.getTileFace()));
+    },
+  };
+  t.mock.method(own, 'playerGaveUpKongTile', (player, tile) => ClientUIMaster.prototype.playerGaveUpKongTile.call(ui, player, tile));
+  t.mock.method(modal, 'setScores', () => {});
+  await game.processKongRob({ from: 3, by: 2, tile: 19, claimtype: CLAIM.WIN, wintype: CLAIM.CHOW2 });
+  assert.deepEqual(calls, [[-1, -1, -1]]);
+  assert.equal(game.scoreHistory[0].result.winningTile, 19);
+  assert.equal(game.scoreHistory[0].result.source.kind, 'rob-kong');
 });
 
 test('bot self-draw results distinguish flower and kong supplement identity', async t => {
@@ -773,7 +817,7 @@ test('a same-face object without draw identity stays unknown and does not remove
   assert.equal(botResult.source.position, 'right');
 });
 
-test('a declared player auto-discards the next nonwinning draw and stops for a real self-draw choice', { timeout: 6000 }, async t => {
+test('a declared player confirms the next nonwinning draw and stops for a real self-draw choice', { timeout: 6000 }, async t => {
   const game = fixtureTurn('open_mahjong_declare_tenpai', 0);
   const own = Object.setPrototypeOf(game.players[0], HumanPlayer.prototype);
   own.setActiveGame(game);
@@ -785,6 +829,7 @@ test('a declared player auto-discards the next nonwinning draw and stops for a r
   const settled = Promise.withResolvers();
   const handScreens = [];
   const actions = [];
+  const discardPrompt = Promise.withResolvers();
   own.ui = new Proxy({
     listenForDiscard(choose, _suggestions, _lastClaim, { readyDiscards }) {
       handScreens.push(own.latest.getTileFace());
@@ -798,6 +843,7 @@ test('a declared player auto-discards the next nonwinning draw and stops for a r
       resolve({ claimtype: CLAIM.IGNORE });
     },
     askForWinConfirmation(choose) { prompt.resolve(choose); },
+    confirmReadyDiscard(choose) { discardPrompt.resolve(choose); },
   }, { get: (ui, key) => ui[key] ?? (() => {}) });
 
   const browser = new EventTarget();
@@ -813,12 +859,23 @@ test('a declared player auto-discards the next nonwinning draw and stops for a r
   game.play = claim => play(claim).catch(error => { prompt.reject(error); settled.reject(error); });
   void game.play();
 
+  const discardDraw = await discardPrompt.promise;
+  assert.equal(actions.filter(action => action.type === 'discard' && action.details.seat === 0).length, 1);
+  discardDraw();
   const choose = await prompt.promise;
   assert.equal(own.latest.getTileFace(), 18);
   assert.equal(own.declaredReady, true);
   assert.deepEqual(own.declaredReadyWaits(), { waits: [{ face: 18, remaining: 2 }], count: 2, kinds: 1 });
   assert.deepEqual(handScreens, [30]);
-  assert.deepEqual(actions.filter(action => action.type === 'discard' && action.details.seat === 0).map(action => action.details), [
+  const ownDiscards = actions.filter(action => action.type === 'discard' && action.details.seat === 0);
+  const declarations = actions.filter(action => action.type === 'ready.declared' && action.details.seat === 0);
+  assert.equal(declarations.length, 1);
+  assert.equal(declarations[0].details.seat, 0);
+  assert.equal(declarations[0].details.face, 30);
+  assert.equal(declarations[0].details.automatic, false);
+  assert.equal(declarations[0].details.hands.length, 4);
+  for (const { details } of ownDiscards) assert.deepEqual(details.hands.map(hand => hand.seat), [0, 1, 2, 3]);
+  assert.deepEqual(ownDiscards.map(({ details: { hands, ...details } }) => details), [
     { seat: 0, face: 30, declaredReady: true }, { seat: 0, face: 29, declaredReady: true, automaticReady: true },
   ]);
   assert.deepEqual(game.scoreHistory, []);
@@ -925,14 +982,39 @@ test('the playable all-pungs round awards 碰碰胡 for North discard followed b
   assert.equal(await game.getAllClaims(), undefined);
 
   game.currentPlayerId = 1;
+  right.game = game;
   right.append(game.wall.get());
-  game.discard = await new Promise(resolve => right.determineDiscard(game.wall.remaining, resolve));
-  assert.equal(game.discard.getTileFace(), 33);
-  await game.processDiscard(right);
-  assert.equal(HumanPlayer.prototype.canWinOnDiscard.call(own, game.discard), true);
-
   const shown = t.mock.method(modal, 'setScores', () => {});
-  await game.play({ p: 0, claimtype: CLAIM.WIN, wintype: CLAIM.PAIR });
+  const browser = new EventTarget();
+  const events = [];
+  browser.addEventListener('majiang:game-event', event => events.push(event.detail));
+  const previousWindow = globalThis.window;
+  globalThis.window = browser;
+  try {
+    game.discard = await new Promise(resolve => right.determineDiscard(game.wall.remaining, resolve));
+    assert.equal(game.discard.getTileFace(), 33);
+    await game.processDiscard(right);
+    assert.equal(HumanPlayer.prototype.canWinOnDiscard.call(own, game.discard), true);
+    assert.ok(events.some(event => event.type === 'bot.discard.decision'));
+    assert.ok(events.some(event => event.type === 'discard.hands'));
+    await game.play({ p: 0, claimtype: CLAIM.WIN, wintype: CLAIM.PAIR });
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+  const discardEvent = events.find(event => event.type === 'discard');
+  const decisionEvent = events.find(event => event.type === 'bot.discard.decision');
+  const handEvent = events.find(event => event.type === 'discard.hands' && event.details.seat === 1);
+  assert.equal(handEvent.turn, discardEvent.turn);
+  assert.equal(handEvent.details.face, 33);
+  assert.deepEqual(handEvent.details.hands.map(hand => hand.seat), [0, 1, 2, 3]);
+  assert.ok(handEvent.details.hands[1].concealed.includes(33));
+  assert.ok(events.indexOf(handEvent) < events.findIndex(event => event.type === 'round.score'));
+  assert.equal(decisionEvent.turn, discardEvent.turn);
+  assert.equal(decisionEvent.details.face, discardEvent.details.face);
+  assert.equal(decisionEvent.details.seat, 1);
+  assert.ok(decisionEvent.details.candidates.some(candidate => candidate.tile === 33));
+  assert.ok(events.indexOf(decisionEvent) < events.findIndex(event => event.type === 'round.score'));
   const { scores, result } = game.scoreHistory[0];
   assert.equal(result.winner.id, 0);
   assert.equal(result.source.seat, 1);

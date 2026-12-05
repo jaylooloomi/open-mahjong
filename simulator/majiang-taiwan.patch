@@ -4986,7 +4986,7 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 --- /dev/null
 +++ b/src/js/page/modal/hand-result.js
 @@ -0,0 +1,111 @@
-+const seatPositions = { right: "右家", top: "對家", left: "左家" };
++const seatNames = { 1: "下家", 2: "對家", 3: "上家" };
 +const suitNames = ["條", "萬", "筒"];
 +const meldNames = {
 +  chow: "吃牌",
@@ -5003,10 +5003,10 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 +    "春", "夏", "秋", "冬"][face - 27] ?? "牌面未確認";
 +}
 +
-+function seatName(id, position) {
++function seatName(id) {
 +  if (id === 0) return "你";
 +  if (!Number.isInteger(id)) return "玩家未確認";
-+  return seatPositions[position] ? `${seatPositions[position]}（電腦 ${id}）` : `電腦 ${id}`;
++  return seatNames[id] ? `${seatNames[id]}（電腦 ${id}）` : `電腦 ${id}`;
 +}
 +
 +function element(tag, className, text) {
@@ -5043,8 +5043,8 @@ index 0000000000000000000000000000000000000000..6853101999bc9c36f19bc3e689c1b59b
 +  const { winner, winningTile, source, reason, concealed, melds, flowers } = result;
 +  const card = element("section", "hand-result");
 +  card.dataset.sourceKind = source.kind;
-+  const winnerLabel = seatName(winner.id, winner.position);
-+  const fromLabel = seatName(source.seat, source.position);
++  const winnerLabel = seatName(winner.id);
++  const fromLabel = seatName(source.seat);
 +  const face = winningTile == null ? "" : faceName(winningTile);
 +  let title = `${winnerLabel}胡${face || "牌"}`;
 +  if (source.kind === "self-draw") title = `${winnerLabel}自摸${face ? ` ${face}` : ""}`;
@@ -8748,7 +8748,7 @@ index 0000000000000000000000000000000000000000..ec05febd9b318f7bb04433fe3fb628e0
 +    flowers: [34, 38],
 +  });
 +  assert.equal(card.dataset.winningFace, "18");
-+  assert.equal(card.children[0].textContent, "你胡一筒，右家（電腦 1）放槍");
++  assert.equal(card.children[0].textContent, "你胡一筒，下家（電腦 1）放槍");
 +  assert.deepEqual(faces(group(card, "concealed")), concealed);
 +  assert.deepEqual(faces(group(card, "winning")), [18]);
 +  assert.deepEqual(faces(group(card, "chow")), [3, 4, 5]);
@@ -8765,7 +8765,7 @@ index 0000000000000000000000000000000000000000..ec05febd9b318f7bb04433fe3fb628e0
 +    source: { kind: "discard", seat: 0, position: "bottom" },
 +    concealed: null, melds: [], flowers: [],
 +  });
-+  assert.equal(card.children[0].textContent, "左家（電腦 1）胡牌，你放槍");
++  assert.equal(card.children[0].textContent, "下家（電腦 1）胡牌，你放槍");
 +  assert.equal(card.dataset.winningFace, undefined);
 +  assert.deepEqual(faces(card), []);
 +});
