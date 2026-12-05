@@ -705,3 +705,19 @@ test('first-round live observations match the discard and settlement oracle with
   assert.equal(results.at(-1).settlement.selfResult, 'win');
   assert.ok(results.at(-1).source.timeMs > results[0].source.timeMs);
 });
+
+test('confirmed practice river history emits the first witnessed discard after a capture gap', () => {
+  const engine = createPhaseTwoVision(context);
+  const first = { position: 'top', tile: '3p' };
+  const next = { position: 'left', tile: '8m' };
+  const seen = (time, confirmedVisibleDiscards) => {
+    const frame = sample(time, { rows: [[], [], ['3p'], []], remainingTiles: 40 });
+    frame.observation.signals = { confirmedVisibleDiscards };
+    return engine.push(frame).filter(event => event.type === 'discard');
+  };
+  seen(100, []);
+  assert.deepEqual(seen(200, [first]).map(event => event.discard.tile), ['3p']);
+  engine.push(sample(300, { observation: 'unknown' }));
+  assert.deepEqual(seen(400, [first, next]).map(event => event.discard.tile), ['8m']);
+  assert.deepEqual(seen(500, [first, next]), []);
+});

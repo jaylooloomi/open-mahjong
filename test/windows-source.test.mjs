@@ -39,6 +39,26 @@ test('passes a signed native HWND to capture and input without changing its iden
   } finally { source.close(); }
 });
 
+test('a delayed window capture uses the time its pixels arrive', async () => {
+  const { source, sent, advance } = createFixture();
+  try {
+    source.setCaptureMode('window');
+    const delayed = source.capture();
+    advance(800);
+    const frame = await delayed;
+    assert.equal(sent[0].captureMode, 'window');
+    assert.equal(frame.observedAtMs, 1800);
+    assert.equal(frame.availableAtMs, 1800);
+
+    source.setCaptureMode('screen');
+    const screen = source.capture();
+    advance(200);
+    const screenFrame = await screen;
+    assert.equal(screenFrame.observedAtMs, 1800);
+    assert.equal(screenFrame.availableAtMs, 2000);
+  } finally { source.close(); }
+});
+
 test('Windows input requires opt-in, the same freshly captured frame, and one action per turn', async () => {
   const { source, pixels, sent } = createFixture();
   const frame = await source.capture();

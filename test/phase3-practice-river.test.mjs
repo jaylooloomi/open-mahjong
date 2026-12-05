@@ -6,6 +6,62 @@ import { createPracticeRiverTracker } from '../src/phase3/practice-river.mjs';
 
 const board = { x: 0, y: 0, width: 784, height: 784 };
 
+test('a witnessed flight and matching landing survive an immediate claim', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
+  tracker.reset({ visibleEmptyRiver: true });
+  const [landing] = practiceRiverSlots(board, 1);
+  const observe = (observedAtMs, visible) => tracker.observe({ observedAtMs, visible }, board, 'bottom');
+  const flight = observe(100, { settled: null, tiles: [{ tile: '4m', bounds: { ...landing, y: landing.y + 80 } }] });
+  assert.deepEqual(flight.history, []);
+  const settled = observe(300, { settled: ['4m'], tiles: [] });
+  assert.deepEqual(settled.history, [{ tile: '4m', position: 'bottom' }]);
+  assert.deepEqual(observe(400, { settled: [], tiles: [] }).history, settled.history);
+});
+
+test('new public meld corroborates a briefly visible discard', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
+  tracker.reset({ visibleEmptyRiver: true });
+  const observe = (observedAtMs, settled, newClaims = []) =>
+    tracker.observe({ observedAtMs, visible: { settled, tiles: [] } }, board, 'right', { newClaims });
+  observe(0, []);
+  assert.deepEqual(observe(100, ['2m']).history, []);
+  assert.deepEqual(observe(300, [], [{ position: 'top', tiles: ['2m', '2m', '2m'] }]).history,
+    [{ tile: '2m', position: 'right' }]);
+});
+
+test('a visible claim attributes the replacement tail to the claimant after a capture delay', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
+  tracker.reset({ visibleEmptyRiver: true });
+  const observe = (observedAtMs, settled, activeSeat, newClaims = []) =>
+    tracker.observe({ observedAtMs, visible: { settled, tiles: [] } }, board, activeSeat, { newClaims });
+  observe(0, [], 'top');
+  for (const time of [200, 400, 600]) observe(time, ['8p'], 'top');
+  observe(2200, null, 'left', [{ position: 'left', tiles: ['8p', '8p', '8p'] }]);
+  for (const time of [3585, 3765]) observe(time, ['1p'], 'left');
+  assert.deepEqual(observe(3945, ['1p'], 'left').history, [
+    { tile: '8p', position: 'top' }, { tile: '1p', position: 'left' },
+  ]);
+});
+
+test('a separately visible same-face discard survives a claim without a readable extra slot', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
+  tracker.reset({ visibleEmptyRiver: true });
+  const observe = (observedAtMs, activeSeat, visible, newClaims = []) =>
+    tracker.observe({ observedAtMs, visible: { tiles: [], ...visible } }, board, activeSeat, { newClaims });
+  observe(0, 'left', { settled: [] });
+  observe(200, 'left', { settled: ['8m'] });
+  observe(400, 'left', { settled: ['8m'] });
+  const [slot] = practiceRiverSlots(board, 1);
+  const flight = { tile: '8m', position: 'bottom', count: 1, aligned: 0, layout: 'legacy',
+    bounds: { ...slot, y: slot.y + 100 } };
+  observe(800, 'bottom', { settled: null, findFlight: () => flight });
+  observe(1150, 'bottom', { settled: ['8m'] });
+  assert.deepEqual(observe(2650, 'right', { settled: ['8m'] },
+    [{ position: 'right', tiles: ['7m', '8m', '9m'] }]).history, [
+    { tile: '8m', position: 'left' }, { tile: '8m', position: 'bottom' },
+  ]);
+});
+
 function paint(frame, x0, y0, width, height, color) {
   for (let y = Math.round(y0); y < Math.round(y0 + height); y++) {
     for (let x = Math.round(x0); x < Math.round(x0 + width); x++) frame.rgb.set(color, (y * frame.width + x) * 3);
@@ -123,6 +179,33 @@ test('a continued active nameplate attributes only a single visible append with 
   const interrupted = see(['E', 'S', 'N'], 2450, 'left');
   assert.equal(interrupted.partialOrdered.at(-1).position, null);
   assert.deepEqual(see(['E', 'S'], 2550, 'top').partialOrdered, switched.partialOrdered);
+});
+
+test('a delayed aligned append preserves the actor across an unchanged public board', () => {
+  for (const sameVisiblePublicGroups of [true, false]) {
+    const tracker = createPracticeRiverTracker(frame => frame.visible, undefined, 3);
+    tracker.reset({ visibleEmptyRiver: true });
+    const see = (observedAtMs, activeSeat, settled, tiles = []) => tracker.observe(
+      { observedAtMs, visible: { settled, tiles } }, board, activeSeat, { sameVisiblePublicGroups });
+    see(0, 'top', []);
+    see(200, 'top', ['2m']);
+    see(400, 'top', ['2m']);
+    see(600, 'left', null, [{ tile: '2m', bounds: practiceRiverSlots(board, 1)[0] }]);
+    see(1720, 'left', ['2m', 'W']);
+    const result = see(1920, 'left', ['2m', 'W']);
+    assert.equal(result.history.some(entry => entry.tile === 'W' && entry.position === 'left'), sameVisiblePublicGroups);
+  }
+});
+
+test('one obstructed frame between river reads preserves the actor of a clear append', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible);
+  const see = (observedAtMs, activeSeat, settled, tiles = []) =>
+    tracker.observe({ observedAtMs, visible: { settled, tiles } }, board, activeSeat);
+  see(0, 'top', []);
+  see(200, 'top', ['S']);
+  see(400, 'left', null, [{ tile: 'S', bounds: practiceRiverSlots(board, 1)[0] }]);
+  see(600, 'left', null);
+  assert.deepEqual(see(800, 'left', ['S', 'N']).history.at(-1), { tile: 'N', position: 'left' });
 });
 
 test('a flight remains attributed when another discard recenters the river before a fully settled frame', () => {
@@ -343,10 +426,10 @@ test('a confirmed flying tile is not counted again when the fixed grid misreads 
 
 test('a clear append under a new active seat can be attributed when a known previous discard and new draw bracket it', () => {
   function observeSwitch({ direction, first = 'right', next = 'top', wall = 3, oldWall = 4,
-    atMs = 180, confirmPrevious = true, sameVisiblePublicGroups = false } = {}) {
+    atMs = 180, confirmPrevious = true, sameVisiblePublicGroups = false, samePublicShapes = false, addedFlowers = 0 } = {}) {
     const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }), direction);
     const see = (visible, observedAtMs, seat, observedWall) =>
-      river.observe({ visible, observedAtMs }, board, seat, { observedWall, sameVisiblePublicGroups });
+      river.observe({ visible, observedAtMs }, board, seat, { observedWall, sameVisiblePublicGroups, samePublicShapes, addedFlowers });
     river.reset();
     see([], 0, confirmPrevious ? first : 'bottom', oldWall);
     see(['1p'], 60, first, oldWall);
@@ -361,10 +444,18 @@ test('a clear append under a new active seat can be attributed when a known prev
   const comparable = { wall: null, oldWall: null, atMs: 520 };
   assert.deepEqual(observeSwitch({ ...comparable, sameVisiblePublicGroups: true }).history.at(-1),
     { tile: '5s', position: 'top' });
+  assert.deepEqual(observeSwitch({ ...comparable, samePublicShapes: true }).history.at(-1),
+    { tile: '5s', position: 'top' });
+  assert.equal(observeSwitch({ ...comparable, samePublicShapes: true, atMs: 600 }).history
+    .some(entry => entry.tile === '5s'), false);
   assert.deepEqual(observeSwitch({ atMs: 370, sameVisiblePublicGroups: true }).history.at(-1),
     { tile: '5s', position: 'top' });
+  for (const input of [{ ...comparable, addedFlowers: 1 }, { wall: 2, addedFlowers: 1, atMs: 360 }]) {
+    assert.deepEqual(observeSwitch(input).history.at(-1), { tile: '5s', position: 'top' });
+  }
   for (const input of [{ wall: 4 }, { wall: 2 }, { wall: null }, { confirmPrevious: false },
-    { next: 'left' }, { atMs: 340 }, comparable, { ...comparable, atMs: 600, sameVisiblePublicGroups: true }]) {
+    { next: 'left' }, { atMs: 340 }, comparable, { ...comparable, atMs: 600, sameVisiblePublicGroups: true },
+    { wall: 3, addedFlowers: 1, atMs: 360 }]) {
     const ambiguous = observeSwitch(input);
     assert.equal(ambiguous.history.some(entry => entry.tile === '5s'), false);
     assert.equal(ambiguous.historyComplete, false);
@@ -382,6 +473,21 @@ test('a brief gap in the active nameplate preserves the preceding confirmed disc
   see(1040, 'bottom', ['3p', 'E']);
   assert.deepEqual(see(1300, 'bottom', ['3p', 'E']).history, [
     { tile: '3p', position: 'left' }, { tile: 'E', position: 'bottom' },
+  ]);
+});
+
+test('a repeated landed append is attributed once a new public meld removes it', () => {
+  const tracker = createPracticeRiverTracker(frame => frame.visible, 'counterclockwise', 3);
+  const see = (time, seat, settled, newClaims = []) => tracker.observe(
+    { observedAtMs: time, visible: { settled, tiles: [] } }, board, seat, { newClaims });
+  see(0, 'top', []);
+  see(260, 'top', ['7s']);
+  see(520, 'top', ['7s']);
+  see(780, 'left', ['7s', '3s']);
+  assert.equal(see(1040, 'left', ['7s', '3s']).history.length, 1);
+  see(1300, 'right', null, [{ position: 'right', tiles: ['3s', '3s', '3s'] }]);
+  assert.deepEqual(see(1560, 'right', ['7s', '6s']).history, [
+    { tile: '7s', position: 'top' }, { tile: '3s', position: 'left' },
   ]);
 });
 
@@ -419,7 +525,7 @@ test('an apparent empty first row during a proven normal draw does not remove th
 
 test('an anchored flight can be confirmed after a delayed frame with exact face and prefix', () => {
   const target = practiceRiverSlots(board, 3).at(-1);
-  function seeLanding(faces, observedAtMs, aligned = 2) {
+  function seeLanding(faces, observedAtMs, aligned = 2, seat = 'bottom') {
     const river = createPracticeRiverTracker(frame => frame.visible);
     const see = (visible, time, seat) => river.observe({ visible, observedAtMs: time }, board, seat);
     river.reset();
@@ -429,11 +535,12 @@ test('an anchored flight can be confirmed after a delayed frame with exact face 
     const pending = see({ tiles: [], settled: null, findFlight: () => ({ position: 'left', tile: 'W',
       count: 3, aligned, tailAnchored: true, bounds: { ...target, x: target.x - 10 } }) }, 200, 'left');
     assert.equal(pending.history.length, 2);
-    return see({ tiles: [], settled: faces }, observedAtMs, 'bottom');
+    return see({ tiles: [], settled: faces }, observedAtMs, seat);
   }
   const confirmed = seeLanding(['E', 'S', 'W'], 1200);
   assert.deepEqual(confirmed.history.at(-1), { position: 'left', tile: 'W' });
   assert.equal(confirmed.historyComplete, true);
+  assert.deepEqual(seeLanding(['E', 'S', 'W'], 1966, 2, 'left').history.at(-1), { position: 'left', tile: 'W' });
   for (const [faces, time, aligned] of [[['E', 'S', 'W'], 1600], [['E', 'S', 'N'], 1200],
     [['E', 'C', 'W'], 1200], [['E', 'S', 'W'], 1200, 0]]) {
     assert.equal(seeLanding(faces, time, aligned).history.length, 2);
@@ -555,5 +662,38 @@ test('a draw overlay preserves a verified final tail when score text hides an ol
     const uncertain = tracker(before)(obscured(faces), 310, 'right', true);
     assert.equal(uncertain.historyComplete, false);
     assert.equal(uncertain.history.length, 5);
+  }
+});
+
+test('a single obstructed incoming turn frame preserves attribution when the river next appends', () => {
+  for (const [bridgeTime, groupsStable, expected, wall] of [[250, true, true], [250, true, true, 40], [250, false, false], [800, true, false]]) {
+    const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }), 'counterclockwise', 3);
+    river.reset({ visibleEmptyRiver: true });
+    const see = (time, seat, visible, stable = true, observedWall = null) =>
+      river.observe({ observedAtMs: time, visible }, board, seat, { samePublicShapes: stable, observedWall });
+    see(0, 'top', []);
+    see(50, 'top', ['F']);
+    see(100, 'top', ['F']);
+    see(200, 'top', ['F'], true, wall);
+    see(bridgeTime, 'left', null, groupsStable);
+    see(bridgeTime + 230, 'left', ['F', '8m']);
+    const output = see(bridgeTime + 460, 'left', ['F', '8m']);
+    assert.equal(output.history.some(({ tile, position }) => tile === '8m' && position === 'left'), expected, JSON.stringify({bridgeTime, groupsStable}));
+  }
+});
+test('a slower capture after the incoming seat appears preserves a strictly appended discard', () => {
+  for (const [lag, stable, expected] of [[970, true, true], [1095, true, true], [970, false, false], [1300, true, false]]) {
+    const river = createPracticeRiverTracker(frame => ({ tiles: [], settled: frame.visible }), 'counterclockwise', 3);
+    river.reset({ visibleEmptyRiver: true });
+    const see = (time, seat, visible, samePublicShapes = true) =>
+      river.observe({ observedAtMs: time, visible }, board, seat, { samePublicShapes });
+    see(0, 'top', []);
+    see(50, 'top', ['3p']);
+    see(150, 'top', ['3p']);
+    see(250, 'left', null);
+    const landing = see(250 + lag, 'left', ['3p', 'E'], stable);
+    assert.equal(landing.history.some(entry => entry.tile === 'E'), false);
+    const repeat = see(480 + lag, 'left', ['3p', 'E']);
+    assert.equal(repeat.history.some(entry => entry.position === 'left' && entry.tile === 'E'), expected);
   }
 });

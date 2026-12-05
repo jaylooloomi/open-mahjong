@@ -84,7 +84,7 @@ function recoverFocusedRackGap(frame, board, slots, missing, matchTile) {
     // The lime glow can cover one dark edge, but the tile's unoccluded face
     // must still give two independently positioned, agreeing matches.
     const readFaces = (cropWidth, maximumError) => nearby(left)
-      .map(x => matchTile(frame, { x, y: top, width: cropWidth, height }))
+      .flatMap(x => [0, 1, 2].map(dy => matchTile(frame, { x, y: top + dy, width: cropWidth, height })))
       .filter(match => match?.tile && match.error <= maximumError && match.margin >= 2.6);
     const nominalFaces = readFaces(width, 20);
     let faces = nominalFaces;
@@ -171,6 +171,8 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
       { ...bounds, y: bounds.y - 1, width: bounds.width + 1 },
       { ...bounds, x: bounds.x - 1, y: bounds.y - 1 },
       { ...bounds, width: bounds.width - 1 },
+      { ...bounds, y: bounds.y + 1 },
+      { ...bounds, y: bounds.y + 2 },
     ].map(box => matchTile(pixels, box)).filter(candidate => candidate?.error <= 10);
     return candidates.length >= 2 && candidates.every(candidate => candidate.tile === candidates[0].tile)
       ? candidates[0] : null;
@@ -181,7 +183,7 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
   const ownTurn = readPracticeActiveSeat(frame, board) === 'bottom' && hasNaturalDiscardPrompt(frame, board);
   const expectedCount = Number.isSafeInteger(meldCount) ? 17 - 3 * meldCount : null;
   const missing = expectedCount === null ? 0 : expectedCount - hand.length;
-  if (ownTurn && (missing === 1 || missing === 2) && hand.every(slot => slot.tile !== null)) {
+  if (ownTurn && (missing === 1 || missing === 2)) {
     const gap = recoverFocusedRackGap(frame, board, hand, missing, matchTile);
     if (gap) {
       hand.splice(gap.at, 0, ...gap.slots);
@@ -195,19 +197,23 @@ export function readPracticeRack(frame, board, { matchTile = matchMajiangTaiwanT
   return { slots: hand, flowers, ready };
 }
 
-export function readPracticeSettlement(frame, board, controls) {
-  const button = controls.find(control => control.action === 'next-round' && control.state === 'enabled');
-  if (!button) return null;
-  const relativeWidth = button.bounds.width / board.width;
-  if (relativeWidth >= 0.08 && relativeWidth <= 0.17) return { outcome: 'draw', winner: null };
-  if (relativeWidth < 0.49) return null;
+export function readPracticeWinnerRack(frame, board) {
   const rackColor = (r, g, b) => r === 255 && g === 215 && b === 0;
   const winnerRack = {
     bottom: [100, 707, 685, 748], right: [706, 170, 747, 690],
     top: [100, 35, 685, 77], left: [36, 170, 76, 690],
   };
   const winners = Object.entries(winnerRack).filter(([, area]) => colorCount(frame, board, area, rackColor) >= 0.12);
-  return { outcome: 'win', winner: winners.length === 1 ? winners[0][0] : null };
+  return winners.length === 1 ? winners[0][0] : null;
+}
+
+export function readPracticeSettlement(frame, board, controls) {
+  const button = controls.find(control => control.action === 'next-round' && control.state === 'enabled');
+  if (!button) return null;
+  const relativeWidth = button.bounds.width / board.width;
+  if (relativeWidth >= 0.08 && relativeWidth <= 0.17) return { outcome: 'draw', winner: null };
+  if (relativeWidth < 0.49) return null;
+  return { outcome: 'win', winner: readPracticeWinnerRack(frame, board) };
 }
 
 const riverWidth = 27.59375;
@@ -424,31 +430,40 @@ function riverFace(frame, bounds, matchTile, stable = false) {
   return visibleWhiteDragon(frame, bounds) ? 'P' : matchCoveredRiverFace(frame, bounds);
 }
 
-function locateRiverGrid(frame, board, detections, matchTile) {
+let cachedRiverGrid;
+
+function riverGrids(board) {
+  const key = [board.x, board.y, board.width, board.height].join(',');
+  if (cachedRiverGrid?.key !== key) {
+    const layouts = [];
+    for (let count = 75; count > 0; count--) {
+      for (const layout of practiceRiverLayouts(count)) layouts.push(practiceRiverSlots(board, count, layout));
+    }
+    cachedRiverGrid = { key, layouts };
+  }
+  return cachedRiverGrid.layouts;
+}
+
+function locateRiverGrid(frame, board, detections, readFace) {
   const scale = board.width / tableSize;
   const bodyCache = new Map();
   const bodyAt = bounds => {
     const key = `${bounds.x},${bounds.y}`;
     if (!bodyCache.has(key)) bodyCache.set(key, riverTileBody(frame, bounds) ||
-      riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile, true) !== null ||
+      riverTileSurface(frame, bounds) && readFace(bounds, true) !== null ||
       callCoversRiverTile(frame, bounds));
     return bodyCache.get(key);
   };
   // A visually valid river includes every slot. A centered subset of an
   // overlapping flight cannot be promoted to a newly settled grid.
-  for (let count = 75; count > 0; count--) {
-    for (const layout of practiceRiverLayouts(count)) {
-      const slots = practiceRiverSlots(board, count, layout);
-      if (isGrid(slots)) return slots;
-    }
-  }
+  for (const slots of riverGrids(board)) if (isGrid(slots)) return slots;
   return null;
 
   function isGrid(slots) {
     if (!bodyAt(slots[0]) || !bodyAt(slots.at(-1)) || !slots.every(bodyAt)) return false;
     if (detections.some(detection => !slots.some(bounds =>
       Math.abs(bounds.x - detection.x) < 3 * scale && Math.abs(bounds.y - detection.y) < 4 * scale) &&
-      riverFace(frame, detection, matchTile))) return false;
+      readFace(detection))) return false;
     const hasExtra = slots.some((slot, index) => {
       const before = index === 0 || slot.y !== slots[index - 1].y;
       const after = index === slots.length - 1 || slot.y !== slots[index + 1].y;
@@ -457,7 +472,7 @@ function locateRiverGrid(frame, board, detections, matchTile) {
         const x = slot.x + direction * riverPitch * scale;
         const bounds = { ...slot, x };
         return x > board.x + 87 * scale && x + slot.width < board.x + 698 * scale &&
-          riverTileSurface(frame, bounds) && riverFace(frame, bounds, matchTile);
+          riverTileSurface(frame, bounds) && readFace(bounds);
       });
     });
     return !hasExtra;
@@ -521,6 +536,12 @@ function findRiverFlight(frame, board, position, counts, prior, detections, matc
 }
 
 export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTile) {
+  const faces = new Map();
+  function readFace(bounds, stable = false) {
+    const key = [bounds.x, bounds.y, bounds.width, bounds.height, stable].join(',');
+    if (!faces.has(key)) faces.set(key, riverFace(frame, bounds, matchTile, stable));
+    return faces.get(key);
+  }
   const scale = board.width / tableSize;
   const left = board.x + Math.round(89 * scale);
   const right = board.x + Math.round(695 * scale);
@@ -555,19 +576,19 @@ export function readPracticeRiver(frame, board, matchTile = matchMajiangTaiwanTi
       leftEdges.push({ x, y: y - 1, width: tileWidth, height: tileHeight });
     }
   }
-  const grid = locateRiverGrid(frame, board, leftEdges, matchTile);
+  const grid = locateRiverGrid(frame, board, leftEdges, readFace);
   const tail = grid?.at(-1);
   const offsetTail = tail && approachingTailBounds(frame, tail, scale);
   // A flying tail can clear the grid's loose body checks just before landing.
   // Require the actual contour's crop to corroborate the grid's face.
-  const tailFace = offsetTail ? riverFace(frame, tail, matchTile, true) : null;
-  if (!grid || offsetTail && (!tailFace || riverFace(frame, offsetTail, matchTile, true) !== tailFace)) {
-    const tiles = leftEdges.map(bounds => ({ bounds, tile: riverFace(frame, bounds, matchTile) }));
+  const tailFace = offsetTail ? readFace(tail, true) : null;
+  if (!grid || offsetTail && (!tailFace || readFace(offsetTail, true) !== tailFace)) {
+    const tiles = leftEdges.map(bounds => ({ bounds, tile: readFace(bounds) }));
     return { tiles, settled: tiles.length ? null : [],
       findFlight: (position, counts, prior) => findRiverFlight(frame, board, position, counts, prior, tiles, matchTile) };
   }
   const tiles = grid.map(bounds => {
-    const tile = bounds === tail && offsetTail ? tailFace : riverFace(frame, bounds, matchTile, true);
+    const tile = bounds === tail && offsetTail ? tailFace : readFace(bounds, true);
     return { bounds, tile, ...(tile === null && callCoversRiverTile(frame, bounds) && { covered: true }) };
   });
   return { tiles, settled: tiles.every(entry => entry.tile !== null) ? tiles.map(entry => entry.tile) : null,

@@ -1,6 +1,8 @@
+import { createPracticeSeatActivity } from '../src/phase3/practice-seat-activity.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readPracticeMelds } from '../src/phase3/practice-melds.mjs';
+import { observedAutomaticOwnKong } from '../src/phase3/practice-observation.mjs';
 
 const rotations = { bottom: 0, right: 270, top: 180, left: 90 };
 const size = 784;
@@ -125,6 +127,34 @@ test('distinguishes a clean empty rack, a blocked rack, a partial group, and unk
   assert.equal(left.meldSlots[0][1].backed, false);
 });
 
+test('recognizes the green cap on shifted concealed-kong faces in every orientation', () => {
+  const fixture = rackFixture();
+  for (const seat of Object.keys(rotations)) {
+    for (let index = 0; index < 4; index++) {
+      const x = 169 + 22.6875 * index;
+      fixture.draw(seat, x, 'S');
+      fixture.fill(seat, x + 1, 708.55, 19.688, 5, [50, 120, 50]);
+    }
+  }
+  for (const exposure of Object.values(fixture.read())) {
+    assert.deepEqual(exposure.melds, [[null, null, null, null]]);
+    assert.ok(exposure.meldSlots[0].every(slot => slot.backed));
+  }
+});
+
+test('recognizes an auto-play concealed kong even when the rack is first observed after discard', () => {
+  const chow = ['6m', '5m', '7m'];
+  const before = { groups: [chow],
+    hand: ['2s', '3s', '4s', '4s', '5s', '6s', '8s', '1m', '3m', '8m', 'S', 'S', 'S'] };
+  const hand = ['2s', '3s', '4s', '4s', '5s', '6s', '8s', '8s', '1m', '3m'];
+  const groups = [chow, [null, null, null, null]];
+  const slots = [[], Array.from({ length: 4 }, () => ({ backed: true }))];
+  assert.deepEqual(observedAutomaticOwnKong(before, hand, groups, slots),
+    { index: 1, tile: 'S', kongKind: 'concealed' });
+  assert.equal(observedAutomaticOwnKong(before, hand, groups, [[], []]), null);
+  assert.equal(observedAutomaticOwnKong(before, [...hand.slice(0, -1), 'F'], groups, slots), null);
+});
+
 test('keeps visible flowers when badges interrupt the rack scan, but rejects an isolated top rim', () => {
   const fixture = rackFixture();
   fixture.draw('bottom', 99, 'flower-4', { flower: true });
@@ -189,4 +219,52 @@ test('an invalid or truncated crop returns no supported rack or flower count', (
     const result = readPracticeMelds({ width, height, rgb }, invalid);
     assert.ok(Object.values(result).every(seat => seat.melds === null && seat.flowers === null));
   }
+});
+
+test('an unreadable older opponent meld does not hide a newly readable claim', () => {
+  const activity = createPracticeSeatActivity();
+  const unreadable = [null, null, null];
+  const chow = ['5m', '6m', '7m'];
+  const pung = ['5p', '5p', '5p'];
+  const observe = (timeMs, melds) => activity.observe({
+    table: {
+      runId: 'run', matchId: 'match', roundId: 'round',
+      state: { observation: 'table', seats: [{position: 'top', melds: null}] },
+      source: { timeMs, frameIndex: timeMs / 200 },
+    },
+    frame: { geometry: { version: 'fixed' } },
+    events: [],
+    observedOpponentMelds: { top: melds },
+  });
+  observe(0, [unreadable]);
+  observe(200, [unreadable]);
+  observe(400, [unreadable, chow]);
+  observe(600, [unreadable, chow]);
+  observe(800, [unreadable, chow, pung]);
+  observe(1000, [unreadable, chow, pung]);
+  assert.deepEqual(activity.rows('top').map(({ kind, tiles, timeMs }) => [kind, tiles, timeMs]), [
+    ['chi', chow, 400],
+    ['peng', pung, 800],
+  ]);
+});
+test('an opening concealed kong is attributed only after the new round is established', () => {
+  const activity = createPracticeSeatActivity();
+  const observe = (timeMs, roundId, observation, concealedOpponentKongs) => activity.observe({
+    table: {
+      runId: 'run', matchId: 'match', roundId,
+      state: { observation, seats: [] },
+      source: { timeMs, frameIndex: timeMs / 200 },
+    },
+    frame: { geometry: { version: 'fixed' } },
+    events: [],
+    concealedOpponentKongs,
+  });
+  observe(0, 'round-8', 'settlement');
+  observe(200, 'round-8', 'table', { right: [0] });
+  observe(400, 'round-8', 'table', { right: [0] });
+  assert.deepEqual(activity.rows('right'), []);
+  observe(600, 'round-9', 'table', { right: [0] });
+  observe(800, 'round-9', 'table', { right: [0] });
+  assert.deepEqual(activity.rows('right').map(({ roundId, kongKind }) => [roundId, kongKind]),
+    [['round-9', 'concealed']]);
 });

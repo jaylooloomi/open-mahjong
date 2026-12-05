@@ -17,7 +17,8 @@ const faces = [...'smp'].flatMap(suit => Array.from({ length: 9 }, (_, rank) => 
   .concat([...'ESWNFCP'], Array.from({ length: 8 }, (_, index) => `flower-${index + 1}`));
 const seats = ['bottom', 'right', 'top', 'left'];
 const relevantButton = /^(?:我要打麻將！|開始|吃|碰|槓|補槓|胡|自摸|胡了！|我胡了|過|聽牌|取消聽牌|返回|取消|打下一局|對子|不，我還能更大\.\.\.|\d{3}[萬條筒])$/u;
-const canonicalLabel = label => label?.replace(/[「」\s]/gu, '');
+const canonicalLabel = label => label?.replace(/[「」\s]/gu, '')
+  .replace(/^([1-9])([萬條筒])([1-9])\2([1-9])\2$/u, '$1$3$4$2');
 
 function inside(point, bounds, frame) {
   if (!point) return false;
@@ -32,6 +33,36 @@ function containedPath(directory, path) {
   const local = relative(directory, absolute);
   assert.ok(local && !isAbsolute(local) && !/^\.\.(?:$|[/\\])/u.test(local), 'Evidence must live under its manifest directory.');
   return absolute;
+}
+
+function compareDiscardTimeline(expected, actual) {
+  const costs = Array.from({ length: expected.length + 1 }, () => new Uint16Array(actual.length + 1));
+  const same = (left, right) => left[0] === right[0] && left[1] === right[1];
+  for (let i = expected.length; i >= 0; i--) {
+    for (let j = actual.length; j >= 0; j--) {
+      costs[i][j] = i === expected.length ? actual.length - j : j === actual.length ? expected.length - i :
+        same(expected[i], actual[j]) ? costs[i + 1][j + 1] :
+          1 + Math.min(costs[i + 1][j], costs[i][j + 1], costs[i + 1][j + 1]);
+    }
+  }
+  const differences = [];
+  let i = 0;
+  let j = 0;
+  let matched = 0;
+  while (i < expected.length || j < actual.length) {
+    const wanted = expected[i];
+    const seen = actual[j];
+    if (wanted && seen && same(wanted, seen)) { matched++; i++; j++; continue; }
+    if (wanted && seen && costs[i][j] === costs[i + 1][j + 1] + 1) {
+      differences.push({ kind: wanted[0] === seen[0] ? 'wrong-tile' : wanted[1] === seen[1] ? 'wrong-seat' : 'wrong-seat-and-tile',
+        expectedIndex: ++i, actualIndex: ++j, expected: wanted, actual: seen });
+    } else if (wanted && costs[i][j] === costs[i + 1][j] + 1) {
+      differences.push({ kind: 'missing', expectedIndex: ++i, expected: wanted });
+    } else {
+      differences.push({ kind: 'extra', actualIndex: ++j, actual: seen });
+    }
+  }
+  return { matched, differences };
 }
 
 function checkFrame(expected, frame, readout, verify) {
@@ -83,7 +114,10 @@ function checkFrame(expected, frame, readout, verify) {
   if (frame.stepId === 'settlement') verify('settlement', expected.outcome, observation.state.settlement?.outcome ?? null);
 }
 
-const { values } = parseArgs({ options: { manifest: { type: 'string' }, output: { type: 'string' } } });
+const { values } = parseArgs({ options: { manifest: { type: 'string' }, output: { type: 'string' },
+  'confirmation-frames': { type: 'string', default: '3' } } });
+const discardConfirmationFrames = Number(values['confirmation-frames']);
+assert.ok(Number.isInteger(discardConfirmationFrames) && discardConfirmationFrames >= 1 && discardConfirmationFrames <= 3);
 assert.ok(values.manifest, 'Usage: node scripts/phase3-verify-visual.mjs --manifest <capture manifest> [--output <report.json>]');
 const manifestPath = resolve(values.manifest);
 const directory = dirname(manifestPath);
@@ -96,7 +130,7 @@ for (const entry of manifest.cases) {
   assert.equal(entry.seed, witness.seed);
   const expected = new Map(witness.evidence.map(row => [row.frameId, row]));
   assert.equal(expected.size, entry.frames.length);
-  const read = createPracticeObservationReader({ readMelds: readPracticeMelds });
+  const read = createPracticeObservationReader({ readMelds: readPracticeMelds, discardConfirmationFrames });
   const vision = createPhaseTwoVision({ runId: `audit-${entry.seed}`, matchId: `practice-${entry.seed}`,
     mediaId: `practice-${entry.seed}` });
   const emittedDiscards = new Map();
@@ -140,13 +174,14 @@ for (const entry of manifest.cases) {
   const expectedDiscards = witness.engine.filter(event => event.type === 'discard')
     .map(event => [seats[event.details.seat], faces[event.details.face]]);
   const actualDiscards = [...emittedDiscards.values()];
-  const timeline = { expected: expectedDiscards, actual: actualDiscards, passed: isDeepStrictEqual(expectedDiscards, actualDiscards) };
+  const timeline = { expected: expectedDiscards, actual: actualDiscards,
+    passed: isDeepStrictEqual(expectedDiscards, actualDiscards), ...compareDiscardTimeline(expectedDiscards, actualDiscards) };
   cases.push({ seed: entry.seed, purpose: entry.purpose, frames: entry.frames.length, counts, failures, timeline });
   console.log(`Seed ${entry.seed}: ${entry.frames.length} frames, ${failures.length} visual discrepancies.`);
 }
 const coverage = cases.length >= 3 && cases.some(entry => entry.purpose === 'holdout') &&
   cases.every(entry => entry.counts.ownHand && entry.counts.riverFaces && entry.counts.settlement);
-const report = { version: 1, source: manifestPath, coverage,
+const report = { version: 1, source: manifestPath, coverage, discardConfirmationFrames,
   passed: coverage && cases.every(entry => !entry.failures.length && entry.timeline.passed), cases };
 const output = resolve(values.output ?? join(directory, 'visual-report.json'));
 await writeFile(output, JSON.stringify(report, null, 2) + '\n');

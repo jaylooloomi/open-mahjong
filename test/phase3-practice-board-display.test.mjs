@@ -8,6 +8,79 @@ import { createPracticeDisplayModel } from '../src/phase3/practice-display-model
 import { createPracticeDisplayOverlay } from '../src/phase3/practice-display-overlay.mjs';
 import { servePracticeDisplay } from '../src/phase3/practice-display-server.mjs';
 import { panelLayoutPreferences } from '../src/shared/panel-layout-preferences.mjs';
+import { discardInference, ownTurnScopeLabel, passLineInference, publicThreeTiles, publicTileCounts, sandwichInference } from '../web/phase3/board-display.mjs';
+
+test('discarding five makes two, three, seven and eight black in that suit', () => {
+  for (const suit of ['m', 'p', 's']) {
+    const dark = new Set();
+    discardInference(new Set(['5' + suit]), [], dark);
+    assert.deepEqual([...dark], ['2', '3', '7', '8'].map(rank => rank + suit));
+  }
+});
+
+test('a confirmed pass projects only other ranks in its same-suit line', () => {
+  assert.deepEqual([...passLineInference(new Set(['6m']), new Set(['2m']))], ['5m']);
+  assert.deepEqual([...passLineInference(new Set(['6m', '9m']), new Set(['2m']))], ['5m']);
+  assert.deepEqual([...passLineInference(new Set(['6m']), new Set(['2p', 'E']))], []);
+  assert.deepEqual([...passLineInference(new Set(), new Set(['2m']))], []);
+});
+
+test('pass extension only counts ranks between same-suit discard and pass endpoints', () => {
+  const passed = new Set(['7p']);
+  assert.deepEqual([...passLineInference(new Set(['8p']), passed)], []);
+  assert.deepEqual([...passLineInference(new Set(['8p', '1m']), passed)], []);
+  assert.deepEqual([...passLineInference(new Set(['8p', '1p']), passed)], ['4p']);
+  assert.deepEqual([...passLineInference(new Set(['8p']), passed, ['1p'])], []);
+  assert.deepEqual([...passLineInference(new Set(['7p']), new Set(['6p']))], []);
+  assert.deepEqual([...passLineInference(new Set(['7p', '1p']), new Set(['6p']))], ['3p']);
+  assert.deepEqual([...passLineInference(new Set(['3p']), new Set(['4p']))], []);
+  assert.deepEqual([...passLineInference(new Set(['3p', '9p']), new Set(['4p']))], ['7p']);
+  assert.deepEqual([...passLineInference(new Set(['8m']), new Set(['2m']))], ['5m']);
+  assert.deepEqual([...passLineInference(new Set(['9m']), new Set(['2m']))], []);
+  assert.deepEqual([...passLineInference(new Set(['9m']), new Set(['3m']))], ['6m']);
+  assert.deepEqual([...passLineInference(new Set(['2m']), new Set(['8m']))], ['5m']);
+});
+
+test('public three tiles mark the adjacent edge segment when that seat discards nearby', () => {
+  for (const rank of ['7', '8', '9']) {
+    assert.deepEqual([...sandwichInference(new Set([rank + 'p']), new Set(['6p']))].sort(), ['7p', '8p', '9p']);
+  }
+  assert.deepEqual([...sandwichInference(new Set(['1p']), new Set(['6p']))], ['3p', '4p']);
+  assert.deepEqual([...sandwichInference(new Set(['1p']), new Set(['5p']))], ['2p', '3p', '4p']);
+  for (const rank of ['2', '3']) {
+    assert.deepEqual([...sandwichInference(new Set([rank + 'p']), new Set(['5p']))], ['1p', '2p', '3p', '4p']);
+  }
+});
+
+test('four public copies can come from a kong or a combination of river and meld tiles', () => {
+  const counts = publicTileCounts(['8s', '8s', '8s'], [
+    { melds: [['7s', '8s', '9s'], ['E', 'E', 'E', 'E']] },
+  ]);
+  assert.equal(counts.get('8s'), 4);
+  assert.equal(counts.get('E'), 4);
+});
+
+test('wide sandwich gaps only mark the center tiles', () => {
+  assert.deepEqual([...sandwichInference(new Set(['1p', '6p']))], ['3p', '4p']);
+  assert.deepEqual([...sandwichInference(new Set(['1p', '7p']))], ['4p']);
+  assert.deepEqual([...sandwichInference(new Set(['2m']), new Set(['7m']))], ['4m', '5m']);
+  assert.deepEqual([...sandwichInference(new Set(['9s', '3s']))], ['6s']);
+  assert.deepEqual([...sandwichInference(new Set(['1p', '8p']))], []);
+});
+
+test('sandwich marks use public river and meld tiles without counting old discard events or concealed tiles', () => {
+  for (const [river, melds] of [
+    [['8s', '8s', '8s'], []],
+    [['8s', '8s'], [['7s', '8s', '9s']]],
+    [[], [['8s', '8s', '8s']]],
+    [[], [['8s', '8s', '8s', '8s']]],
+  ]) {
+    assert.deepEqual([...sandwichInference(new Set(['5s']), publicThreeTiles(river, [{ melds }]))], ['6s', '7s']);
+  }
+  const seat = { hand: ['8s'], melds: [['7s', '8s', '9s']], activity: [{ kind: 'discard', tiles: ['8s'] }] };
+  assert.deepEqual([...publicThreeTiles(['8s'], [seat])], []);
+  assert.deepEqual([...sandwichInference(new Set(['7m']), publicThreeTiles(['3m', '3m', '3m'], []))], ['4m', '5m', '6m']);
+});
 
 const box = { x: 0, y: 0, width: 784, height: 784 };
 
@@ -74,13 +147,68 @@ test('the decision event names tied faces while identifying the single primary s
   assert.equal(state.events[0].slotId, 'slot-2');
 });
 
+test('winning hand disclosure does not create a false pung before the settlement button', () => {
+  const display = createPracticeDisplayModel({ now: () => 3000 });
+  const push = (index, time, revealed) => {
+    const value = sample(index, time, { waiting: true, active: 'left' });
+    value.winnerReveal = revealed;
+    for (const seat of value.table.state.seats) {
+      seat.melds = seat.position === 'left' && revealed ? [['9m', '9m', '9m']] : [];
+    }
+    return display.observe(value);
+  };
+  push(1, 950, false);
+  push(2, 1100, false);
+  push(3, 1250, true);
+  const model = push(4, 1400, true);
+  assert.equal(model.events.some(event => event.type === 'meld-action'), false);
+  assert.equal(model.seats.find(seat => seat.position === 'left').activity.length, 0);
+});
+
+test('all opponent positions preserve kong events and distinguish supported causes', () => {
+  for (const position of ['left', 'top', 'right']) {
+    for (const [kongKind, riverAfter, activeClaimant, hasDiscard] of [
+      ['added', [], true, false],
+      ['exposed', [], true, true],
+      ['exposed', null, true, true],
+      [undefined, null, false, true],
+      [undefined, ['6p'], true, true],
+      [undefined, null, true, false],
+    ]) {
+      const display = createPracticeDisplayModel({ now: () => 3000 });
+      const pung = Array(3).fill('6p');
+      const kong = Array(4).fill('6p');
+      const discard = { id: 'claimed', position: 'bottom', tile: '6p', ordering: 'observed', source: { timeMs: 900 } };
+      function push(index, time, after) {
+        const active = after && !activeClaimant ? 'bottom' : position;
+        const value = sample(index, time, { waiting: true, active });
+        value.table.state.discardHistory = hasDiscard ? [discard] : [];
+        value.river = after ? riverAfter : hasDiscard ? ['6p'] : [];
+        for (const seat of value.table.state.seats) {
+          seat.melds = seat.position !== position ? [] : after ? [kong] : kongKind === 'added' ? [pung] : [];
+        }
+        return display.observe(value);
+      }
+      push(1, 950, false);
+      push(2, 1100, false);
+      push(3, 1250, true);
+      const result = push(4, 1400, true);
+      const events = result.events.filter(event => event.action === 'kong');
+      assert.equal(events.length, 1);
+      assert.equal(events[0].position, position);
+      assert.equal(events[0].kongKind, kongKind);
+      assert.deepEqual(events[0].tiles, kong);
+    }
+  }
+});
+
 test('seat activity keeps confirmed discard order, stable calls and an observed no-chow transition', () => {
   const display = createPracticeDisplayModel({ now: () => 2100 });
   const left = result => result.seats.find(seat => seat.position === 'left').activity;
   const entry = (id, position, tile, timeMs, ordering = 'observed') => ({ id, position, tile, ordering, source: { timeMs } });
   const rows = [entry('unknown-order', 'left', '1p', 850, 'unknown'), entry('discard-top', 'top', '4s', 900)];
-  function frame(index, timeMs, { active = 'top', wall = 51, groups = [], history = rows, roundId } = {}) {
-    const value = sample(index, timeMs + 200, { waiting: true, active });
+  function frame(index, timeMs, { active = 'top', wall = 51, groups = [], history = rows, roundId, foreground = true } = {}) {
+    const value = sample(index, timeMs + 200, { waiting: true, active, foreground });
     if (roundId) value.table.roundId = roundId;
     Object.assign(value.table.state, { remainingTiles: wall, turnDirection: 'counterclockwise', discardHistory: history });
     for (const seat of value.table.state.seats) seat.melds = seat.position === 'left' ? groups : [];
@@ -111,7 +239,10 @@ test('seat activity keeps confirmed discard order, stable calls and an observed 
     ['kong', 'left', kong], ['peng', 'left', pung], ['chi', 'left', chow],
   ]);
   assert.deepEqual(left(display.block('window-not-foreground')).map(({ kind }) => kind), ['pass', 'discard', 'chi', 'discard', 'peng', 'kong']);
-  assert.deepEqual(left(frame(57, 2100, { history: [], roundId: 'round-2' })), []);
+  const background = frame(57, 2075, { active: 'left', groups: [chow, kong], foreground: false,
+    history: [...withDiscards, entry('discard-left-3', 'left', 'S', 2050)] });
+  assert.deepEqual(left(background).at(-1).tiles, ['S']);
+  assert.deepEqual(left(frame(58, 2100, { history: [], roundId: 'round-2' })), []);
 });
 
 test('only a later observed discard can confirm sent input, and a gap removes previous advice', () => {
@@ -355,4 +486,12 @@ test('saved layout stays local and survives a new board display URL and port', a
   });
   await writeFile(layoutFile, '{');
   assert.equal(await (await fetch(relaunched.url + 'layout')).json(), null);
+});
+
+test('the monitor labels the local turn stage only when its starting turn is known', () => {
+  for (const [ownTurns, stage] of [[1, '上巡'], [5, '上巡'], [6, '中巡'], [10, '中巡'], [11, '下巡']]) {
+    assert.equal(ownTurnScopeLabel({ startObserved: true, ownTurns }), `本人第 ${ownTurns} 巡（${stage}）`);
+  }
+  assert.equal(ownTurnScopeLabel({ startObserved: true, ownTurns: 0 }), '遊戲巡數未知');
+  assert.equal(ownTurnScopeLabel({ startObserved: false, ownTurns: 8 }), '遊戲巡數未知');
 });

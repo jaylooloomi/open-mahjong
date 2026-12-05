@@ -7,9 +7,98 @@ const honorFaces = { E: 0x1f000, S: 0x1f001, W: 0x1f002, N: 0x1f003, C: 0x1f004,
 const suitFaces = { m: 0x1f007, s: 0x1f010, p: 0x1f019 };
 const honorColumns = { E: 0, S: 1, W: 2, N: 3, F: 5, C: 6, P: 7 };
 const suitRows = { s: 0, m: 1, p: 2 };
+const ranksByDiscard = ['1', '12', '123', '12347', '23578', '36789', '789', '89', '9'];
+const pressureRanks = ['', '1', '12', '123', '2378', '789', '89', '9', ''];
+
+export function discardInference(thrown, sharedMarks = [], pressured = new Set()) {
+  const marked = new Set([...thrown, ...sharedMarks]);
+  for (const tile of thrown) {
+    const match = /^([1-9])([mps])$/.exec(tile);
+    if (!match) continue;
+    const [, rank, suit] = match;
+    for (const projected of ranksByDiscard[Number(rank) - 1]) marked.add(projected + suit);
+    for (const projected of pressureRanks[Number(rank) - 1]) pressured.add(projected + suit);
+    const lower = Number(rank);
+    if (lower <= 3 && thrown.has((lower + 6) + suit)) marked.add((lower + 3) + suit);
+  }
+  return marked;
+}
+
+export function publicTileCounts(river, seats) {
+  const counts = new Map();
+  const publicMelds = seats.flatMap(seat => {
+    const concealed = new Set((seat?.activity ?? [])
+      .filter(entry => entry.kongKind === 'concealed').map(entry => entry.tiles[0]));
+    return (seat?.melds ?? []).filter(group => !(group.length === 4 && concealed.has(group[0]))).flat();
+  });
+  const visible = [...(river ?? []), ...publicMelds];
+  for (const tile of visible) {
+    if (/^(?:[1-9][mps]|[ESWNCFP])$/u.test(tile)) counts.set(tile, (counts.get(tile) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function publicThreeTiles(river, seats, counts = publicTileCounts(river, seats)) {
+  return new Set([...counts].filter(([, count]) => count >= 3 && count <= 4).map(([tile]) => tile));
+}
+
+export function sandwichInference(discards, publicTiles = new Set()) {
+  const marked = new Set();
+  for (const tile of publicTiles) {
+    const rank = Number(tile[0]);
+    const suit = tile[1];
+    if (!suits[suit]) continue;
+    for (const [edge, step] of [[1, 1], [9, -1]]) {
+      const distance = Math.abs(rank - edge);
+      if (distance < 1 || distance > 4) continue;
+      const segment = Array.from({ length: distance }, (_, index) => edge + step * index);
+      if (segment.some(face => Math.abs(face - rank) <= 3 && discards.has(face + suit))) {
+        for (const face of segment) marked.add(face + suit);
+      }
+    }
+  }
+  for (const suit of Object.keys(suits)) {
+    for (let lower = 1; lower <= 7; lower++) {
+      for (let upper = lower + 2; upper <= Math.min(9, lower + 6); upper++) {
+        const low = lower + suit;
+        const high = upper + suit;
+        const gap = upper - lower - 1;
+        if (!(discards.has(low) && (discards.has(high) || publicTiles.has(high)) ||
+          publicTiles.has(low) && (discards.has(high) || gap <= 2 && publicTiles.has(high)))) continue;
+        const inset = gap <= 3 ? 1 : gap - 2;
+        for (let middle = lower + inset; middle <= upper - inset; middle++) marked.add(middle + suit);
+      }
+    }
+  }
+  return marked;
+}
+
+export function passLineInference(discards, passed, otherBlackTiles = []) {
+  const marked = new Set();
+  const pressed = new Set();
+  discardInference(discards, [], pressed);
+  const excluded = new Set([...discards, ...pressed, ...otherBlackTiles, ...passed]);
+  const endpoints = [...discards].filter(tile => /^[1-9][mps]$/u.test(tile));
+  for (const tile of passed) {
+    if (!/^[1-9][mps]$/u.test(tile)) continue;
+    const rank = Number(tile[0]);
+    for (const endpoint of endpoints) {
+      if (endpoint[1] !== tile[1]) continue;
+      const edge = Number(endpoint[0]);
+      const low = Math.min(rank, edge);
+      const high = Math.max(rank, edge);
+      if (high - low > 6) continue;
+      for (let other = low + 1; other < high; other++) {
+        const candidate = other + tile[1];
+        if ((other - rank) % 3 === 0 && !excluded.has(candidate)) marked.add(candidate);
+      }
+    }
+  }
+  return marked;
+}
 const activityKinds = new Map([
   ['discard', ['捨牌', '打']], ['chi', ['吃牌', '吃']], ['peng', ['碰牌', '碰']], ['kong', ['槓牌', '槓']],
-  ['pass', ['未吃 · 已看到上家正常摸牌，前一張留在牌河', '未吃']], ['meld', ['副露', '露']], ['win', ['胡牌', '胡']],
+  ['pass', ['未吃 · 已看到輪到下家摸牌，前一張留在牌河', '未吃']], ['meld', ['副露', '露']], ['win', ['胡牌', '胡']],
 ]);
 const riskLevels = { low: '低', medium: '中', high: '高', 'very-high': '極高' };
 const recommendationKinds = [['balanced', '攻守兼顧'], ['attack', '進攻首選'], ['defense', '防守首選']];
@@ -21,6 +110,7 @@ const adviceStates = new Map([
   ['waiting-action', '請先完成目前的牌桌動作'],
   ['settlement', '本局已結算'],
   ['expired', '本巡建議已逾時'],
+  ['expired-without-advice', '本巡逾時，未取得可用建議'],
   ['unknown', '尚未取得可用建議'],
 ]);
 const lateRoundRemainingTiles = 16;
@@ -43,7 +133,7 @@ const captureStatuses = {
 const liveCaptureReasons = new Map([
   ['capture-region-reselection-required', '視窗大小或縮放已改變。'],
   ['capture-region-not-on-one-monitor', '請將牌桌完整移到同一個螢幕。'],
-  ['capture-region-occluded', 'A · 螢幕區域擷取因牌桌被遮住而暫停。請移開遮擋視窗，或在設定切換至 B · 指定視窗。'],
+  ['capture-region-occluded', '螢幕區域擷取因牌桌被遮住而暫停。請移開遮擋視窗，或在設定切換至 指定視窗。'],
   ['capture-geometry-changed', '視窗正在移動，等待位置穩定。'],
   ['window-not-foreground', '請把牌桌切到前景。'],
 ]);
@@ -120,6 +210,12 @@ function timestamp(ms) {
   return two(Math.floor(hundredths / 6000)) + ':' + two(Math.floor(hundredths / 100) % 60) + '.' + two(hundredths % 100);
 }
 
+export function ownTurnScopeLabel({ startObserved, ownTurns }) {
+  if (!startObserved || !Number.isSafeInteger(ownTurns) || ownTurns < 1) return '遊戲巡數未知';
+  const stage = ownTurns <= 5 ? '上巡' : ownTurns <= 10 ? '中巡' : '下巡';
+  return `本人第 ${ownTurns} 巡（${stage}）`;
+}
+
 function scopeLabel(value, unit, pattern) {
   if (Number.isSafeInteger(value) && value >= 0) return '第 ' + value + ' ' + unit;
   const id = nonempty(value);
@@ -169,7 +265,8 @@ function markBounds(bounds, board) {
  * The host provides the image in the model's capture coordinates.
  */
 export function mountBoardDisplay(root, {
-  onMode, onAuto, onCapturePaused, onSelectTarget, onClickMode, onOverlay, onStrategyMode, onStrategyStyle, readOnly = false,
+  onMode, onAuto, onCapturePaused, onSelectTarget, onClickMode, onOverlay, onStrategyMode, onStrategyStyle,
+  onPracticePreference, onPracticeOverlay, onRestartMonitoring, onCaptureMode, onReplayEvent, readOnly = false,
 } = {}) {
   const doc = root.ownerDocument;
   const canControlCapture = !readOnly && typeof onCapturePaused === 'function' && typeof onSelectTarget === 'function';
@@ -184,9 +281,15 @@ export function mountBoardDisplay(root, {
           <button type="button" class="display-mode" data-mode-choice="side">側邊板</button>
         </div>
         <label class="display-auto"><input type="checkbox" ${readOnly ? '' : 'role="switch" '}data-board-auto> 自動點牌</label>
+        ${!readOnly && onPracticeOverlay ? '<label class="display-auto"><input type="checkbox" role="switch" data-practice-overlay disabled> 原遊戲浮標</label>' : ''}
         ${canControlCapture ? `<div class="display-capture-controls" role="group" aria-label="視窗擷取控制" hidden>
           <button type="button" class="display-capture-control" data-capture-pause disabled>暫停擷取</button>
           <button type="button" class="display-capture-control" data-capture-select disabled>重新框選</button>
+          ${onRestartMonitoring ? '<button type="button" class="display-capture-control" data-capture-restart disabled>重新開始</button>' : ''}
+          ${onCaptureMode ? `<div class="display-modes" role="group" aria-label="擷取方式" data-capture-mode>
+            <button type="button" class="display-mode" data-capture-mode-choice="screen" disabled>螢幕區域</button>
+            <button type="button" class="display-mode" data-capture-mode-choice="window" disabled>指定視窗</button>
+          </div>` : ''}
         </div>` : ''}
         ${canShowWindows ? `<div class="display-windows-input" role="group" aria-label="視窗點擊與標註" hidden>
           <label class="display-auto" title="無障礙點擊保留實體游標位置。"><input type="checkbox" role="switch" data-windows-cursor disabled> 保留游標</label>
@@ -222,8 +325,13 @@ export function mountBoardDisplay(root, {
         </section>
       </div>
       <div class="display-side">
-        <section class="display-panel display-decision">
-          <div class="display-heading"><h2>總推薦</h2><small data-board-deadline></small></div>
+        <section class="display-panel display-decision"${!readOnly && onPracticePreference ? ' data-split-advice' : ''}>
+          <div class="display-discard-advice">
+          <div class="display-heading display-advice-heading"><h2>總推薦</h2>${readOnly ? '<small data-board-deadline></small>' : ''}
+          ${!readOnly && onPracticePreference ? `<div class="display-strategy"><div class="display-strategy-controls">
+            <label>打法 <select data-practice-preference disabled><option value="offense">偏進攻</option><option value="balanced">均衡</option><option value="defense">偏保守</option></select></label>
+          </div></div>` : ''}
+          </div>
           ${canShowWindows ? `<div class="display-strategy" data-windows-strategy hidden>
             <div class="display-strategy-controls">
               <label>攻守 <select data-windows-strategy-mode disabled><option value="offense">偏進攻</option><option value="defense">偏防守</option></select></label>
@@ -241,6 +349,15 @@ export function mountBoardDisplay(root, {
           ${canShowWindows ? `<details class="display-risk-details" data-windows-risk-details hidden>
             <summary></summary><ul></ul>
           </details>` : ''}
+          </div>
+          <section class="display-claim-advice" data-claim-advice hidden aria-label="當前進牌建議">
+            <div class="display-heading"><h3>當前進牌建議</h3></div>
+            <div class="display-hero">
+              <div class="display-tile" data-claim-badge></div>
+              <div><div class="display-choice" data-claim-choice></div><small data-claim-summary></small></div>
+            </div>
+            <ul class="display-reason display-claim-options" data-claim-options></ul>
+          </section>
         </section>
         ${readOnly ? `<details class="display-panel display-comparison" open>
           <summary>全部候選牌位 <small data-candidate-count></small></summary>` :
@@ -257,13 +374,121 @@ export function mountBoardDisplay(root, {
           </div>
         ${readOnly ? '</details>' : '</section>'}
         <section class="display-panel display-analysis">
-          <div class="display-heading"><h2>四家分析</h2><small data-board-analysis-state>等牌組推估</small></div>
+          <div class="display-heading"><h2>四家分析</h2><small data-board-analysis-state>等牌組推估</small>
+            ${readOnly ? '' : '<button type="button" class="display-analysis-hint" data-analysis-hint aria-label="牌面標記說明" title="牌面標記說明">!</button>'}
+          </div>
+          ${readOnly ? '' : `<dialog class="display-panel display-analysis-legend" data-analysis-legend aria-labelledby="display-analysis-legend-heading">
+            <form method="dialog">
+              <h3 id="display-analysis-legend-heading">牌面標記說明</h3>
+              <button class="display-settings-close" aria-label="關閉牌面標記說明"><span aria-hidden="true">×</span></button>
+            </form>
+            <ul></ul>
+          </dialog>`}
           <div class="display-seats"${readOnly ? '' : ' tabindex="0" role="region" aria-label="四家分析明細"'}></div>
         </section>
       </div>
     </div>`;
 
   const query = selector => root.querySelector(selector);
+  let replaySessionId;
+  let replayRequest;
+  const replayDialog = onReplayEvent && doc.createElement('dialog');
+  if (replayDialog) {
+    replayDialog.className = 'display-panel display-analysis-legend display-event-replay';
+    replayDialog.setAttribute('aria-labelledby', 'display-event-replay-title');
+    replayDialog.innerHTML = '<form method="dialog"><h3 id="display-event-replay-title">事件快照</h3><button class="display-settings-close" aria-label="關閉事件快照"><span aria-hidden="true">×</span></button></form><div data-replay-content aria-live="polite"></div>';
+    replayDialog.addEventListener('close', () => replayRequest?.abort());
+    root.append(replayDialog);
+  }
+
+  async function showReplay(sessionId, eventId) {
+    replayRequest?.abort();
+    const request = new AbortController();
+    replayRequest = request;
+    const content = replayDialog.querySelector('[data-replay-content]');
+    content.textContent = '載入事件快照…';
+    if (!replayDialog.open) replayDialog.showModal();
+    try {
+      const snapshot = await onReplayEvent(sessionId, eventId, request.signal);
+      if (request.signal.aborted) return;
+      if (!snapshot) {
+        content.textContent = '這筆事件沒有可回放的快照。';
+        return;
+      }
+      const { event, state, seats, decision, historical, recomputed } = snapshot;
+      const heading = node('h4', [timestamp(event.timeMs), event.label].filter(Boolean).join(' · '));
+      const cards = node('div', undefined, 'display-replay-seats');
+      for (const position of ['right', 'top', 'left', 'bottom']) {
+        const seat = seats.find(item => item.position === position);
+        const card = node('section');
+        card.append(node('h4', position === 'bottom' ? '本人' : seatHeading(position, state.turnDirection)));
+        const hand = seat?.hand;
+        if (position === 'bottom' || Array.isArray(hand)) {
+          const tiles = node('div', undefined, 'display-replay-hand');
+          if (hand?.length) tiles.append(...hand.map(tile => {
+            const icon = tileIcon(tile);
+            icon.removeAttribute('aria-hidden');
+            return icon;
+          }));
+          else tiles.textContent = '手牌未知';
+          card.append(tiles);
+        }
+        for (const action of array(seat?.activity)) {
+          const kind = activityKinds.get(action.kind)?.[0] ?? '動作';
+          card.append(node('div', kind + ' ' + array(action.tiles).map(tileLabel).join('、')));
+        }
+        if (!seat?.activity?.length) card.append(node('div', '無已確認動作'));
+        cards.append(card);
+      }
+      const restored = recommendations(decision, array(decision?.candidates), 'overall');
+      const rerun = recomputed?.discard;
+      const rerunFaces = recommendations(rerun, array(rerun?.candidates), 'overall');
+      const claim = state.claimAdvice;
+      const callLabels = { chi: '吃', peng: '碰', kong: '槓', pass: '過', hu: '胡牌', 'self-draw': '自摸' };
+      const replayAdvice = node('div', undefined, 'display-replay-advice');
+      replayAdvice.append(
+        node('div', (historical ? '當時出牌參考' : '當時出牌建議') + ' · ' + (distinctTiles(restored).join('、') || '未知')),
+        node('div', '當時進牌建議 · ' + (claim?.recommendedVariant || callLabels[claim?.recommended] || '未知')),
+        node('div', '重算出牌 · ' + (distinctTiles(rerunFaces).join('、') || '未知')),
+        node('div', '重算進牌 · ' + (recomputed?.claim?.recommendedVariant || callLabels[recomputed?.claim?.recommended] || '未知')),
+      );
+      const candidateList = node('details', undefined, 'display-replay-candidates');
+      candidateList.append(node('summary', '查看當時候選與可選動作'));
+      const candidates = decision?.candidates ?? [];
+      for (const candidate of candidates) {
+        candidateList.append(node('div', [tileLabel(candidate.tile), slotLabel(candidate.slotId),
+          candidate.offense && candidate.offense.shanten + ' 進聽',
+          candidate.offense && '受入上限 ' + candidate.offense.ukeire + ' 張',
+        ].filter(Boolean).join(' · ')));
+      }
+      const options = array(snapshot.observedOptions).filter(option => option.state === 'enabled' && option.label);
+      if (options.length) candidateList.append(node('div', '畫面選項 · ' + options.map(option => option.label).join('、')));
+      if (candidates.length || options.length) replayAdvice.append(candidateList);
+      content.replaceChildren(heading, replayAdvice, cards);
+    } catch {
+      if (!request.signal.aborted) content.textContent = '無法讀取事件快照。';
+    }
+  }
+  const analysisLegend = query('[data-analysis-legend]');
+  if (analysisLegend) {
+    const examples = [
+      ['6p', ['marked'], '黑底', '已捨出、公開三張或四張、符合上下壓或夾擊，或同種字牌已捨兩張或被碰出。捨五會把同花色的二、三、七、八也標黑。夾擊的同花色兩端之間，隔一到三張全標黑，隔四張標中央兩張，隔五張標正中一張。數字標在實際公開三張或四張的牌上。同花色兩端各公開至少三張時，中間隔一或兩張都標黑。公開至少三張的牌與同側邊張之間，若該段最多四張，且該家捨過距它三格以內的牌，整段標黑。'],
+      ['2p', ['passed'], '紅叉', '監控記到這家未吃這張牌。同時有推估時，優先顯示紅叉。'],
+      ['3p', ['estimated'], '白底＋灰叉', '同路推估。例如捨六筒，推三筒。未吃延伸以同一家、同花色的已確認未吃和實際捨牌為兩端，中間隔一到五種時，區間內同路且非黑底、非紅叉的牌加灰叉。'],
+    ];
+    const list = analysisLegend.querySelector('ul');
+    for (const [tile, marks, title, description] of examples) {
+      const row = node('li');
+      const face = node('span', undefined, 'display-inference-group');
+      for (const mark of marks) face.setAttribute('data-inference-' + mark, '');
+      face.append(tileIcon(tile));
+      const label = node('div');
+      label.append(node('strong', title), node('p', description));
+      row.append(face, label);
+      list.append(row);
+    }
+    query('[data-analysis-hint]').addEventListener('click', () => analysisLegend.showModal());
+  }
   const modeButtons = [...root.querySelectorAll('[data-mode-choice]')];
   const auto = query('[data-board-auto]');
   const captureButtons = query('.display-capture-controls');
@@ -306,8 +531,11 @@ export function mountBoardDisplay(root, {
   let callout;
   const renderedSeats = new Map();
   const seatActivities = new Map();
+  let seatsRenderKey;
   let renderedEvents = new Map();
   let decisionKey;
+  let claimTile;
+  let claimOptionsKey;
   let comparisonKey;
   let ownWaitsKey;
   let candidatesById = new Map();
@@ -457,6 +685,16 @@ export function mountBoardDisplay(root, {
   targetOverlay?.addEventListener('change', () => onOverlay?.(targetOverlay.checked));
   strategyMode?.addEventListener('change', () => onStrategyMode?.(strategyMode.value));
   strategyStyle?.addEventListener('change', () => onStrategyStyle?.(strategyStyle.value));
+  const practicePreference = query('[data-practice-preference]');
+  const practiceOverlay = query('[data-practice-overlay]');
+  practicePreference?.addEventListener('change', () => onPracticePreference(practicePreference.value));
+  practiceOverlay?.addEventListener('change', () => onPracticeOverlay(practiceOverlay.checked));
+  const restartMonitoring = query('[data-capture-restart]');
+  restartMonitoring?.addEventListener('click', () => onRestartMonitoring());
+  const captureModeButtons = [...root.querySelectorAll('[data-capture-mode-choice]')];
+  for (const button of captureModeButtons) button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') !== 'true') onCaptureMode(button.dataset.captureModeChoice);
+  });
   auto.disabled = readOnly || typeof onAuto !== 'function';
   if (!auto.disabled) auto.addEventListener('change', () => {
     const requested = auto.checked;
@@ -540,23 +778,26 @@ export function mountBoardDisplay(root, {
     while (annotations.childElementCount > labels.length) annotations.lastElementChild.remove();
   }
 
-  function showDecision(model, candidates, recommended) {
-    const decision = model.decision;
-    const previous = !readOnly && !recommended.length ? model.lastPreviewDecision : null;
-    const previousChoices = recommendations(previous, array(previous?.candidates), 'overall');
-    const saved = previousChoices.length > 0 &&
-      (['expired', 'waiting-rack'].includes(model.adviceState) || model.analysisPaused === true);
-    const displayed = saved ? previousChoices : recommended;
+  function showDecision(model, decision, candidates, displayed, saved) {
     const selected = displayed[0];
     const remaining = model.remainingMs;
-    setText(query('[data-board-deadline]'), Number.isFinite(remaining)
+    if (readOnly) setText(query('[data-board-deadline]'), Number.isFinite(remaining)
       ? '剩 ' + (Math.ceil(Math.max(0, remaining) / 100) / 10).toFixed(1) + ' 秒' : '出牌時限未知');
     const names = selected ? distinctTiles(displayed) : ['—'];
+    const faces = [...new Set(displayed.map(candidate => candidate.tile))];
     const tied = displayed.length > 1;
+    const listening = displayed.filter(candidate => candidate.offense?.shanten === 0);
+    const waitsLabel = [...new Set(listening.map(candidate => {
+      const waits = array(candidate.offense.improvements).filter(item => item.shanten === -1);
+      return tileLabel(candidate.tile) + ' → ' + waits.map(item => tileLabel(item.tile)).join('、') +
+        '（最多 ' + candidate.offense.ukeire + ' 張，風險' + riskLabel(candidate.dealInRisk) + '）';
+    }))].join('　');
     const stateLabel = !readOnly ? adviceStates.get(model.adviceState) : null;
-    const slots = saved ? stateLabel : selected ? '牌位 ' + recommended.map(item => slotLabel(item.slotId)).join(' · ')
+    const slots = saved ? stateLabel : selected ? '牌位 ' + displayed.map(item => slotLabel(item.slotId)).join(' · ')
       : stateLabel ?? (decision?.eligible === false ? '尚不可出牌' : '等待可判斷的牌局資料');
-    const reason = selected ? reasons(selected) || '推薦理由未知' : '';
+    const heldReasons = candidates.length && candidates.every(candidate => candidate.legal !== 'valid')
+      ? [...new Set(candidates.map(reasons).filter(Boolean))] : [];
+    const reason = selected ? reasons(selected) || '推薦理由未知' : heldReasons.length === 1 ? heldReasons[0] : '';
     const tags = recommendationKinds.map(([kind, label]) => {
       const choices = recommendations(decision, candidates, kind);
       const faces = distinctTiles(choices).join('、');
@@ -565,25 +806,36 @@ export function mountBoardDisplay(root, {
     });
     const action = model.action;
     if (action) tags.unshift((nonempty(action.label) ?? '點牌') + ' · ' + statusLabel(action.status));
-    const nextDecisionKey = JSON.stringify([names, tied, saved, slots, reason, tags]);
+    const nextDecisionKey = JSON.stringify([names, tied, saved, slots, reason, tags, waitsLabel]);
     if (nextDecisionKey !== decisionKey) {
       decisionKey = nextDecisionKey;
-      recommendedTiles.replaceChildren(...names.map(name => node('span', name, 'display-tile')));
+      recommendedTiles.replaceChildren(...(!readOnly && selected ? faces.map(tile => {
+        const card = node('span', undefined, 'display-tile');
+        card.setAttribute('role', 'img');
+        card.setAttribute('aria-label', tileLabel(tile));
+        card.append(tileIcon(tile));
+        return card;
+      }) : names.map(name => node('span', name, 'display-tile'))));
       query('.display-hero').toggleAttribute('data-tied', tied);
-      query('.display-choice').textContent = saved ? '本巡最後建議' : tied ? '並列推薦' : selected ? '打 ' + names[0] : unknown;
+      const choice = query('.display-choice');
+      choice.textContent = saved ? (selected.legal === 'unknown' ? '參考建議 · 可出牌待確認' : '本巡最後建議')
+        : tied ? '並列推薦' : selected ? (readOnly ? '打 ' + names[0] : '建議打出') : unknown;
+      if (waitsLabel) {
+        const badge = node('span', '聽', 'display-pill display-listening-label');
+        choice.prepend(badge);
+      }
       query('[data-recommended-slot]').textContent = slots;
-      query('.display-reason').textContent = reason;
+      query('.display-reason').textContent = [waitsLabel, reason].filter(Boolean).join(' ');
       pills.replaceChildren(...tags.map(tag => node('span', tag, 'display-pill')));
     }
     if (lastAdvice) {
-      const showPrevious = !saved && previousChoices.length > 0;
-      setText(lastAdvice, showPrevious ? '上次建議 · ' + distinctTiles(previousChoices).join('、') : '');
-      lastAdvice.hidden = !showPrevious;
+      lastAdvice.hidden = true;
     }
 
-    setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates) ? candidates.length + ' 個' : unknown);
-    const recommendedIds = new Set(recommended.map(candidate => candidate.slotId));
-    const orderedCandidates = [...recommended, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
+    setText(query('[data-candidate-count]'), Array.isArray(decision?.candidates)
+      ? (saved ? '本巡最後候選 · ' : '') + candidates.length + ' 個' : unknown);
+    const recommendedIds = new Set(displayed.map(candidate => candidate.slotId));
+    const orderedCandidates = [...displayed, ...candidates.filter(candidate => !recommendedIds.has(candidate.slotId))];
     const entries = orderedCandidates.map(candidate => ({ id: candidate.slotId, tile: tileLabel(candidate.tile),
       recommended: recommendedIds.has(candidate.slotId), metrics: [numberLabel(candidate.offense?.shanten),
         numberLabel(candidate.offense?.ukeire), riskLabel(candidate.dealInRisk), impactLabel(candidate.nextSeatImpact)],
@@ -642,22 +894,42 @@ export function mountBoardDisplay(root, {
 
   function showSeat(name, seat, waits, position = null) {
     const publicView = position === null;
+    const handOnly = !readOnly && position === 'bottom';
     const card = node('article', undefined, publicView ? 'display-seat display-public' : 'display-seat');
     if (!publicView) card.dataset.seatPosition = position;
     const heading = readOnly ? card : node('header', undefined, 'display-seat-heading');
     const body = readOnly ? card : node('div', undefined, 'display-seat-data');
     heading.append(node('h3', name));
-    if (waits.status) heading.append(node('small', waits.status));
-    else if (!readOnly && publicView) heading.append(node('small', '尚無可顯示的推估'));
-    if (!publicView) {
+    if (!handOnly && waits.status && (readOnly || !publicView || waits.groups.length)) {
+      heading.append(node('small', waits.status));
+    }
+    if (!publicView && readOnly) {
       const hand = Array.isArray(seat?.hand) ? seat.hand.map(tileLabel).join('、') || '0 張' : unknown;
       const melds = Array.isArray(seat?.melds) ? seat.melds.map(group => array(group).map(tileLabel).join('、')).join('／') || '0 組' : unknown;
       const facts = readOnly ? card : node('div', undefined, 'display-seat-facts');
       facts.append(node('small', '手牌 ' + hand), node('small', '副露 ' + melds + ' · 捨牌 ' + numberLabel(seat?.discardCount)));
       if (!readOnly) body.append(facts);
+    } else if (position === 'bottom' && array(seat?.hand).length) {
+      const hand = node('div', undefined, 'display-seat-facts display-seat-hand');
+      hand.append(node('small', '手牌'));
+      const faces = node('span', undefined, 'display-public-wait-faces');
+      for (const tile of seat.hand) {
+        const icon = tileIcon(tile);
+        icon.removeAttribute('aria-hidden');
+        icon.setAttribute('role', 'img');
+        icon.setAttribute('aria-label', tileLabel(tile));
+        faces.append(icon);
+      }
+      hand.append(faces);
+      if (Number.isInteger(seat.shanten)) {
+        const state = seat.shanten < 0 ? '成牌' : seat.shanten === 0
+          ? (seat.hand.length % 3 === 2 ? '可聽牌' : '已聽牌') : seat.shanten + ' 進聽';
+        hand.append(node('small', '（' + state + '）'));
+      }
+      body.append(hand);
     }
     const list = node('ul', undefined, 'display-waits');
-    for (const group of waits.groups) {
+    for (const group of handOnly ? [] : waits.groups) {
       const line = node('li');
       const name = tileGroup(group?.tiles);
       const probability = percent(group?.probability);
@@ -673,18 +945,47 @@ export function mountBoardDisplay(root, {
       list.append(line);
     }
     if (list.childElementCount) body.append(list);
-    if (!readOnly && !publicView) {
+    if (!readOnly && !handOnly) {
       let activity = seatActivities.get(position);
       if (!activity) {
         const list = node('ol', undefined, 'display-seat-activity');
         list.tabIndex = 0;
         list.hidden = true;
-        activity = { list, rows: new Map(), scope: undefined };
+        const discardRow = node('div', undefined, 'display-seat-facts display-discard-row');
+        discardRow.hidden = true;
+        discardRow.append(node('small', '捨牌'), list);
+        const inference = node('div', undefined, 'display-seat-facts display-discard-row display-inference');
+        inference.append(node('small', '斷牌'));
+        const cells = node('div', undefined, 'display-inference-cells');
+        inference.append(cells);
+        for (const [title, code, honorTitle, honors] of [
+          ['萬', 'm', '三元', ['C', 'F', 'P']],
+          ['筒', 'p', '四風', ['E', 'S', 'W', 'N']],
+          ['條', 's'],
+        ]) {
+          const row = node('div', undefined, 'display-inference-line');
+          row.append(inferenceSuit(title, [...'123456789'].map(rank => rank + code)));
+          if (honors) row.append(inferenceSuit(honorTitle, honors));
+          cells.append(row);
+        }
+        function inferenceSuit(title, tiles) {
+          const suit = node('span', undefined, 'display-inference-suit');
+          suit.append(node('small', title));
+          for (const tile of tiles) {
+            const cell = node('span', undefined, 'display-inference-group');
+            cell.dataset.inferenceTile = tile;
+            cell.title = tileLabel(tile);
+            cell.append(tileIcon(tile));
+            suit.append(cell);
+          }
+          return suit;
+        }
+        activity = { list, rows: new Map(), scope: undefined, discardRow, inference, cells };
         seatActivities.set(position, activity);
       }
-      const label = (position === 'bottom' ? '我的動作' : name + '動作') + '，依時間由早到晚';
+      const label = name + '動作順序，由早到晚';
       if (activity.list.getAttribute('aria-label') !== label) activity.list.setAttribute('aria-label', label);
-      body.append(activity.list);
+      body.append(activity.discardRow, activity.inference);
     }
     if (!readOnly) card.append(heading, body);
     return card;
@@ -692,9 +993,24 @@ export function mountBoardDisplay(root, {
 
   function showSeats(model, bySeat) {
     setText(analysisState, model.analysisPaused ? '暫停 · 上次分析' : '等牌組推估');
+    const tableSeats = [...bySeat.values()];
+    const visibleCounts = Array.isArray(model.publicTileCounts)
+      ? new Map(model.publicTileCounts) : publicTileCounts(model.visibleRiverFaces, tableSeats);
+    const scope = JSON.stringify([model.sessionId ?? model.runId, model.roundId]);
+    const seatRenderState = seat => {
+      const { status, groups } = seatWaitDisplay(seat, model.remainingTiles);
+      return [seat?.position, status, seat?.hand, seat?.shanten,
+        readOnly ? [seat?.melds, seat?.discardCount] : null,
+        groups.map(group => [tileGroup(group?.tiles), percent(group?.probability)]), seat?.activity];
+    };
+    const renderKey = JSON.stringify([scope, model.turnDirection, tableSeats.map(seatRenderState),
+      seatRenderState(model.publicView), [...visibleCounts].sort(), model.previousDiscards]);
+    if (renderKey === seatsRenderKey) return;
+    seatsRenderKey = renderKey;
     function cardFor(position, name, seat) {
       const waits = seatWaitDisplay(seat, model.remainingTiles);
-      const key = JSON.stringify([name, waits.status, seat?.hand, seat?.melds, seat?.discardCount,
+      const key = JSON.stringify([name, waits.status, seat?.hand, seat?.shanten,
+        readOnly ? [seat?.melds, seat?.discardCount] : null,
         waits.groups.map(group => [tileGroup(group?.tiles), percent(group?.probability)])]);
       const previous = renderedSeats.get(position);
       if (previous?.key === key) return previous.card;
@@ -713,16 +1029,74 @@ export function mountBoardDisplay(root, {
     }]));
     const positions = readOnly ? [...seats.keys(), null] : [downstream, 'top', upstream, null, 'bottom'];
     const cards = positions.map(position => {
-      if (position === null) return cardFor(null, '別人怎麼讀我', model.publicView);
-      const name = !readOnly && position === 'bottom' ? '真實的我' : seatHeading(position, model.turnDirection);
+      if (position === null) return cardFor(null, readOnly ? '別人怎麼讀我' : '自己', model.publicView);
+      const name = !readOnly && position === 'bottom' ? '本人' : seatHeading(position, model.turnDirection);
       return cardFor(position, name, bySeat.get(position));
     });
     cards.forEach((card, index) => {
       if (seatList.children[index] !== card) seatList.insertBefore(card, seatList.children[index] ?? null);
     });
-    const scope = JSON.stringify([model.runId, model.roundId]);
+    const publicHonors = new Map();
+    const sharedMarks = new Set();
+    const exposedHonors = new Set();
+    const publicTiles = publicThreeTiles(model.visibleRiverFaces, tableSeats, visibleCounts);
+    const exactlyThree = new Set([...publicTiles].filter(tile => visibleCounts.get(tile) === 3));
+    const exhausted = new Set([...visibleCounts].filter(([, count]) => count === 4).map(([tile]) => tile));
+    for (const position of [downstream, 'top', upstream, 'bottom']) {
+      for (const entry of array(bySeat.get(position)?.activity)) {
+        const tile = entry?.tiles?.[0];
+        if (!['E', 'S', 'W', 'N', 'C', 'F', 'P'].includes(tile)) continue;
+        if (entry.kind === 'discard') {
+          publicHonors.set(tile, (publicHonors.get(tile) ?? 0) + 1);
+        }
+      if (entry.kind === 'peng' && entry.tiles.length === 3 && entry.tiles.every(face => face === tile)) exposedHonors.add(tile);
+      }
+    }
+    for (const [tile, count] of publicHonors) if (count >= 2) sharedMarks.add(tile);
+    const sharedKey = [...sharedMarks].sort();
     for (const [position, activity] of seatActivities) {
-      showSeatActivity(activity, scope, bySeat.get(position)?.activity, activityScroll.get(position));
+      const entries = array(bySeat.get(position ?? 'bottom')?.activity)
+        .filter(entry => entry && ['discard', 'chi', 'peng', 'kong', 'pass'].includes(entry.kind));
+      const previous = model.roundId === 'round-1' ? array(model.previousDiscards?.[position ?? 'bottom']) : [];
+      const ordered = [...previous, ...entries];
+      activity.discardRow.hidden = ordered.length === 0;
+      showSeatActivity(activity, scope, ordered, activityScroll.get(position));
+      const thrown = new Set(ordered.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
+      const passed = new Set(entries.filter(entry => entry.kind === 'pass').flatMap(entry => array(entry.tiles)));
+      const eaten = new Set(entries.filter(entry => entry.kind === 'chi').flatMap(entry => array(entry.tiles)));
+      const confirmedDiscards = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
+      const sandwiched = sandwichInference(confirmedDiscards, publicTiles);
+      const passedLine = passLineInference(confirmedDiscards, passed, [...sandwiched, ...exhausted]);
+      const inferenceKey = JSON.stringify([[...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
+      if (activity.inferenceKey === inferenceKey) continue;
+      activity.inferenceKey = inferenceKey;
+      const pressured = new Set();
+      const marked = discardInference(thrown, sharedMarks, pressured);
+      for (const cell of activity.cells.querySelectorAll('[data-inference-tile]')) {
+        const tile = cell.dataset.inferenceTile;
+        const discarded = thrown.has(tile);
+        const pressure = pressured.has(tile);
+        const exposed = exposedHonors.has(tile);
+        const sharedDiscard = sharedMarks.has(tile);
+        const sandwich = sandwiched.has(tile);
+        const allVisible = exhausted.has(tile);
+        const countMark = discarded ? null : allVisible ? '4' : exactlyThree.has(tile) ? '3' : null;
+        const darkened = discarded || pressure || sandwich || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
+        const inferred = (marked.has(tile) || passedLine.has(tile)) && !darkened;
+        const crossed = passed.has(tile);
+        const highlighted = eaten.has(tile);
+        cell.toggleAttribute('data-inference-eaten', highlighted);
+        cell.toggleAttribute('data-inference-passed', crossed && !darkened);
+        cell.toggleAttribute('data-inference-marked', darkened);
+        cell.toggleAttribute('data-inference-estimated', inferred);
+        if (countMark) cell.dataset.inferenceCount = countMark;
+        else delete cell.dataset.inferenceCount;
+        cell.setAttribute('aria-label', [tileLabel(tile), highlighted && '吃牌', crossed && '未吃',
+          inferred && (passedLine.has(tile) ? '未吃同路推估' : '斷牌推估'), !discarded && pressure && '上下壓推估',
+          !discarded && sandwich && '夾擊或邊段推估', countMark === '3' && '已公開三張', allVisible && '已公開四張',
+          exposed && '字牌已被碰出', sharedDiscard && !discarded && '同種字牌已捨兩張',
+          discarded && '已捨牌'].filter(Boolean).join('，'));
+      }
       if (focused === activity.list && doc.activeElement !== focused && !activity.list.hidden)
         activity.list.focus({ preventScroll: true });
     }
@@ -756,15 +1130,16 @@ export function mountBoardDisplay(root, {
       const key = JSON.stringify([entry.id ?? index, entry.roundId, entry.kind, entry.timeMs, tiles]);
       let ticket = rows.get(key);
       if (!ticket) {
-        const [action, symbol] = entry.kind === 'meld' && !Number.isFinite(entry.timeMs) ? ['已見副露，時間未知', '已露']
-          : activityKinds.get(entry.kind) ?? ['未知動作', '？'];
+        const [action, symbol] = activityKinds.get(entry.kind) ?? ['未知動作', '？'];
         const time = timestamp(entry.timeMs);
         const names = tiles.map(tile => {
           const name = tileLabel(tile);
           return name === unknown ? '未知牌' : name;
         });
         ticket = node('li', undefined, 'display-activity-ticket');
-        ticket.title = (time === unknown ? [] : [time]).concat(action, names).join(' · ');
+        if (entry.kind === 'chi') ticket.dataset.activityChi = '';
+        const origin = entry.id?.startsWith('previous/') ? ['前次監控紀錄'] : [];
+        ticket.title = origin.concat(time === unknown ? '時間未知' : time, action, names).join(' · ');
         ticket.setAttribute('aria-label', ticket.title);
         if (entry.kind !== 'discard' || !tiles.length) {
           const badge = node('span', symbol, 'display-activity-action');
@@ -793,7 +1168,8 @@ export function mountBoardDisplay(root, {
       const label = event ? nonempty(event.label) ?? statusLabel(event.type) : '尚無事件';
       const time = event ? timestamp(event.timeMs) : null;
       const note = nonempty(event?.detail) ? !readOnly && liveCaptureReasons.get(event.detail) || event.detail : null;
-      const key = JSON.stringify([id, label, time, note]);
+      const canReplay = replayDialog && replaySessionId && Number.isSafeInteger(event?.id);
+      const key = JSON.stringify([id, label, time, note, canReplay ? replaySessionId : null]);
       const previous = renderedEvents.get(uniqueId);
       let row = previous?.row;
       if (previous?.key !== key) {
@@ -803,6 +1179,13 @@ export function mountBoardDisplay(root, {
           const detail = node('div');
           detail.append(node('strong', label));
           if (note) detail.append(node('small', note));
+          if (canReplay) {
+            const session = replaySessionId;
+            const link = node('button', '查看快照', 'display-event-replay-button');
+            link.type = 'button';
+            link.addEventListener('click', () => void showReplay(session, event.id));
+            detail.append(link);
+          }
           row.append(node('time', time), detail);
         } else row.textContent = label;
       }
@@ -830,6 +1213,19 @@ export function mountBoardDisplay(root, {
     const controlsLocked = capturePending || selecting || Boolean(windowsSnapshot &&
       (windowsSnapshot.controller !== true || windowsSnapshot.selecting === true));
     const captureUnavailable = capturePaused || needsTarget;
+    if (restartMonitoring) restartMonitoring.disabled = !captureAvailable || controlsLocked || needsTarget;
+    for (const button of captureModeButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.captureModeChoice === (model.practiceControls?.captureMode ?? 'screen')));
+      button.disabled = !captureAvailable || controlsLocked || needsTarget;
+    }
+    if (practicePreference) {
+      practicePreference.value = model.practiceControls?.strategyPreference ?? 'balanced';
+      practicePreference.disabled = !model.practiceControls || controlsLocked || needsTarget;
+    }
+    if (practiceOverlay) {
+      practiceOverlay.checked = model.practiceControls?.captureMode !== 'window' && model.practiceControls?.overlayEnabled === true;
+      practiceOverlay.disabled = !model.practiceControls || controlsLocked || model.practiceControls.captureMode === 'window';
+    }
     if (captureButtons) {
       captureButtons.hidden = !captureAvailable;
       selectCapture.hidden = captureAvailable && controls.canReselect === false;
@@ -851,25 +1247,86 @@ export function mountBoardDisplay(root, {
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.modeChoice === mode));
     auto.checked = autoEnabled;
     const holdReason = nonempty(model.blockedReason);
+    const backgroundPreview = !readOnly && model.frameIndex != null && model.board && holdReason === 'window-not-foreground';
     query('[data-board-status]').textContent = holdReason === 'capture-region-occluded' && !readOnly
-      ? '牌桌遭遮擋' : statusLabel(model.status);
-    blocked.textContent = holdReason ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
-    blocked.hidden = !holdReason;
-    query('[data-board-scope]').textContent = scopeLabel(model.roundId, '局', /(?:round-?|\/r)(\d+)$/iu) +
-      ' · ' + scopeLabel(model.turnId, '巡', /(?:turn-?|[-/]t)(\d+)$/iu);
+      ? '牌桌遭遮擋' : backgroundPreview ? '牌桌已辨識（背景）' : statusLabel(model.status);
+    blocked.textContent = holdReason && !backgroundPreview
+      ? '暫緩操作 · ' + (!readOnly && liveCaptureReasons.get(holdReason) || statusLabel(holdReason)) : '';
+    blocked.hidden = !holdReason || backgroundPreview;
+    const scope = scopeLabel(model.roundId, '局', /(?:round-?|\/r)(\d+)$/iu);
+    query('[data-board-scope]').textContent = model.roundScope
+      ? '監控' + scope + ' · ' + ownTurnScopeLabel(model.roundScope)
+      : scope + ' · ' + scopeLabel(model.turnId, '巡', /(?:turn-?|[-/]t)(\d+)$/iu);
     const clock = timestamp(model.sourceTimeMs);
     query('[data-board-clock]').textContent = clock + ' · 影格 ' + numberLabel(model.frameIndex);
 
     const bySeat = new Map(array(model.seats).filter(Boolean).map(seat => [seat.position, seat]));
-    const candidates = array(model.decision?.candidates).filter(Boolean);
-    const recommended = model.decision?.eligible === false ? [] : recommendations(model.decision, candidates, 'overall');
-    selectedCandidate = recommended[0];
+    const currentCandidates = array(model.decision?.candidates).filter(Boolean);
+    const recommended = model.decision?.eligible === false ? [] : recommendations(model.decision, currentCandidates, 'overall');
+    const previous = !readOnly && !recommended.length ? model.lastPreviewDecision : null;
+    const previousCandidates = array(previous?.candidates).filter(Boolean);
+    const previousChoices = recommendations(previous, previousCandidates, 'overall');
+    const saved = previousChoices.length > 0;
+    const candidates = saved ? previousCandidates : currentCandidates;
+    const displayed = saved ? previousChoices : recommended;
+    selectedCandidate = displayed[0];
     candidatesById = new Map(candidates.filter(candidate => candidate.slotId != null).map(candidate => [candidate.slotId, candidate]));
     if (model.turnId !== lastTurn) { inspecting = null; hovering = null; lastTurn = model.turnId; }
     drawPreview(model, imageUrl, bySeat, recommended);
-    showDecision(model, candidates, recommended);
+    showDecision(model, saved ? previous : model.decision, candidates, displayed, saved);
+    const claimPanel = query('[data-claim-advice]');
+    const claim = model.claimAdvice;
+    claimPanel.hidden = !claim && !claimPanel.parentElement.hasAttribute('data-split-advice');
+    const labels = { chi: '吃', peng: '碰', kong: '槓', pass: '過', hu: '胡牌', 'self-draw': '自摸' };
+    const badge = query('[data-claim-badge]');
+    const optionList = query('[data-claim-options]');
+    const face = claim?.tile ?? null;
+    if (claimTile !== face) {
+      claimTile = face;
+      badge.replaceChildren(face ? tileIcon(face) : doc.createTextNode('—'));
+    }
+    if (claim) {
+      const action = labels[claim.recommended];
+      const win = ['hu', 'self-draw'].includes(claim.recommended);
+      setText(query('[data-claim-choice]'), claim.recommendedVariant ? '建議選 ' + claim.recommendedVariant : action ? '建議' + action
+        : claim.options.length ? '請手動確認' : '等待辨識');
+      setText(query('[data-claim-summary]'), [
+        win ? (claim.tile ? '和牌牌面：' + tileLabel(claim.tile) : '已辨識遊戲提示，牌面待確認')
+          : claim.tile && '可叫牌：' + tileLabel(claim.tile),
+        !win && (claim.options.length ? '放槍風險未評估' : '等待確認手牌與可叫的牌'),
+      ].filter(Boolean).join(' · '));
+      const lines = claim.options.map(option => [
+        claim.selectingSequence && option.variant ? '選 ' + option.variant : labels[option.action],
+        !claim.selectingSequence && option.group?.map(tileLabel).join(' '),
+        option.discard && '打' + tileLabel(option.discard),
+        option.shanten === 0 ? (option.waits?.length ? '聽' + option.waits.map(tileLabel).join('、') : '聽牌')
+          : option.shanten + ' 進聽',
+        option.replacementPending ? '待補牌' : '受入上限 ' + option.ukeire + ' 張',
+      ].filter(Boolean).join(' · '));
+      const highlighted = claim.recommendedIndices ?? [];
+      const key = JSON.stringify([lines, highlighted]);
+      if (key !== claimOptionsKey) {
+        claimOptionsKey = key;
+        optionList.replaceChildren(...lines.map((line, index) => {
+          const row = node('li', line);
+          if (highlighted.includes(index)) {
+            row.dataset.claimRecommended = '';
+            row.setAttribute('aria-label', (highlighted.length > 1 ? '並列首選：' : '首選：') + line);
+          }
+          return row;
+        }));
+      }
+    } else {
+      setText(query('[data-claim-choice]'), '等待進牌機會');
+      setText(query('[data-claim-summary]'), '');
+      if (claimOptionsKey !== undefined) {
+        claimOptionsKey = undefined;
+        optionList.replaceChildren();
+      }
+    }
     showOwnWaits();
     showSeats(model, bySeat);
+    replaySessionId = model.sessionId;
     showEvents(model.events);
   }
 

@@ -9,6 +9,7 @@ let captureError = null;
 let windowsConnection = null;
 let windowsDisplayMode = 'attached';
 let lastLivePreview = null;
+let syncDebugRecording;
 const temporaryCapturePauses = new Set(['capture-region-occluded', 'window-not-foreground', 'window-hidden-or-minimized',
   'capture-geometry-changed', 'overlay-pixels-still-present', '擷取已暫停。']);
 
@@ -58,17 +59,91 @@ const panel = mountBoardDisplay(root, {
   onOverlay: overlayEnabled => captureCommand({ overlayEnabled }),
   onStrategyMode: strategyMode => captureCommand({ strategyMode }),
   onStrategyStyle: strategyStyle => captureCommand({ strategyStyle }),
+  ...(!windowsBoard && {
+    async onReplayEvent(sessionId, eventId, signal) {
+      const response = await fetch('./replay/' + encodeURIComponent(sessionId) + '/' + eventId, { signal });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error('無法讀取事件快照。');
+      return response.json();
+    },
+    onPracticePreference: strategyPreference => captureCommand({ strategyPreference }),
+    onPracticeOverlay: overlayEnabled => captureCommand({ overlayEnabled }),
+    onRestartMonitoring: () => captureCommand({ restartMonitoring: true }),
+    onCaptureMode: captureMode => captureCommand({ captureMode }),
+  }),
 });
 
 function setupLayout() {
   root.classList.add('live-board-display');
+  const controls = root.querySelector('.display-controls');
   const toolbar = document.createElement('div');
-  root.querySelector('.display-controls').append(toolbar);
+  const settings = document.createElement('dialog');
+  settings.className = 'display-panel display-monitor-settings';
+  settings.innerHTML = '<form method="dialog"><h2>監控設定</h2><button class="display-settings-close" aria-label="關閉監控設定"><span aria-hidden="true">×</span></button></form>';
+  const settingControls = document.createElement('div');
+  settingControls.className = 'display-settings-stack';
+  settings.append(settingControls);
+  const openSettings = document.createElement('button');
+  openSettings.type = 'button';
+  openSettings.className = 'display-capture-control';
+  openSettings.textContent = '設定';
+  openSettings.addEventListener('click', () => settings.showModal());
+  const pause = controls.querySelector('[data-capture-pause]');
+  if (pause) controls.append(pause);
+  function settingsRow(label) {
+    const row = document.createElement('div');
+    row.className = 'display-controls display-settings-row';
+    row.setAttribute('role', 'group');
+    const title = document.createElement('h3');
+    title.className = 'display-settings-title';
+    title.textContent = label;
+    row.append(title);
+    row.setAttribute('aria-label', label);
+    return row;
+  }
+  const primary = settingsRow('擷取與操作');
+  const display = settingsRow('顯示設定');
+  const other = settingsRow('除錯與重置');
+  for (const selector of ['[data-capture-mode]', '[data-capture-select]', '[data-board-auto]']) {
+    const control = controls.querySelector(selector);
+    if (control) primary.append(control.closest('label') ?? control);
+  }
+  for (const selector of ['.display-modes', '[data-practice-overlay]', '.display-windows-input']) {
+    const control = controls.querySelector(selector);
+    if (control) display.append(control.closest('label') ?? control);
+  }
+  const restart = controls.querySelector('[data-capture-restart]');
+  display.append(toolbar);
+  settingControls.append(primary, display, other);
+  if (!windowsBoard) syncDebugRecording = setupBoardRecording(other);
+  if (restart) other.append(restart);
+  controls.append(openSettings, settings);
   const grid = root.querySelector('.display-layout');
+  new MutationObserver(() => {
+    if (grid.hasAttribute('data-layout-editing')) {
+      settings.close();
+      controls.insertBefore(toolbar, settings);
+    } else display.append(toolbar);
+  }).observe(grid, { attributes: true, attributeFilter: ['data-layout-editing'] });
   const comparison = grid.querySelector('.display-comparison');
   const waits = grid.querySelector('.display-our-waits');
+  const events = grid.querySelector('.display-stream');
+  events.dataset.layoutFixed = '';
+  const toggleEvents = document.createElement('button');
+  toggleEvents.type = 'button';
+  toggleEvents.className = 'display-capture-control';
+  toggleEvents.textContent = '即時事件流';
+  events.id = 'live-board-events';
+  toggleEvents.setAttribute('aria-controls', events.id);
+  toggleEvents.setAttribute('aria-expanded', 'false');
+  grid.dataset.eventsCollapsed = '';
+  toggleEvents.addEventListener('click', () => {
+    const collapsed = grid.toggleAttribute('data-events-collapsed');
+    toggleEvents.setAttribute('aria-expanded', String(!collapsed));
+  });
+  openSettings.before(toggleEvents);
   grid.id = 'live-board-layout';
-  grid.querySelector('.display-decision h2').textContent = '本巡出牌建議';
+  grid.querySelector('.display-decision h2').textContent = '當前出牌建議';
   const main = grid.querySelector('.display-board-column');
   const middle = grid.querySelector('.display-side');
   const side = document.createElement('div');
@@ -86,10 +161,10 @@ function setupLayout() {
   }
   main.append(panel('board', '牌桌', grid.querySelector('.display-preview')),
     panel('waits', '出牌後的聽張', waits));
-  middle.append(panel('advice', '本巡出牌建議', grid.querySelector('.display-decision')),
+  middle.append(panel('advice', '當前出牌建議', grid.querySelector('.display-decision')),
     panel('analysis', '四家分析', grid.querySelector('.display-analysis')));
   side.append(panel('candidates', '全部候選牌位', comparison),
-    panel('events', '即時事件流', grid.querySelector('.display-stream')));
+    panel('events', '即時事件流', events));
 
   new ResizeObserver(([{ borderBoxSize }]) => {
     grid.style.setProperty('--waits-card-height', `${borderBoxSize[0].blockSize}px`);
@@ -113,6 +188,85 @@ function setupLayout() {
   });
 }
 
+function setupBoardRecording(toolbar) {
+  if (typeof MediaRecorder !== 'function' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') return;
+  const image = root.querySelector('[data-board-image]');
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d', { alpha: false });
+  const label = document.createElement('label');
+  label.className = 'display-auto';
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.setAttribute('role', 'switch');
+  toggle.disabled = true;
+  label.append(toggle, ' 除錯錄影');
+  toolbar.append(label);
+  const status = document.createElement('small');
+  status.setAttribute('role', 'status');
+  label.after(status);
+  let recorder;
+  let recordingScope;
+  let saving = Promise.resolve();
+  const drawable = () => !image.hidden && image.complete && image.naturalWidth > 0;
+  const draw = () => context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  function syncRecording() {
+    const scope = current?.roundId ? JSON.stringify([current.runId, current.roundId]) : null;
+    const ended = current?.status === 'settlement';
+    if (!toggle.checked || ended || scope && recordingScope !== scope) {
+      if (recorder?.state === 'recording') recorder.stop();
+    }
+    if (!toggle.checked || ended || !scope || !drawable()) return;
+    if (recorder?.state === 'recording') { draw(); return; }
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    draw();
+    const stream = canvas.captureStream(15);
+    const segment = new MediaRecorder(stream);
+    const format = segment.mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const endpoint = './recording/' + crypto.randomUUID() + '.' + format;
+    recordingScope = scope;
+    recorder = segment;
+    segment.addEventListener('dataavailable', ({ data }) => {
+      if (!data.size) return;
+      saving = saving.then(async () => {
+        const response = await fetch(endpoint, { method: 'POST', body: data });
+        if (!response.ok) throw new Error('錄影片段寫入失敗');
+      }).catch(() => { status.textContent = '錄影儲存失敗'; });
+    });
+    segment.addEventListener('stop', () => {
+      stream.getTracks().forEach(track => track.stop());
+      if (recorder === segment) recorder = undefined;
+    });
+    segment.start(1000);
+  }
+  image.addEventListener('load', syncRecording);
+  toggle.addEventListener('change', async () => {
+    const enabled = toggle.checked;
+    toggle.disabled = true;
+    try {
+      const response = await fetch('./recording-setting', { method: 'POST', body: String(enabled) });
+      if (!response.ok) throw new Error('無法儲存設定');
+      status.textContent = '';
+    } catch {
+      toggle.checked = !enabled;
+      status.textContent = '錄影設定儲存失敗';
+    } finally {
+      toggle.disabled = false;
+      syncRecording();
+    }
+  });
+  void fetch('./recording-setting').then(async response => {
+    if (!response.ok) return;
+    toggle.checked = (await response.json()) === true;
+    toggle.disabled = false;
+    syncRecording();
+  }).catch(() => {});
+  return () => {
+    const scope = current?.roundId && JSON.stringify([current.runId, current.roundId]);
+    if (recorder?.state === 'recording' && (current?.status === 'settlement' || scope && scope !== recordingScope)) recorder.stop();
+  };
+}
+
 setupLayout();
 
 function paint(model) {
@@ -122,7 +276,8 @@ function paint(model) {
   if (model.captureControls?.hasTarget && !model.captureControls.selecting && !model.captureControls.paused &&
       model.status === 'table' && model.runId && model.board && model.frameIndex != null) {
     const { runId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = model;
-    lastLivePreview = { runId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView,
+    lastLivePreview = { runId, turnId: model.turnId, frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView,
+      visibleRiverFaces: model.visibleRiverFaces,
       decision: decision ?? model.lastPreviewDecision };
   } else if (lastLivePreview && model.captureControls?.hasTarget && !model.captureControls.selecting &&
       model.runId === lastLivePreview.runId && (model.status === 'unknown' ||
@@ -130,11 +285,13 @@ function paint(model) {
     const { frameIndex, width, height, board, turnDirection, remainingTiles, seats, publicView, decision } = lastLivePreview;
     previewFrame ??= frameIndex;
     model = { ...model, width, height, board, turnDirection, remainingTiles, seats, publicView, analysisPaused: true,
-      lastPreviewDecision: decision, decision: null };
+      visibleRiverFaces: lastLivePreview.visibleRiverFaces,
+      lastPreviewDecision: model.lastPreviewDecision ?? (model.turnId === lastLivePreview.turnId ? decision : null), decision: null };
   } else {
     lastLivePreview = null;
   }
   panel.render(model, previewFrame == null ? null : './frame/' + previewFrame + '.bmp', { capturePending, captureError });
+  syncDebugRecording?.();
 }
 
 function disconnect(reason = '即時來源已中斷') {

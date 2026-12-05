@@ -1,6 +1,9 @@
 // Ink silhouettes measured from the bundled simulator at default and 125% device scales.
 // Four 2-bit coverage samples per byte, normalized to 28 x 14 pixels.
 const encoded = [
+  // Sequence options captured in the Windows practice window.
+  ["345條",42,17,"pAAZpIGSqvkBLvmC6rquBi6ukf9qiUYvDuCvH+CSL67xr6qg5i6upq+mQKsuSouvawq7bgqL/79O+79Pi+9r7VZu7ob7q6QAGaSAYpsAAAAAQAEGAAAAAAAAAACgagAAAAA="],
+  ["456條",42,18,"AAAAAABGAkBBaqBBi6qQgr/0gqu64JJWndave/TiGq7gr6+o4m/+8f/6meK6r6avqq6WsA6L////67FOi6+uqua6roavrkCRaqWBpp4AAAAAQAEJAAAAAAAAAKoKAAAAAAA="],
   ["我要打麻將！",79,12,"KP1bLgiYgFqoVllqqIFWpKJIarmCFKimSGq5gaqUVkhqqYCqqJZIKpmAFPiXiH+YgGhQYYh/aIFaqGaIf72ClqhWiH+pQqSkUIhuWUGk5VGEalmBqaRihWaZQZooZkoViQE="],
   ["看電腦自動打",84,12,"vvy2CoIX9WmotQtCF6WqqfWXSmtWrr32m4p7Vgi5tpaKZ1Gu+baWimdV//z2W0RmWYQY9lqEZ1aprPabSmdXqqz2m0prUqqs5lpEa1GpqOqaChtRqJD6moouYrzQtljEOXM="],
   ["遊戲設定",56,12,"Igq+w/gAA2YGqtbqoKuqWqqV6qDquJqqltogwLqKqpaKoar6jqqWSpEq+IyC6wMACvqvvwP8ggr6mruTqoFq7oi7o6eQaqyKqqejoApthqqrt6AKqpquq6thqvOv/6uPIv4="],

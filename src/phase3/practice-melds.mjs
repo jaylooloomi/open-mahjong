@@ -37,11 +37,15 @@ function isTileBack([r, g, b]) {
   return r >= 42 && r <= 118 && g >= 105 && g <= 187 && b >= 8 && b <= 89 && g - r >= 44;
 }
 
+function isConcealedCap([r, g, b]) {
+  return Math.abs(r - 50) <= 3 && Math.abs(g - 120) <= 3 && Math.abs(b - 50) <= 3;
+}
+
 function isTileBody(pixel) {
   return Math.min(...pixel) > 226 || isTileBack(pixel);
 }
 
-function rackIsVisible(pixel) {
+function rackIsVisible(pixel, allowLowerLip) {
   const minKnown = 65;
   const minAdjacent = 57;
   function countRackSamples(row) {
@@ -54,7 +58,8 @@ function rackIsVisible(pixel) {
   if (countRackSamples(705.4) >= minKnown) return true;
   // Badges or tile glow can mask the usual band without hiding the rack.
   // Require both adjacent bands so a visible upper lip alone is insufficient.
-  return countRackSamples(704.4) >= minAdjacent && countRackSamples(708.4) >= minAdjacent;
+  return countRackSamples(704.4) >= minAdjacent && countRackSamples(708.4) >= minAdjacent ||
+    allowLowerLip && countRackSamples(744.4) >= minKnown && countRackSamples(746.4) >= minKnown;
 }
 
 const isDarkEdge = rgb => Math.max(...rgb) < 177 && !isRed(rgb);
@@ -104,7 +109,12 @@ function topEdges(pixel, geometry, flower) {
       tileCenter = (center + opposite.center) / 2;
     }
     const backing = interior.filter(isTileBack).length;
-    const candidate = { center: tileCenter, flower, backed: backing >= 11 && bodies - backing <= 1, strength: length + bodies / 5 };
+    // Concealed kongs in the practice game shift the artwork down over a
+    // solid green band. The rest of the slot may still look like a tile face.
+    const capped = !flower && geometry === compact && lip.every(isConcealedCap) &&
+      sample(9.5).filter(pixel => Math.min(...pixel) > 226).length >= 3;
+    const candidate = { center: tileCenter, flower, backed: capped || backing >= 11 && bodies - backing <= 1,
+      strength: length + bodies / 5 };
     const previous = candidates.findIndex(value => Math.abs(value.center - tileCenter) < 4);
     if (previous < 0) candidates.push(candidate);
     else if (candidate.strength > candidates[previous].strength) candidates[previous] = candidate;
@@ -126,7 +136,7 @@ function readTile(frame, board, scale, rotation, candidate, geometry, matchTile)
   if (!candidate.backed) {
     for (const [u, v] of [[0, 0], [-0.55, 0], [0.55, 0], [0, -0.55], [0, 0.55]]) {
       const rect = tileRect(board, scale, rotation, candidate.center, geometry, u, v);
-      const match = matchTile(frame, rect, { rotation });
+      const match = matchTile(frame, rect, { rotation, compact: geometry !== full });
       if (!match?.tile || match.tile.startsWith('flower-') !== candidate.flower) continue;
       tile = match.tile;
       break;
@@ -152,14 +162,20 @@ function completeVisibleGroup(group) {
   const observed = group.flatMap((slot, index) => slot.tile ? [{ tile: slot.tile, index }] : []);
   const first = observed[0].tile;
   // A known 3/4-tile grouping can establish a single missing face when
-  // two visible faces repeat, or when the displayed sorted chow is unique.
+  // two visible faces repeat, or when the chow uniquely fits both layouts.
   if (observed.every(slot => slot.tile === first)) target.tile = first;
   else if (group.length === 3 && /^[1-9][smp]$/u.test(first)) {
     const suit = first[1];
-    const start = Number(first[0]) - observed[0].index;
-    if (start >= 1 && start <= 7 && observed.every(({ tile, index }) => tile === `${start + index}${suit}`)) {
-      target.tile = `${start + group.indexOf(target)}${suit}`;
+    const missingIndex = group.indexOf(target);
+    const possible = new Set();
+    for (let start = 1; start <= 7; start++) {
+      for (const ranks of [[start, start + 1, start + 2], [start + 1, start, start + 2], [start, start + 2, start + 1]]) {
+        if (observed.every(({ tile, index }) => tile === `${ranks[index]}${suit}`)) {
+          possible.add(`${ranks[missingIndex]}${suit}`);
+        }
+      }
     }
+    if (possible.size === 1) target.tile = [...possible][0];
   }
   if (target.tile) target.source = 'meld-shape';
 }
@@ -182,7 +198,7 @@ export function readPracticeMelds(frame, board, { matchTile = matchMajiangTaiwan
 
   return Object.fromEntries(seats.map(([seat, rotation]) => {
     const pixel = rackPixel(frame, board, rotation, scale);
-    if (!rackIsVisible(pixel)) return [seat, unknown()];
+    if (!rackIsVisible(pixel, seat === 'bottom')) return [seat, unknown()];
     const compactFlowers = topEdges(pixel, compact, true);
     const rowFlowers = seat === 'bottom' ? topEdges(pixel, localFlowerRow, true) : [];
     const overlapsFlower = tile => compactFlowers.some(flower => Math.abs(flower.center - tile.center) < 5);

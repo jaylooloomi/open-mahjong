@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { panelLayoutPreferences, servePanelLayout } from '../shared/panel-layout-preferences.mjs';
 
 const assetRoot = new URL('../../web/phase3/', import.meta.url);
@@ -50,7 +51,7 @@ export async function readBoardDisplayAssets() {
     [path, { body: await readFile(new URL(file, assetRoot)), mime }])));
 }
 
-export async function servePracticeDisplay({ port = 0, command, initial, onNoViewers,
+export async function servePracticeDisplay({ port = 0, command, initial, onNoViewers, recordingDirectory, recordingPreference, replayEvent,
   layoutStore = panelLayoutPreferences('board-display') }) {
   const prefix = '/' + randomBytes(24).toString('base64url') + '/';
   const subscribers = new Set();
@@ -97,6 +98,33 @@ export async function servePracticeDisplay({ port = 0, command, initial, onNoVie
     const path = req.url ?? '';
     if (!path.startsWith(prefix)) return dispatchResponse(res, 404);
     const key = path.slice(prefix.length);
+    if (recordingPreference && key === 'recording-setting' && req.method === 'GET') {
+      const value = await readFile(recordingPreference, 'utf8').catch(() => 'false');
+      return dispatchResponse(res, 200, value === 'true' ? 'true' : 'false', 'application/json');
+    }
+    const video = /^recording\/([a-f0-9-]{36})\.(webm|mp4)$/u.exec(key);
+    if (req.method === 'POST' && req.headers.origin === origin &&
+        (recordingPreference && key === 'recording-setting' || recordingDirectory && video)) {
+      try {
+        const chunks = [];
+        let length = 0;
+        for await (const chunk of req) {
+          length += chunk.length;
+          if (length > (video ? 8 * 1024 * 1024 : 8)) return dispatchResponse(res, 413);
+          chunks.push(chunk);
+        }
+        const body = Buffer.concat(chunks);
+        if (video) {
+          await mkdir(recordingDirectory, { recursive: true });
+          await appendFile(join(recordingDirectory, video[1] + '.' + video[2]), body);
+        } else {
+          const setting = body.toString();
+          if (!['true', 'false'].includes(setting)) return dispatchResponse(res, 400);
+          await writeFile(recordingPreference, setting);
+        }
+        return dispatchResponse(res, 204);
+      } catch { return dispatchResponse(res, 500); }
+    }
     if (key === 'layout' && (req.method === 'GET' || req.method === 'POST' && req.headers.origin === origin &&
         req.headers['content-type'] === 'application/json')) {
       for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
@@ -106,6 +134,14 @@ export async function servePracticeDisplay({ port = 0, command, initial, onNoVie
       const asset = Object.hasOwn(bundled, key) ? bundled[key] : null;
       if (asset) return dispatchResponse(res, 200, asset.body, asset.mime);
       if (key === 'events') return subscription(res);
+      const replay = /^replay\/([0-9a-f-]{36})\/([0-9]+)$/iu.exec(key);
+      if (replay && replayEvent && latest?.sessionId === replay[1]) {
+        try {
+          const result = await replayEvent(replay[1], Number(replay[2]));
+          if (result) return dispatchResponse(res, 200, JSON.stringify(result), 'application/json; charset=utf-8');
+          return dispatchResponse(res, 404);
+        } catch { return dispatchResponse(res, 500); }
+      }
       const index = /^frame\/([0-9]+)\.bmp$/u.exec(key)?.[1];
       const picture = index === undefined ? null : pictures.get(Number(index));
       if (picture) {

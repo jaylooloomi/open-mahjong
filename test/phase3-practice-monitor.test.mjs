@@ -162,6 +162,7 @@ test('the launched practice monitor arms in the companion, waits for foreground,
       let handled = null;
       return {
         setAutoEnabled: enabled => { source.enabled = enabled; },
+        setStrategyPreference: preference => { source.preference = preference; },
         close: () => { source.closed = true; },
         async tick() {
           const current = scene;
@@ -201,6 +202,12 @@ test('the launched practice monitor arms in the companion, waits for foreground,
     assert.equal(states[0].captureControls.targetSelectionStatus, 'selected');
     assert.equal(states[0].autoAllowed, true);
     assert.equal(states[0].autoEnabled, false);
+    assert.equal(sources[0].preference, 'balanced');
+    await command({ strategyPreference: 'defense' });
+    assert.equal(sources[0].preference, 'defense');
+    assert.equal(states.at(-1).practiceControls.strategyPreference, 'defense');
+    await command({ overlayEnabled: false });
+    assert.equal(states.at(-1).practiceControls.overlayEnabled, false);
     await command({ autoEnabled: true });
     assert.equal(sources[0].enabled, false);
     assert.match(states.at(-1).autoHint, /待命/u);

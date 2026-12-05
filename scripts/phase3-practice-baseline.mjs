@@ -311,15 +311,18 @@ async function simulatorDigest() {
   return hash.digest('hex');
 }
 
-export async function createPracticeBaseline(outputDirectory, { holdout = cases.at(-1).seed } = {}) {
+export async function createPracticeBaseline(outputDirectory, { holdout = cases.at(-1).seed, seeds } = {}) {
   assert.ok(Number.isInteger(holdout) && holdout > 0 && holdout < 2147483647 &&
     !cases.some(item => item.purpose === 'calibration' && item.seed === holdout), 'Holdout must be a separate positive seed.');
   const output = resolve(outputDirectory);
   const summaryFile = resolve(output, 'summary.json');
   await mkdir(output, { recursive: true });
   try {
-    const results = cases.map(({ seed: originalSeed, purpose }) => {
-      const seed = purpose === 'holdout' ? holdout : originalSeed;
+    const selected = seeds ? seeds.map(seed => ({ seed, purpose: 'holdout' })) : cases;
+    assert.ok(selected.length && new Set(selected.map(item => item.seed)).size === selected.length &&
+      selected.every(({ seed }) => Number.isInteger(seed) && seed > 0 && seed < 2147483647), 'Invalid seed list.');
+    const results = selected.map(({ seed: originalSeed, purpose }) => {
+      const seed = !seeds && purpose === 'holdout' ? holdout : originalSeed;
       const first = runWorker(seed);
       const repeat = runWorker(seed);
       assert.deepEqual(first, repeat, `seed ${seed}: engine case did not replay deterministically`);
@@ -350,14 +353,15 @@ export async function createPracticeBaseline(outputDirectory, { holdout = cases.
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({ options: { output: { type: 'string' }, 'engine-case': { type: 'string' }, holdout: { type: 'string' } } });
+  const { values } = parseArgs({ options: { output: { type: 'string' }, 'engine-case': { type: 'string' }, holdout: { type: 'string' },
+    seed: { type: 'string', multiple: true } } });
   if (values['engine-case']) {
     const seed = Number(values['engine-case']);
     assert.ok(Number.isInteger(seed) && seed > 0 && seed < 2147483647, 'Seed must be a positive Park–Miller integer');
     process.stdout.write(JSON.stringify(await runEngineCase(seed)));
   } else {
     const summary = await createPracticeBaseline(values.output ?? resolve(repo, 'output', 'phase3-practice-baseline'),
-      values.holdout === undefined ? undefined : { holdout: Number(values.holdout) });
+      { holdout: values.holdout === undefined ? undefined : Number(values.holdout), seeds: values.seed?.map(Number) });
     console.log(JSON.stringify(summary, null, 2));
   }
 }

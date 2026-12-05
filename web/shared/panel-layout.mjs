@@ -160,7 +160,7 @@ export function mountPanelLayout({ grid, toolbar, storageKey, storage, initialLa
           else lane.insertBefore(panel, before);
         }
         before = panel.nextElementSibling;
-        updatePanelEditing(panel, editing);
+        updatePanelEditing(panel, editing && !panel.hasAttribute('data-layout-fixed'));
       }
     }
     if (focused !== document.activeElement && grid.contains(focused) && !focused.disabled) {

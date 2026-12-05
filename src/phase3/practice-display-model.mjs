@@ -2,6 +2,8 @@ import { phaseTwoAdviceDeadline, readPhaseTwoDecision } from '../phase2/phase2-c
 import { createOpponentWaitTracker } from '../phase2/phase2-opponent-waits.mjs';
 import { createWindowsEventTimeline } from '../phase2/windows-event-timeline.mjs';
 import { createPracticeSeatActivity } from './practice-seat-activity.mjs';
+import { practiceClaimAdvice } from './practice-claim-advice.mjs';
+import { createHandAnalyzer, tileCounts } from '../phase2/phase2-hand-efficiency.mjs';
 
 const positions = ['bottom', 'left', 'top', 'right'];
 const winds = { E: '東', S: '南', W: '西', N: '北', C: '中', F: '發', P: '白板' };
@@ -108,10 +110,14 @@ function observeOwnRackChange(pending, { frame, table, view }) {
 }
 
 export function createPracticeDisplayModel({ now = () => performance.now(), calibrationModel } = {}) {
+  const handAnalyzer = createHandAnalyzer();
+  let claimKey = null;
+  let claimAdvice = null;
   const waits = createOpponentWaitTracker({ calibrationModel });
   const tableTimeline = createWindowsEventTimeline();
   const seatActivity = createPracticeSeatActivity();
   const publishedCalls = new Set();
+  let lastPrompt;
   const history = [];
   let cursor = 0;
   let sourceStart = null;
@@ -135,12 +141,20 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   }
 
   function projection(at = now()) {
-    const { frame, table, view } = latestObservation ?? {};
+    const { frame, table, view, previewDecision, ownDraw, roundStartObserved, observedOwnTurns } = latestObservation ?? {};
     const currentFrame = !blockedReason && frame?.geometry?.foreground ? frame : null;
-    const state = currentFrame ? table.state : null;
+    const previewFrame = currentFrame ?? (blockedReason === 'window-not-foreground' && view?.board ? frame : null);
+    const state = previewFrame ? table.state : null;
+    const nextClaimKey = state && ['claim', 'win-choice', 'variants'].includes(view?.family)
+      ? JSON.stringify([table.roundId, view.family, state.activeSeat, ownDraw, view.controls.map(({ action, label, state }) => [action, label, state]),
+        state.visibleRiverFaces, state.seats.map(({ hand, melds, discards }) => [hand, melds, discards])]) : null;
+    if (nextClaimKey !== claimKey) {
+      claimKey = nextClaimKey;
+      claimAdvice = nextClaimKey ? practiceClaimAdvice(view, state, handAnalyzer, ownDraw) : null;
+    }
     const time = Math.max(0, sourceStart === null ? 0 : at - sourceStart, lastSourceTime);
     lastSourceTime = time;
-    const cutoff = currentFrame && (currentDecision || lastTurnAdvice) ? phaseTwoAdviceDeadline(table) : null;
+    const cutoff = currentFrame ? phaseTwoAdviceDeadline(table) : null;
     const awaitingSameWindow = pending && pending.roundId === table?.roundId && pending.turnId === table?.turnId;
     const decision = currentFrame && cutoff !== null && at < cutoff && !awaitingSameWindow
       ? currentDecision : null;
@@ -151,7 +165,8 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       (!slots?.length || lastTurnAdvice.candidates.length === slots.length &&
         lastTurnAdvice.candidates.every((earlier, index) => slots[index].id === earlier.slotId &&
           (!slots[index].tile || !earlier.tile || slots[index].tile === earlier.tile)))
-      ? lastTurnAdvice : null;
+      ? lastTurnAdvice : !recommendedCandidate(decision) && !awaitingSameWindow && previewFrame &&
+        previewDecision?.recommendedSlotId ? previewDecision : null;
     let adviceState = 'unknown';
     if (blockedReason) adviceState = 'blocked';
     else if (view?.family === 'settlement') adviceState = 'settlement';
@@ -159,26 +174,32 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     else if (state?.observation !== 'table') adviceState = 'waiting-table';
     else if (state.activeSeat !== 'bottom') adviceState = 'waiting-turn';
     else if (cutoff !== null && at >= cutoff || lastPreviewDecision && lastTurnCutoff !== null && at >= lastTurnCutoff)
-      adviceState = 'expired';
+      adviceState = lastPreviewDecision ? 'expired' : 'expired-without-advice';
     else if (recommendedCandidate(decision)) adviceState = 'ready';
     else if (!table.turn.canDiscard || table.turn.candidateSlots?.some(slot => !slot.tile)) adviceState = 'waiting-rack';
     return {
       mode, autoEnabled, status: blockedReason ? 'paused' : state?.observation ?? 'waiting', blockedReason,
       runId: table?.runId ?? null, matchId: table?.matchId ?? null,
-      sourceTimeMs: time, frameTimeMs: currentFrame ? table.source.timeMs : null,
-      frameIndex: currentFrame?.frameIndex ?? null, roundId: table?.roundId ?? null, turnId: table?.turnId ?? null,
+      sourceTimeMs: time, frameTimeMs: previewFrame ? table.source.timeMs : null,
+      roundScope: table?.roundId ? { startObserved: roundStartObserved === true, ownTurns: observedOwnTurns ?? 0 } : null,
+      frameIndex: previewFrame?.frameIndex ?? null, roundId: table?.roundId ?? null, turnId: table?.turnId ?? null,
       availableAt: new Date(performance.timeOrigin + at).toISOString(),
-      width: currentFrame?.width ?? null, height: currentFrame?.height ?? null,
+      width: previewFrame?.width ?? null, height: previewFrame?.height ?? null,
       turnDirection: state?.turnDirection ?? null,
-      activeSeat: state?.activeSeat ?? null, adviceState,
+      activeSeat: state?.activeSeat ?? null, adviceState, claimAdvice,
       remainingTiles: state?.remainingTiles ?? null,
-      board: currentFrame ? rectangle(view.board) : null, geometryVersion: currentFrame?.geometry.version ?? null,
+      visibleRiverFaces: state?.visibleRiverFaces ?? null,
+      board: previewFrame ? rectangle(view.board) : null, geometryVersion: previewFrame?.geometry.version ?? null,
       remainingMs: decision && cutoff !== Infinity ? Math.max(0, cutoff - at) : null,
       seats: positions.map(position => {
         const seat = state?.seats.find(item => item.position === position);
+        const concealed = position === 'bottom' && Array.isArray(seat?.hand) && tileCounts(seat.hand);
+        const meldCount = seat?.melds?.length ?? (seat?.hand?.length >= 16 ? 0 : null);
+        const shanten = concealed && meldCount !== null && [16, 17].includes(seat.hand.length + 3 * meldCount)
+          ? handAnalyzer.analyzeCounts(concealed, meldCount).shanten : null;
         const assessed = state?.observation === 'table' && forecast?.roundId === table.roundId
           ? forecast.seats.find(item => item.position === position) : null;
-        return { position, hand: seat?.hand ?? null, melds: seat?.melds ?? null,
+        return { position, hand: seat?.hand ?? null, shanten, melds: seat?.melds ?? null,
           discardCount: seat?.discards?.length ?? null, activity: seatActivity.rows(position), ...groupsFor(assessed) };
       }),
       publicView: groupsFor(state?.observation === 'table' && forecast?.roundId === table.roundId ? forecast.selfRead : null),
@@ -188,7 +209,7 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
 
   function observe(observation) {
     latestObservation = observation;
-    const { frame, events, table, decision } = observation;
+    const { frame, events, table, decision, view } = observation;
     sourceStart ??= frame.observedAtMs - table.source.timeMs;
     blockedReason = frame.geometry.foreground ? null : 'window-not-foreground';
     seatActivity.observe(observation);
@@ -202,14 +223,27 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
       cursor += change.events.length;
     }
     const calls = positions.flatMap(position => seatActivity.rows(position)).filter(action =>
-      ['chi', 'peng', 'kong'].includes(action.kind) && action.timeMs !== null && !publishedCalls.has(action.id));
+      ['chi', 'peng', 'kong', 'pass'].includes(action.kind) && action.timeMs !== null && !publishedCalls.has(action.id));
     for (const action of calls.sort((left, right) => left.timeMs - right.timeMs)) {
       publishedCalls.add(action.id);
       const name = practiceSeatName(action.position, table.state.turnDirection);
-      add('meld-action', action.timeMs, frame.frameIndex,
-        name + controls[action.kind] + ' ' + action.tiles.map(tileName).join('、'), null,
-        { activityId: action.id, position: action.position, tiles: action.tiles, action: action.kind });
+      const kongLabel = { added: '補槓', concealed: '暗槓', exposed: '明槓' }[action.kongKind];
+      const faces = action.kongKind === 'concealed' && action.tiles.every(tile => tile === null)
+        ? '牌面未知' : action.tiles.map(tileName).join('、');
+      add(action.kind === 'pass' ? 'pass-action' : 'meld-action', action.timeMs, frame.frameIndex,
+        name + (action.kind === 'pass' ? '未吃' : kongLabel ?? controls[action.kind]) + ' ' + faces, null,
+        { activityId: action.id, position: action.position, tiles: action.tiles, action: action.kind,
+          ...(action.kongKind && { kongKind: action.kongKind }) });
     }
+    const options = ['claim', 'win-choice', 'variants'].includes(view?.family)
+      ? view.controls.filter(control => control.state === 'enabled' && control.label).map(({ action, label }) => ({ action, label })) : [];
+    const promptKey = options.length ? JSON.stringify([table.roundId, view.family, table.state.visibleRiverFaces?.length,
+      table.state.visibleRiverFaces?.at(-1), options]) : null;
+    if (promptKey && promptKey !== lastPrompt) {
+      add('claim-prompt', table.source.timeMs, frame.frameIndex, '進牌選項',
+        options.map(option => option.label).join('、'), { options });
+    }
+    lastPrompt = promptKey;
 
     for (const event of events) {
       const updated = waits.observe(event);
@@ -288,6 +322,10 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
   }
 
   return { observe, recordAction, block, snapshot: projection,
+    resetAdvice() {
+      currentDecision = lastTurnAdvice = lastTurnCutoff = null;
+      if (priorTurn) advisedTurns.delete(priorTurn);
+    },
     setMode(value) {
       if (!['attached', 'side'].includes(value)) throw new Error('Unknown display mode.');
       mode = value;
