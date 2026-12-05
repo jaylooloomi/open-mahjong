@@ -111,6 +111,7 @@ function observeOwnRackChange(pending, { frame, table, view }) {
 
 export function createPracticeDisplayModel({ now = () => performance.now(), calibrationModel } = {}) {
   const handAnalyzer = createHandAnalyzer();
+  let openingRound;
   let claimKey = null;
   let claimAdvice = null;
   const waits = createOpponentWaitTracker({ calibrationModel });
@@ -214,11 +215,35 @@ export function createPracticeDisplayModel({ now = () => performance.now(), cali
     blockedReason = frame.geometry.foreground ? null : 'window-not-foreground';
     seatActivity.observe(observation);
     tableTimeline.observe(events, blockedReason);
+    const recordOpeningHand = () => {
+      if (openingRound !== table.roundId || observation.roundStartObserved !== true ||
+          blockedReason || table.state.observation !== 'table') return;
+      if (events.some(event => event.type === 'discard' || event.type === 'gap') ||
+          table.state.visibleRiverFaces?.length || seatActivity.rows('bottom').length) {
+        openingRound = undefined;
+        return;
+      }
+      const hand = table.state.seats.find(seat => seat.position === 'bottom')?.hand;
+      if (!Array.isArray(hand) || ![16, 17].includes(hand.length) || !hand.every(Boolean)) return;
+      const counts = tileCounts(hand);
+      if (!counts) return;
+      const shanten = handAnalyzer.analyzeCounts(counts, 0).shanten;
+      const stage = shanten === 0 ? '聽牌' : shanten < 0 ? '已成和牌' : shanten + ' 進聽';
+      add('opening-hand', table.source.timeMs, frame.frameIndex, '本人起手牌',
+        hand.map(tileName).join('、') + ' · ' + stage,
+        { position: 'bottom', tiles: [...hand], shanten });
+      openingRound = undefined;
+    };
+    recordOpeningHand();
     while (cursor < tableTimeline.latest()) {
       const change = tableTimeline.read(cursor);
       for (const event of change.events) {
         const [label, detail] = timelineLabel(event, table.state.turnDirection);
         add(event.type, event.timeMs ?? table.source.timeMs, event.frameIndex ?? frame.frameIndex, label, detail);
+        if (event.type === 'round-start') {
+          openingRound = event.roundId;
+          recordOpeningHand();
+        }
       }
       cursor += change.events.length;
     }

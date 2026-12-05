@@ -1100,8 +1100,7 @@ export function mountBoardDisplay(root, {
       const confirmedDiscards = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
       const sandwiched = sandwichInference(confirmedDiscards, publicTiles);
       const passedLine = passLineInference(confirmedDiscards, passed, [...sandwiched, ...exhausted]);
-      const edgeMarks = position === upstream ? publicEdge : new Set();
-      const inferenceKey = JSON.stringify([[...edgeMarks], [...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
+      const inferenceKey = JSON.stringify([[...publicEdge], [...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
       if (activity.inferenceKey === inferenceKey) continue;
       activity.inferenceKey = inferenceKey;
       const pressured = new Set();
@@ -1113,7 +1112,7 @@ export function mountBoardDisplay(root, {
         const exposed = exposedHonors.has(tile);
         const sharedDiscard = sharedMarks.has(tile);
         const sandwich = sandwiched.has(tile);
-        const edge = edgeMarks.has(tile);
+        const edge = publicEdge.has(tile);
         const allVisible = exhausted.has(tile);
         const countMark = discarded ? null : allVisible ? '4' : exactlyThree.has(tile) ? '3' : null;
         const darkened = discarded || pressure || sandwich || edge || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
