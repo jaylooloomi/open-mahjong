@@ -160,7 +160,7 @@ function setupLayout() {
     return component;
   }
   main.append(panel('board', '牌桌', grid.querySelector('.display-preview')),
-    panel('waits', '出牌後的聽張', waits));
+    panel('waits', '四家手牌分析', waits));
   middle.append(panel('advice', '當前出牌建議', grid.querySelector('.display-decision')),
     panel('analysis', '四家分析', grid.querySelector('.display-analysis')));
   side.append(panel('candidates', '全部候選牌位', comparison),

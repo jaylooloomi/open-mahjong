@@ -10,6 +10,14 @@ const suitRows = { s: 0, m: 1, p: 2 };
 const ranksByDiscard = ['1', '12', '123', '12347', '23578', '36789', '789', '89', '9'];
 const pressureRanks = ['', '1', '12', '123', '2378', '789', '89', '9', ''];
 
+export function remainingSuitLines(tiles) {
+  const available = new Set(tiles);
+  return Object.keys(suits).flatMap(suit =>
+    ['147', '258', '369'].map(ranks =>
+      [...ranks].map(rank => rank + suit).filter(tile => available.has(tile)))
+  ).filter(line => line.length);
+}
+
 export function discardInference(thrown, sharedMarks = [], pressured = new Set()) {
   const marked = new Set([...thrown, ...sharedMarks]);
   for (const tile of thrown) {
@@ -322,8 +330,9 @@ export function mountBoardDisplay(root, {
           <div class="display-preview-empty">等待牌桌畫面</div>
           <div class="display-annotations" aria-hidden="true"></div>
         </section>
-        <section class="display-panel display-our-waits" aria-label="出牌後的聽張">
-          <div class="display-heading"><h2>出牌後的聽張</h2><small data-board-own-waits></small></div>
+        <section class="display-panel display-our-waits" aria-label="四家手牌分析">
+          <div class="display-heading"><h2>四家手牌分析</h2><small data-board-own-waits></small></div>
+          <div data-board-suit-lines style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem"></div>
           <div class="display-pills" data-board-own-tiles></div>
         </section>
         <section class="display-panel display-stream">
@@ -521,6 +530,8 @@ export function mountBoardDisplay(root, {
   const seatList = query('.display-seats');
   const events = query('.display-events');
   const pills = query('.display-decision .display-pills');
+  const suitLineSummary = query('[data-board-suit-lines]');
+  let suitLineSummaryKey;
   const ownWaitTitle = query('[data-board-own-waits]');
   const ownWaitTiles = query('[data-board-own-tiles]');
   const recommendedTiles = query('.display-recommended-tiles');
@@ -1106,6 +1117,24 @@ export function mountBoardDisplay(root, {
       }
       if (focused === activity.list && doc.activeElement !== focused && !activity.list.hidden)
         activity.list.focus({ preventScroll: true });
+    }
+    const summaries = [[downstream, '下家'], ['top', '對家'], [upstream, '上家'], [null, '自己']]
+      .map(([position, name]) => {
+        const cells = seatActivities.get(position)?.cells;
+        const brightTiles = [...(cells?.querySelectorAll(
+          '[data-inference-tile]:not([data-inference-marked]):not([data-inference-passed]):not([data-inference-estimated])',
+        ) ?? [])].map(cell => cell.dataset.inferenceTile);
+        const lines = remainingSuitLines(brightTiles);
+        return { name, lines };
+      });
+    const summaryKey = JSON.stringify(summaries);
+    if (summaryKey !== suitLineSummaryKey) {
+      suitLineSummaryKey = summaryKey;
+      suitLineSummary.replaceChildren(...summaries.map(({ name, lines }) => {
+        const section = node('section');
+        section.append(node('strong', name));
+        return section;
+      }));
     }
   }
 
