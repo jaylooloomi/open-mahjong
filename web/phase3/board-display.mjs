@@ -10,6 +10,18 @@ const suitRows = { s: 0, m: 1, p: 2 };
 const ranksByDiscard = ['1', '12', '123', '12347', '23578', '36789', '789', '89', '9'];
 const pressureRanks = ['', '1', '12', '123', '2378', '789', '89', '9', ''];
 
+export function publicLowEdgeMarks(counts) {
+  const marked = new Set();
+  for (const suit of Object.keys(suits)) {
+    const end = counts.get('3' + suit) === 3 ? 3 : counts.get('2' + suit) === 3 ? 2 : 1;
+    for (let rank = 1; rank < end; rank++) {
+      const tile = rank + suit;
+      if (counts.get(tile) > 0) marked.add(tile);
+    }
+  }
+  return marked;
+}
+
 export function remainingSuitLines(tiles) {
   const available = new Set(tiles);
   return Object.keys(suits).flatMap(suit =>
@@ -1072,6 +1084,7 @@ export function mountBoardDisplay(root, {
     }
     for (const [tile, count] of publicHonors) if (count >= 2) sharedMarks.add(tile);
     const sharedKey = [...sharedMarks].sort();
+    const publicEdge = Array.isArray(model.publicTileCounts) ? publicLowEdgeMarks(visibleCounts) : new Set();
     for (const [position, activity] of seatActivities) {
       const entries = array(bySeat.get(position ?? 'bottom')?.activity)
         .filter(entry => entry && ['discard', 'chi', 'peng', 'kong', 'pass'].includes(entry.kind));
@@ -1085,7 +1098,8 @@ export function mountBoardDisplay(root, {
       const confirmedDiscards = new Set(entries.filter(entry => entry.kind === 'discard').flatMap(entry => array(entry.tiles)));
       const sandwiched = sandwichInference(confirmedDiscards, publicTiles);
       const passedLine = passLineInference(confirmedDiscards, passed, [...sandwiched, ...exhausted]);
-      const inferenceKey = JSON.stringify([[...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
+      const edgeMarks = position === upstream ? publicEdge : new Set();
+      const inferenceKey = JSON.stringify([[...edgeMarks], [...thrown].sort(), [...sandwiched].sort(), [...exactlyThree].sort(), [...exhausted].sort(), sharedKey, [...exposedHonors].sort(), [...passed].sort(), [...passedLine].sort(), [...eaten].sort()]);
       if (activity.inferenceKey === inferenceKey) continue;
       activity.inferenceKey = inferenceKey;
       const pressured = new Set();
@@ -1097,9 +1111,10 @@ export function mountBoardDisplay(root, {
         const exposed = exposedHonors.has(tile);
         const sharedDiscard = sharedMarks.has(tile);
         const sandwich = sandwiched.has(tile);
+        const edge = edgeMarks.has(tile);
         const allVisible = exhausted.has(tile);
         const countMark = discarded ? null : allVisible ? '4' : exactlyThree.has(tile) ? '3' : null;
-        const darkened = discarded || pressure || sandwich || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
+        const darkened = discarded || pressure || sandwich || edge || allVisible || exactlyThree.has(tile) || exposed || sharedDiscard;
         const inferred = (marked.has(tile) || passedLine.has(tile)) && !darkened;
         const crossed = passed.has(tile);
         const highlighted = eaten.has(tile);
@@ -1111,7 +1126,7 @@ export function mountBoardDisplay(root, {
         else delete cell.dataset.inferenceCount;
         cell.setAttribute('aria-label', [tileLabel(tile), highlighted && '吃牌', crossed && '未吃',
           inferred && (passedLine.has(tile) ? '未吃同路推估' : '斷牌推估'), !discarded && pressure && '上下壓推估',
-          !discarded && sandwich && '夾擊或邊段推估', countMark === '3' && '已公開三張', allVisible && '已公開四張',
+          !discarded && edge && '公開牌邊段推估', !discarded && sandwich && '夾擊或邊段推估', countMark === '3' && '已公開三張', allVisible && '已公開四張',
           exposed && '字牌已被碰出', sharedDiscard && !discarded && '同種字牌已捨兩張',
           discarded && '已捨牌'].filter(Boolean).join('，'));
       }
@@ -1136,7 +1151,7 @@ export function mountBoardDisplay(root, {
         const status = lines.length > 0 && lines.length <= 4 ? '接近聽牌 · ' : '';
         section.append(node('div', status + '剩 ' + lines.length + ' 路'));
         for (const line of lines) {
-          section.append(node('div', line.map(tileLabel).join('、') + ' · 放槍估計 25%'));
+          section.append(node('div', line.map(tileLabel).join('、') + ' · 放槍估計 ' + Math.round(100 / lines.length) + '%'));
         }
         return section;
       }));
