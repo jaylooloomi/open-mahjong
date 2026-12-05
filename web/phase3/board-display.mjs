@@ -1133,6 +1133,11 @@ export function mountBoardDisplay(root, {
       suitLineSummary.replaceChildren(...summaries.map(({ name, lines }) => {
         const section = node('section');
         section.append(node('strong', name));
+        const status = lines.length > 0 && lines.length <= 4 ? '接近聽牌 · ' : '';
+        section.append(node('div', status + '剩 ' + lines.length + ' 路'));
+        for (const line of lines) {
+          section.append(node('div', line.map(tileLabel).join('、') + ' · 放槍估計 25%'));
+        }
         return section;
       }));
     }
