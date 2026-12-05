@@ -291,7 +291,7 @@ class PlayerMaster {
   see(tiles, player) {
     if (player === this) return;
     if (!tiles.map) tiles = [tiles];
-    tiles.forEach(tile => this.tracker.seen(tile));
+    tiles.forEach(tile => this.tracker.seen(tile?.getTileFace?.() ?? tile));
     if (this.ui) this.ui.see(tiles, player);
   }
 
@@ -327,7 +327,7 @@ class PlayerMaster {
    * declared a kong.
    */
   async seeKong(tiles, player, tilesRemaining, resolve) {
-    this.see(tiles.map(t => t.getTileFace()), player);
+    this.see(tiles, player);
     this.robKong(player.id, tiles, tilesRemaining, resolve);
   }
 

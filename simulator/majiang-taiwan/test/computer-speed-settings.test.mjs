@@ -353,7 +353,7 @@ test("old saved speeds and explicit URL keys retain independent values and open 
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: true });
 });
 
-test("the existing 音效 setting reflects the live state, persists only on save, and resets to enabled", async () => {
+test("音效 defaults to muted and an explicit enabled preference persists until reset", async () => {
   config.USE_SOUND = false;
   modal.close();
   modal.pickPlaySettings();
@@ -371,20 +371,21 @@ test("the existing 音效 setting reflects the live state, persists only on save
   form = overlay.querySelector("form");
   sound = form.querySelector(".use_sound");
   assert.equal(sound.value, "false");
+  input(sound, "true");
   form.querySelector(".settings-apply").click();
-  assert.equal(stored.get("mahjongUseSound"), "false");
-  assert.equal(new URLSearchParams(location.search).get("use_sound"), "false");
+  assert.equal(stored.get("mahjongUseSound"), "true");
+  assert.equal(new URLSearchParams(location.search).get("use_sound"), "true");
   modal.pickPlaySettings();
   form = overlay.querySelector("form");
   sound = form.querySelector(".use_sound");
   form.querySelector("#reset").click();
-  assert.equal(sound.value, "true");
-  assert.equal(config.USE_SOUND, false);
-  assert.equal(stored.get("mahjongUseSound"), "false");
+  assert.equal(sound.value, "false");
+  assert.equal(config.USE_SOUND, true);
+  assert.equal(stored.get("mahjongUseSound"), "true");
   form.querySelector(".settings-apply").click();
   assert.equal(stored.has("mahjongUseSound"), false);
-  assert.equal(config.USE_SOUND, true);
-  assert.equal((await import("../src/config.js?speed-case=sound-reset")).config.USE_SOUND, true);
+  assert.equal(config.USE_SOUND, false);
+  assert.equal((await import("../src/config.js?speed-case=sound-reset")).config.USE_SOUND, false);
 });
 
 test("applying keeps hidden debug settings and saves observation and advanced controls when available", t => {
@@ -400,11 +401,11 @@ test("applying keeps hidden debug settings and saves observation and advanced co
   input(form.querySelector(".show_open_hands"), "true");
   input(form.querySelector(".debug"), "true");
   input(form.querySelector(".claim_interval"), "900");
-  assert.equal(form.querySelector(".settings-apply").textContent, "儲存並重新開局");
-  assert.match(overlay.querySelector(".settings-intro").textContent, /四家攤牌/);
+  assert.equal(form.querySelector(".settings-apply").textContent, "儲存");
+  assert.match(overlay.querySelector(".settings-intro").textContent, /繼續目前牌局/);
   const navigationBefore = location.navigations;
   form.querySelector(".settings-apply").click();
-  assert.equal(location.navigations, navigationBefore + 1);
+  assert.equal(location.navigations, navigationBefore);
   const applied = new URLSearchParams(location.search);
   assert.equal(applied.get("wall_hack"), "open_mahjong_win_on_discard");
   assert.equal(applied.get("force_draw"), "true");
@@ -500,10 +501,10 @@ test("restoring settings is a cancellable draft and save clears hidden overrides
   form.querySelector(".settings-apply").click();
   assert.equal(location.navigations, navigationBefore + 1);
   assert.deepEqual(Object.fromEntries(new URLSearchParams(location.search)), {
-    pause_on_blur: "true", use_sound: "false", play_interval: "0", claim_interval: "0",
+    pause_on_blur: "true", play_interval: "0", claim_interval: "0",
   });
   assert.deepEqual(JSON.parse(stored.get("mahjongConfig")), { unrelated: "keep", PLAY_INTERVAL: 0 });
-  assert.equal(stored.get("mahjongUseSound"), "false");
+  assert.equal(stored.has("mahjongUseSound"), false);
   assert.equal(stored.has("mahjongTurnDirection"), false);
   assert.equal(stored.has("mahjongShowOpenHands"), false);
   const reloaded = (await import("../src/config.js?speed-case=restored-and-edited")).config;

@@ -274,8 +274,8 @@ class Modal {
     this.choice.show(label, options, resolve, cancel, presentation);
   }
 
-  gameplayChoice(label, options, resolve, { focusPrompt = false } = {}) {
-    this.choiceInput(label, options, resolve, undefined, { gameplay: true, focusPrompt });
+  gameplayChoice(label, options, resolve, { focusPrompt = false, autoSelectAfter = null } = {}) {
+    this.choiceInput(label, options, resolve, undefined, { gameplay: true, focusPrompt, autoSelectAfter });
   }
 
   /**

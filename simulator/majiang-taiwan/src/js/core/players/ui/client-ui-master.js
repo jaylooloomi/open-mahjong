@@ -298,6 +298,9 @@ class ClientUIMaster {
     return this.getSingleTileFromHand(t1) && this.getSingleTileFromHand(t2);
   }
 
+  markWinningSeat(position) {
+    this.playerbanks[position]?.classList.add('winner');
+  }
 
   /**
    * Triggered when either the hand was a draw, or someone won,
@@ -478,18 +481,19 @@ class ClientUIMaster {
     this.el.removeChild(tile);
   }
 
-  renderOpenHand(player) {
+  renderOpenHand(player, revealed = true) {
     const bank = this.playerbanks[player.id];
     const tiles = player.getAvailableTiles().map(original => {
-      const tile = create(original.getTileFace());
-      if (original === player.latest) {
+      const tile = create(revealed ? original.getTileFace() : -1);
+      if (revealed && original === player.latest) {
         tile.mark("latest");
         tile.setTitle("最新摸牌");
       }
       return tile;
     });
     const melds = player.locked.flatMap((set, index) => set.map(original => {
-      const tile = create(original.getTileFace());
+      const tile = create(original.isConcealed() ? -1 : original.getTileFace());
+      tile.chowOrder = original.chowOrder;
       tile.lock(index + 1);
       return tile;
     }));
@@ -507,8 +511,8 @@ class ClientUIMaster {
    * Show this player as locking down a set formed
    * from tiles in their hand, and the current discard
    */
-  lockClaim(tiles) {
-    this.removeLastDiscard();
+  lockClaim(tiles, concealedKong = false) {
+    if (!concealedKong) this.removeLastDiscard();
     let locknum = 1 + this.getLockedTiles().length;
     tiles.forEach(tile => {
       tile.lock(locknum);
@@ -545,7 +549,7 @@ class ClientUIMaster {
     console.debug(`${this.id} sees discard ${tile} from ${player.id}`);
 
     if (player.id != this.id) {
-      let blank = bank.querySelector(`[tile='-1']`);
+      let blank = bank.querySelector(`[tile='-1']:not([locked])`);
       if (blank) bank.removeChild(blank);
     }
 
@@ -573,11 +577,12 @@ class ClientUIMaster {
 
       if (player.id != this.id) {
         // remove a `blank` tile to replace with the one we`re seeing.
-        let blank = bank.querySelector(`[tile='-1']`);
+        let blank = bank.querySelector(`[tile='-1']:not([locked])`);
         if (blank) bank.removeChild(blank);
       }
 
-      let e = create(face);
+      let e = create(player.id !== this.id && tile.isConcealed?.() ? -1 : face);
+      e.chowOrder = tile.chowOrder;
       if (tile.isHidden && tile.isHidden()) e.hide();
       e.lock(locknum);
       bank.appendChild(e);
@@ -740,7 +745,10 @@ class ClientUIMaster {
 
       // 2: locked tiles
       if (la || lb) {
-        if (la && lb) return (la === lb) ? a - b : la - lb;
+        if (la && lb) {
+          if (la !== lb) return la - lb;
+          return Number.isInteger(elA.chowOrder) && Number.isInteger(elB.chowOrder) ? elA.chowOrder - elB.chowOrder : a - b;
+        }
         if (la) return -1;
         return 1;
       }

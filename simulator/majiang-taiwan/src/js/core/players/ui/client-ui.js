@@ -119,7 +119,7 @@ class ClientUI extends ClientUIMaster {
    * Called by `determineDiscard` in human.js, this function
    * lets the user pick a tile to discard through the GUI.
    */
-  listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt = false, readyDiscards, selectingReady = false } = {}) {
+  listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt = false, skipKongPrompt = false, readyDiscards, selectingReady = false } = {}) {
     const initialTile = selectingReady ? this.currentTile : this.player.latest;
     this.clearDiscardInteraction();
     const hand = [...this.getAvailableTiles()];
@@ -128,6 +128,35 @@ class ClientUI extends ClientUIMaster {
     if (!skipWinPrompt && this.player.canWinOnOwnTurn()) {
       return this.askForWinConfirmation(resolve,
         () => this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, readyDiscards }));
+    }
+    const kongOptions = skipKongPrompt || selectingReady ? [] : this.player.ownKongOptions();
+    if (kongOptions.length) {
+      const panel = this.ownKongPanel = this.makeClaimPanel();
+      const pass = { label: '過', select: () => {
+        this.gameBoard.focus();
+        this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, skipKongPrompt: true, readyDiscards });
+      } };
+      const showGroups = () => this.renderClaimButtons(panel, '可選叫牌動作', [
+        ...['吃', '碰'].map(label => ({ label, disabled: true })),
+        { label: '槓', select: () => {
+          const buttons = this.renderClaimButtons(panel, '選擇要槓的牌', [
+            ...kongOptions.map(option => ({ label: kongOptionLabel(option),
+              select: () => {
+                const tile = option.tiles.find(candidate => hand.includes(candidate) && this.player.canDiscardTile(candidate));
+                if (!tile) return;
+                this.discardTiles = [tile];
+                this.discardForKong(option, suggestions, resolve, tile);
+              } })),
+            { label: '返回', select: () => showGroups()[2].focus() },
+            pass,
+          ], true);
+          buttons[0].focus();
+        } },
+        { label: '胡', disabled: true },
+        pass,
+      ]);
+      showGroups();
+      return;
     }
 
     this.selectingReady = selectingReady;
@@ -153,18 +182,7 @@ class ClientUI extends ClientUIMaster {
       this.listen(this.readyButton, 'click', () => {
         if (!modal.isHidden()) return;
         this.gameBoard.focus();
-        this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, readyDiscards, selectingReady: !selectingReady });
-      });
-    }
-
-    const kongOptions = selectingReady ? [] : this.player.ownKongOptions();
-    if (kongOptions.length) {
-      this.kongButton.hidden = false;
-      this.listen(this.kongButton, 'click', () => {
-        if (!modal.isHidden()) return;
-        modal.gameplayChoice('選擇要槓的牌', [
-          ...kongOptions.map(option => ({ label: kongOptionLabel(option), value: option })), { label: '取消' },
-        ], option => { if (option) this.discardForKong(option, suggestions, resolve); });
+        this.listenForDiscard(resolve, suggestions, lastClaim, { skipWinPrompt: true, skipKongPrompt, readyDiscards, selectingReady: !selectingReady });
       });
     }
 
@@ -477,6 +495,8 @@ class ClientUI extends ClientUIMaster {
   }
 
   clearDiscardInteraction(suggestions = []) {
+    this.ownKongPanel?.remove();
+    this.ownKongPanel = null;
     this.clearReadyBadges();
     this.cancelLongPress();
     suggestions.forEach(suggestion => {

@@ -474,6 +474,8 @@ test("a completed chow blocks the incoming and alternate tiles and immediate kon
   player.discards = [];
   player.receiveDiscardForClaim({ claimtype: CLAIM.CHOW3 }, discard);
   assert.deepEqual(player.locked.map(tile => tile.getTileFace()).sort(), [12, 13, 14]);
+  assert.deepEqual([...player.locked].sort((a, b) => a.chowOrder - b.chowOrder).map(tile => tile.getTileFace()),
+    [12, 14, 13]);
   assert.equal(player.canDiscardTile(hand[0]), false);
   assert.equal(player.canDiscardTile(hand[3]), false);
   assert.equal(player.canDiscardTile(hand[4]), true);

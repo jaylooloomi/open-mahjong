@@ -13,7 +13,7 @@ const DEFAULT_CONFIG = {
   DEBUG: true,
 
   // This flag also needs no explanation
-  USE_SOUND: true,
+  USE_SOUND: false,
 
   // The pseudo-random number generator seed.
   // This value lets us "replay" problematic

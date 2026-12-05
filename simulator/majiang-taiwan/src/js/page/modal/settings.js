@@ -1,5 +1,6 @@
 import {
   computerSpeedPresets, config, saveComputerTiming, saveDebugPreference, saveOpenHands, saveSoundPreference, saveTurnDirection,
+  shouldShowOpenHands,
 } from "../../../config.js";
 import { WallHack } from "../../core/game/wall/wall-hack.js";
 import { applyTableSound } from "../audio.js";
@@ -32,7 +33,7 @@ const settingsGroups = [
   },
   {
     id: "display", title: "顯示與聲音", settings: [
-      { key: "show_open_hands", label: "四家攤牌（觀察模式）", choices: toggleLabels, restart: true },
+      { key: "show_open_hands", label: "四家攤牌（觀察模式）", choices: toggleLabels },
       { key: "show_claim_suggestion", label: "標示可吃碰的牌", choices: toggleLabels },
       { key: "show_bot_suggestion", label: "顯示電腦建議", choices: toggleLabels },
       { key: "use_sound", label: "音效", choices: toggleLabels },
@@ -171,9 +172,16 @@ class SettingsModal {
 
       saveSearch(search);
       const liveChanges = persistentSettings.filter(changed);
+      const previouslyOpen = shouldShowOpenHands();
       config.set(Object.fromEntries(liveChanges
         .filter(({ key }) => key !== "use_sound")
         .map(({ key }) => [key.toUpperCase(), draftValue(key)])));
+      const open = shouldShowOpenHands();
+      if (open !== previouslyOpen) {
+        const players = globalThis.currentGame?.players;
+        const ui = players?.[0]?.ui;
+        if (ui) for (const player of players.slice(1)) ui.renderOpenHand(player, open);
+      }
       applyTableSound(draftValue("use_sound"));
       this.modal.close();
     });
