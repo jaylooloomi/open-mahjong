@@ -174,7 +174,8 @@ export function openWindowsWindowWorker() {
 
 /** Capture visible desktop pixels from a caller-selected window client rectangle. */
 export function createWindowsWindowSource({ handle, region, processId = 0, layout,
-  now = () => performance.now(), worker, recordActionIntent, practiceControls = false, initialFrameIndex = 0 } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, practiceControls = false, initialFrameIndex = 0,
+  captureMode = 'screen' } = {}) {
   if (!isWindowsWindowHandle(handle) || !validInteger(processId) || processId > 0xffffffff ||
       !isWindowsCaptureRegion(region)) {
     throw new TypeError('Provide the window handle and a client rectangle in physical pixels.');
@@ -339,9 +340,11 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       if (closed) throw new Error('Windows capture source closed.');
       if (requiresReselection) throw new Error(windowsRegionReselectionRequired);
       live = null;
-      const observedAtMs = now();
+      const requestedAtMs = now();
+      const windowCapture = captureMode === 'window';
       await waitForOverlayRequest();
-      const result = await request({ op: 'capture', handle, region: rectangle, processId, ...(layout && { layout }) });
+      const result = await request({ op: 'capture', handle, region: rectangle, processId, ...(layout && { layout }),
+        ...(windowCapture && { captureMode: 'window' }) });
       if (closed) throw new Error('Windows capture source closed.');
       const { tickMs, geometry, overlayVisible } = result;
       const pixels = Buffer.from(result.rgb, 'base64');
@@ -351,8 +354,12 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
           pixels.length !== geometry.width * geometry.height * 3) throw new Error('Invalid Windows frame.');
       processId = geometry.processId;
       const { width, height } = geometry;
+      const availableAtMs = now();
+      // PrintWindow can wait for the target to paint. Its request time may
+      // precede the pixels by most of a turn, so timestamp the returned frame.
+      const observedAtMs = windowCapture ? availableAtMs : requestedAtMs;
       const frame = Object.freeze({
-        handle, observedAtMs, availableAtMs: now(), frameIndex: sequence++, width, height,
+        handle, observedAtMs, availableAtMs, frameIndex: sequence++, width, height,
         geometry: Object.freeze(geometry), data: new Uint8Array(pixels),
         ...(practiceControls === true && typeof overlayVisible === 'boolean' && { overlayVisible }),
       });
@@ -422,12 +429,19 @@ export function createWindowsWindowSource({ handle, region, processId = 0, layou
       }
     },
     hideOverlay,
+    setCaptureMode(value) {
+      captureMode = value;
+      auto = false;
+      live = null;
+      generation++;
+    },
     releaseOverlay() {
       overlayPreparation = null;
       return hideOverlay(true);
     },
     setAutoEnabled(enabled) {
-      auto = !closed && !requiresReselection && enabled === true;
+      auto = (captureMode === 'screen' || practiceControls === true) &&
+        !closed && !requiresReselection && enabled === true;
       generation++;
     },
     click(frame, action) {

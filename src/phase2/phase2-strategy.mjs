@@ -1,9 +1,24 @@
 import { phaseTwoAdviceDeadline, readPhaseTwoDecision, readPhaseTwoObservation } from './phase2-contract.mjs';
-import { createHandAnalyzer, createOffenseEvaluator, knownVisibleCounts } from './phase2-hand-efficiency.mjs';
+import { createHandAnalyzer, createOffenseEvaluator, knownMelds, knownVisibleCounts } from './phase2-hand-efficiency.mjs';
+import { classifyVisibleGroup } from '../shared/rules-tw16.mjs';
 import { createRiskEvaluator } from './phase2-risk.mjs';
 import { compileRiskCalibration } from './phase2-calibration.mjs';
 import { DEFAULT_STRATEGY_PROFILE, RISK_LEVELS } from './phase2-strategy-profile.mjs';
 import { evaluatePhaseTwoDiscard } from './phase2-strategy-rules.mjs';
+
+function possiblePriorCalls(table) {
+  if (!['missing-prior-meld-count', 'missing-preceding-discard', 'unknown-claimed-tile']
+    .includes(table.turn.precedingCallUnknownReason)) return null;
+  const seat = table.state.seats.find(item => item.position === table.turn.selfSeat);
+  const melds = knownMelds(seat);
+  if (!melds?.length || seat.hand?.length + 3 * melds.length !== 17) return [];
+  return melds.flatMap(group => {
+    const type = classifyVisibleGroup(group);
+    if (type === 'kong') return [null];
+    if (type === 'pon') return [{ type, claimedTile: group[0] }];
+    return group.map((claimedTile, index) => ({ type, claimedTile, handTiles: group.filter((_, i) => i !== index) }));
+  });
+}
 
 export {
   compileStrategyProfile, DEFAULT_STRATEGY_PROFILE, loadStrategySelection, saveStrategySelection,
@@ -45,11 +60,14 @@ function afterSettlement(status, result) {
 const estimate = signal => signal?.calibrated === true && Number.isFinite(signal.probability) &&
   signal.probability >= 0 && signal.probability <= 1 ? signal.probability : null;
 
-function scoreCandidate(candidate, weights, compareEstimates, compareNextSeatEstimates) {
-  const offense = candidate.offense;
-  const attack = offense === null ? -Infinity :
+export function scoreOffense(offense, weights) {
+  return offense === null ? -Infinity :
     offense.ukeire * weights.ukeire + offense.tatsu.quality * weights.tatsu - offense.shanten * weights.shanten +
     (offense.shanten === 0 && offense.ukeire > 0 ? 40 * weights.shanten : 0);
+}
+
+function scoreCandidate(candidate, weights, compareEstimates, compareNextSeatEstimates) {
+  const attack = scoreOffense(candidate.offense, weights);
   const level = riskRank(candidate.dealInRisk?.level);
   const downseat = riskRank(candidate.nextSeatImpact?.level);
   const dealIn = compareEstimates ? estimate(candidate.dealInRisk) * (RISK_LEVELS.length - 1) : level === -1 ? 1.25 : level;
@@ -63,7 +81,18 @@ function compareNumber(left, right) {
   return Number(left > right) - Number(left < right);
 }
 
-export function rankCandidates(candidates, style) {
+function comparableRisk(signal) {
+  return [signal?.level ?? null, estimate(signal), signal?.bySeat?.map(seat =>
+    [seat.position, seat.level ?? null, estimate(seat)]) ?? null];
+}
+
+export function discardFlexibility(tile, handCounts) {
+  if (!tile) return Infinity;
+  if (!/^[1-9][mps]$/u.test(tile)) return handCounts.get(tile) === 1 ? 0 : Infinity;
+  return Math.min(Number(tile[0]), 10 - Number(tile[0]), 3);
+}
+
+export function rankCandidates(candidates, style, handCounts = new Map()) {
   const weights = style.rules.includes('shape-tatsu') ? style.weights : { ...style.weights, tatsu: 0 };
   const legal = candidates.filter(candidate => candidate.legal === 'valid');
   // Compare estimates only with coverage for the same set of legal choices.
@@ -82,16 +111,24 @@ export function rankCandidates(candidates, style) {
     ? (left, right) => Number(right.offense.ukeire > 0) - Number(left.offense.ukeire > 0) ||
       left.offense.shanten - right.offense.shanten
     : () => 0;
+  const byFlexibility = (left, right) => {
+    if (left.offense?.shanten !== right.offense?.shanten ||
+        left.offense?.ukeire !== right.offense?.ukeire ||
+        left.offense?.tatsu.quality !== right.offense?.tatsu.quality ||
+        keys(comparableRisk(left.dealInRisk)) !== keys(comparableRisk(right.dealInRisk)) ||
+        keys(comparableRisk(left.nextSeatImpact)) !== keys(comparableRisk(right.nextSeatImpact))) return 0;
+    return compareNumber(discardFlexibility(left.tile, handCounts), discardFlexibility(right.tile, handCounts));
+  };
   const attack = offensives.toSorted((left, right) => byProgress(left, right) ||
-    compareNumber(right.attack, left.attack) || left.risk - right.risk)[0];
+    compareNumber(right.attack, left.attack) || left.risk - right.risk || byFlexibility(left, right))[0];
   const dealInOrder = (left, right) => useDealIn
     ? estimate(left.dealInRisk) - estimate(right.dealInRisk) : left.level - right.level;
   const defense = defenses.toSorted((left, right) => dealInOrder(left, right) || left.risk - right.risk ||
-    compareNumber(right.attack, left.attack))[0];
+    compareNumber(right.attack, left.attack) || byFlexibility(left, right))[0];
   const balanced = offensives.filter(candidate => candidate.offense.ukeire > 0 &&
     (useDealIn ? dealInOrder(candidate, attack) < 0 : candidate.level >= 0 && candidate.level < 2))
     .toSorted((left, right) => byProgress(left, right) ||
-      compareNumber(right.attack - right.risk, left.attack - left.risk))[0];
+      compareNumber(right.attack - right.risk, left.attack - left.risk) || byFlexibility(left, right))[0];
   return { attack, defense, balanced };
 }
 
@@ -120,20 +157,21 @@ function groupRecommendations(candidates, leaders) {
   }));
 }
 
-function assessCandidates(table, style, calibration) {
+function assessCandidates(table, style, calibration, previewOnly = false) {
   const analyzer = createHandAnalyzer();
   const visible = knownVisibleCounts(table.state.seats, table.state.visibleRiverFaces);
   const getOffense = createOffenseEvaluator(table, analyzer, visible);
   const getRisk = createRiskEvaluator(table, analyzer, style.rules, calibration);
   return table.turn.candidateSlots.map(slot => {
     const legal = evaluatePhaseTwoDiscard(slot, table.turn);
-    if (legal.status !== 'valid') return {
+    if (legal.status !== 'valid' && !(previewOnly && legal.status === 'unknown' && slot.tile)) return {
       slotId: slot.id, tile: slot.tile, legal: legal.status, offense: null, dealInRisk: null, nextSeatImpact: null,
       reasons: [legal.reason],
     };
     const offense = getOffense(slot.tile);
     const { dealInRisk, nextSeatImpact } = getRisk(slot.tile);
     const reasons = [];
+    if (legal.status === 'unknown') reasons.push('上一個吃碰動作未確認，請確認這張牌可以打。');
     if (offense) {
       const reference = style.rules.includes('shape-tatsu') ? '（shape-tatsu）' : '';
       reasons.push(`受入上限 ${offense.ukeire} 張，向聽 ${offense.shanten}，搭子品質 ${offense.tatsu.quality}${reference}。`);
@@ -171,8 +209,9 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
   const settledRounds = new Set();
   const retiredScopes = new Set();
 
+  let preference = null;
   function version() {
-    const strategy = profile.version + ':' + styleName;
+    const strategy = profile.version + ':' + styleName + (preference ? ':' + preference : '');
     return calibration ? strategy + ':' + calibration.version : strategy;
   }
 
@@ -239,19 +278,32 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     return status();
   }
 
-  function recommend(table, computedAtMs) {
+  function recommend(table, computedAtMs, previewOnly = false) {
     const cutoff = phaseTwoAdviceDeadline(table);
-    if (cutoff === null || !Number.isFinite(computedAtMs) || computedAtMs < table.availableAtMs || computedAtMs > cutoff ||
-        (table.turn.deadlineAtMs !== null && computedAtMs >= table.turn.deadlineAtMs)) return null;
+    if (cutoff === null || !Number.isFinite(computedAtMs) || computedAtMs < table.availableAtMs || !previewOnly &&
+        (computedAtMs > cutoff || (table.turn.deadlineAtMs !== null && computedAtMs >= table.turn.deadlineAtMs))) return null;
     observe(table);
     if (scope !== keys([table.runId, table.matchId]) || effectiveRoundId !== table.roundId) return null;
     const turnKey = keys([table.roundId, table.turnId]);
     if (turnKey !== latestRiskTurn) return null;
-    const candidates = table.turn.candidateSlots === null ? null : assessCandidates(table, activeStyle, calibration);
-    const { attack, defense, balanced } = candidates ? rankCandidates(candidates, activeStyle) : {};
+    const candidates = table.turn.candidateSlots === null ? null : assessCandidates(table, activeStyle, calibration, previewOnly);
+    const possibleCalls = previewOnly ? possiblePriorCalls(table) : null;
+    const ranked = previewOnly && candidates && !candidates.some(candidate => candidate.legal === 'valid')
+      ? candidates.map(candidate => {
+        if (candidate.legal !== 'unknown' || !candidate.offense) return candidate;
+        const safeReference = possibleCalls === null ? candidate.offense.shanten === 0
+          : possibleCalls.length > 0 && possibleCalls.every(precedingCall =>
+            evaluatePhaseTwoDiscard({ id: candidate.slotId, tile: candidate.tile },
+              { ...table.turn, precedingCall, precedingCallUnknownReason: null }).status === 'valid');
+        return safeReference ? { ...candidate, legal: 'valid' } : candidate;
+      }) : candidates;
+    const hand = table.state.seats.find(seat => seat.position === table.turn.selfSeat)?.hand;
+    const handCounts = new Map();
+    for (const tile of hand ?? []) handCounts.set(tile, (handCounts.get(tile) ?? 0) + 1);
+    const { attack, defense, balanced } = ranked ? rankCandidates(ranked, activeStyle, handCounts) : {};
     const threshold = riskRank(activeStyle.autoDefense.threshold);
     const highRisk = riskRank(attack?.dealInRisk?.level) >= threshold;
-    if (!countedCurrentTurn && activeStyle.autoDefense.enabled && highRisk) {
+    if (!previewOnly && !countedCurrentTurn && activeStyle.autoDefense.enabled && highRisk) {
       countedCurrentTurn = true;
       highRiskStreak = beforeCurrentTurn + 1;
       if (effective.mode === 'offense' && highRiskStreak >= activeStyle.autoDefense.consecutiveHighTurns) {
@@ -260,21 +312,36 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     }
     if (candidates === null) return null;
     const lowerRiskDefense = defense?.level < threshold ? defense : null;
-    const recommendation = highRisk ? lowerRiskDefense : (effective.mode === 'defense'
-      ? defense ?? balanced ?? attack : balanced ?? attack ?? defense);
-    let strategyReason = effective.reason;
-    if (highRisk && recommendation === null) strategyReason = `${effective.reason}進攻首選達風險門檻，此手沒有已確認較安全的候選。`;
-    else if (highRisk && effective.mode === 'offense') strategyReason = '進攻首選達風險門檻，此手優先防守。';
+    const preferredMode = preference === 'balanced' ? 'offense' : preference ?? effective.mode;
+    const recommendation = highRisk ? lowerRiskDefense : (preferredMode === 'defense'
+      ? defense ?? balanced ?? attack : preference === 'offense' ? attack ?? balanced ?? defense : balanced ?? attack ?? defense);
+    let strategyReason = ({ offense: '手動選擇偏進攻。', balanced: '手動選擇均衡。', defense: '手動選擇偏保守。' })[preference]
+      ?? effective.reason;
+    if (highRisk && recommendation === null) strategyReason += '進攻首選達風險門檻，此手沒有已確認較安全的候選。';
+    else if (highRisk && preferredMode === 'offense') strategyReason = '進攻首選達風險門檻，此手優先防守。';
     const recommendations = { balanced: balanced?.slotId ?? null, attack: attack?.slotId ?? null, defense: defense?.slotId ?? null };
-    const recommendedSlotId = recommendation?.slotId ?? null;
-    return readPhaseTwoDecision({
+    const groups = groupRecommendations(ranked, { overall: recommendation?.slotId ?? null, ...recommendations });
+    // Break equivalent recommendations by preferring isolated honors and
+    // preserving sequence options.
+    // This runs after the risk gate and never compares different safety evidence.
+    const faces = new Map(candidates.map(candidate => [candidate.slotId, candidate.tile]));
+    const flexibility = slotId => discardFlexibility(faces.get(slotId), handCounts);
+    for (const [kind, slots] of Object.entries(groups)) {
+      if (slots.length < 2) continue;
+      const lowest = Math.min(...slots.map(flexibility));
+      groups[kind] = slots.filter(id => flexibility(id) === lowest);
+    }
+    for (const kind of Object.keys(recommendations)) recommendations[kind] = groups[kind][0] ?? null;
+    const recommendedSlotId = groups.overall[0] ?? null;
+    const result = {
       schemaVersion: 1, runId: table.runId, matchId: table.matchId, roundId: table.roundId, turnId: table.turnId,
       mediaId: table.source.mediaId, sourceTimeMs: table.source.timeMs, sourceFrameIndex: table.source.frameIndex,
       geometryVersion: table.geometry?.version ?? null, basedOnAvailableAtMs: table.availableAtMs,
-      computedAtMs, strategyVersion: version(), strategyMode: effective.mode, strategyReason, candidates,
+      computedAtMs, strategyVersion: version(), strategyMode: preferredMode, strategyReason, candidates,
       recommendations, recommendedSlotId,
-      recommendationGroups: groupRecommendations(candidates, { overall: recommendedSlotId, ...recommendations }),
-    }, table);
+      recommendationGroups: groups,
+    };
+    return previewOnly ? result : readPhaseTwoDecision(result, table);
   }
 
   function setMode(mode) {
@@ -298,5 +365,9 @@ export function createStrategyRuntime(profile = DEFAULT_STRATEGY_PROFILE, select
     return status();
   }
 
-  return { observe, recommend, status, setMode, setStyle };
+  return { observe, recommend: (table, time) => recommend(table, time),
+    preview: (table, time) => recommend(table, time, true), status, setMode, setStyle, setPreference(value) {
+    if (!['offense', 'balanced', 'defense'].includes(value)) throw new Error('打法無效。');
+    preference = value;
+  } };
 }

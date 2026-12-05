@@ -66,3 +66,34 @@ test('a replacement practice source keeps globally unique frame and table eviden
     assert.equal(table.source.frameIndex, index);
   }
 });
+
+test('window observation buffers only one capture and drops it before switching modes', async t => {
+  let time = 500;
+  const requests = [];
+  const live = createPracticeWindowLive({ handle: 60, processId: 11, region, captureMode: 'window',
+    now: () => time,
+    worker: {
+      async request(command) {
+        assert.equal(command.op, 'capture');
+        requests.push(command.captureMode);
+        time += 100;
+        return { tickMs: time, rgb,
+          geometry: { processId: 11, version: 'board', foreground: false, width: region.width, height: region.height } };
+      },
+      close() {},
+    },
+    observe: () => ({ observation, river: null, view: { family: 'unknown', board: null, controls: [] } }),
+    async onObservation({ frame }) {
+      if (frame.frameIndex !== 0) return;
+      await Promise.resolve();
+      assert.deepEqual(requests, ['window', 'window']);
+    },
+  });
+  t.after(() => live.close());
+  assert.equal((await live.tick()).frame.frameIndex, 0);
+  await live.discardBufferedCapture();
+  assert.deepEqual(requests, ['window', 'window']);
+  live.setCaptureMode('screen');
+  assert.equal((await live.tick()).frame.frameIndex, 2);
+  assert.deepEqual(requests, ['window', 'window', undefined]);
+});

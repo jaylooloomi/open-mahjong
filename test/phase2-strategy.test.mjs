@@ -34,6 +34,36 @@ function result(roundId, selfResult, netDelta = null, outcome = 'win') {
   return { ...settlement, roundId, settlement: { id: `${roundId}-settlement`, outcome, selfResult, netDelta } };
 }
 
+test('an incomplete chi or pon history gives a conservative manual reference without arming input', () => {
+  for (const group of [['3m', '4m', '5m'], ['3m', '3m', '3m']]) {
+    const hand = ['3m', '6m', 'F', '1p', '2p', '3p', '4p', '6p', '8p', '1s', '2s', '3s', '7s', '8s'];
+    const seats = withReadyOpponent.map(seat => ({ ...seat, hand: seat.position === 'bottom' ? hand : null,
+      melds: seat.position === 'bottom' ? [group] : [], discards: [] }));
+    const observed = inTurn('turn-1', { seats, tiles: ['3m', 'F'] });
+    observed.turn.precedingCallUnknownReason = 'missing-prior-meld-count';
+    const runtime = createStrategyRuntime();
+    const now = observed.availableAtMs;
+    assert.equal(runtime.recommend(observed, now).recommendedSlotId, null);
+    const reference = runtime.preview(observed, now);
+    assert.equal(reference.recommendedSlotId, '1');
+    assert.equal(reference.candidates[1].legal, 'unknown');
+  }
+});
+
+test('otherwise equal two and nine dots prefer the terminal without overriding risk or progress', () => {
+  const style = DEFAULT_STRATEGY_PROFILE.styles[DEFAULT_STRATEGY_PROFILE.defaultStyle];
+  const offense = { shanten: 3, ukeire: 26, tatsu: { quality: 7 } };
+  const two = { tile: '2p', legal: 'valid', offense, dealInRisk: { level: null, bySeat: [
+    { position: 'top', level: null, evidence: [] },
+  ] } };
+  const nine = { ...two, tile: '9p', dealInRisk: { level: null, bySeat: [
+    { position: 'top', level: null, evidence: ['reading-discard'] },
+  ] } };
+  assert.equal(rankCandidates([two, nine], style).attack.tile, '9p');
+  assert.equal(rankCandidates([two, { ...nine, offense: { ...offense, shanten: 4 } }], style).attack.tile, '2p');
+  assert.equal(rankCandidates([two, { ...nine, dealInRisk: { level: 'high' } }], style).attack.tile, '2p');
+});
+
 const markdown = (name, styles) => [
   `# ${name}`, '', '```mahjong-strategy', JSON.stringify({ name, defaultStyle: Object.keys(styles)[0], styles }), '```', '',
 ].join('\n');
@@ -128,7 +158,7 @@ test('a fully read but unattributed practice river improves offense without alte
   const picked = decision => decision.candidates.find(({ slotId }) => slotId === decision.recommendedSlotId).tile;
   const efficiency = decision => decision.candidates.filter(({ tile }) => ['9s', 'S', 'F'].includes(tile))
     .map(({ tile, offense }) => [tile, offense.shanten, offense.ukeire, offense.tatsu.quality]);
-  assert.equal(picked(before), '9s');
+  assert.equal(picked(before), 'S');
   assert.deepEqual(efficiency(before), [['9s', 3, 61, 11], ['S', 3, 61, 11], ['F', 3, 61, 11]]);
   assert.equal(picked(after), 'S');
   assert.deepEqual(efficiency(after), [['9s', 3, 58, 11], ['S', 3, 60, 11], ['F', 3, 58, 11]]);
@@ -187,7 +217,7 @@ test('equal efficiency and overall risk still distinguish reading evidence from 
   assert.deepEqual(decision.recommendationGroups.attack, [green.slotId]);
 });
 
-test('the recorded 9 bamboo, green dragon and white dragon tie when the call risk is unknown', () => {
+test('isolated dragons outrank an equally scored 9 bamboo when the call risk is unknown', () => {
   const hand = ['2s', '4s', '6s', '9s', '6m', '6m', '8m', '2p', '2p', '5p', '8p', '8p', 'W', 'W', 'F', 'P', '3s'];
   const seats = [
     { position: 'bottom', hand, discards: ['S'], melds: [], flowers: [] },
@@ -199,9 +229,9 @@ test('the recorded 9 bamboo, green dragon and white dragon tie when the call ris
   input.state.turnDirection = 'counterclockwise';
   const result = createStrategyRuntime().recommend(input, 1600);
   const leaders = result.recommendationGroups.overall.map(id => result.candidates.find(candidate => candidate.slotId === id));
-  assert.deepEqual(leaders.map(candidate => candidate.tile), ['9s', 'F', 'P']);
-  assert.deepEqual(leaders.map(candidate => candidate.offense.ukeire), [72, 72, 72]);
-  assert.deepEqual(leaders.map(candidate => candidate.nextSeatImpact.possibleCalls), [['chi', 'pon'], ['pon'], ['pon']]);
+  assert.deepEqual(leaders.map(candidate => candidate.tile), ['F', 'P']);
+  assert.deepEqual(leaders.map(candidate => candidate.offense.ukeire), [72, 72]);
+  assert.deepEqual(result.candidates.find(candidate => candidate.tile === '9s').nextSeatImpact.possibleCalls, ['chi', 'pon']);
 });
 
 test('insufficient hand evidence keeps only the defensive primary slot', () => {

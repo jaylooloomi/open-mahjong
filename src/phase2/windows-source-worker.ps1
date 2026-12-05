@@ -170,6 +170,19 @@ try { while ($null -ne ($line = [Console]::ReadLine())) {
             $selectedLayout = [MahjongWindowsCapture+CropLayout]::new(
                 [int]$command.layout.clientWidth, [int]$command.layout.clientHeight, [uint32]$command.layout.dpi)
         }
+        if ($command.op -eq 'capture' -and $command.captureMode -ceq 'window') {
+            $before = [MahjongWindowsCapture]::InspectWindowContent($handle, [uint32]$command.processId,
+                $region.x, $region.y, $region.width, $region.height, $selectedLayout)
+            $tick = [MahjongWindowsCapture]::GetTickCount64()
+            $pixels = [MahjongWindowsCapture]::WindowPixels($handle, $before, $region.x, $region.y)
+            $after = [MahjongWindowsCapture]::InspectWindowContent($handle, $before.processId,
+                $region.x, $region.y, $region.width, $region.height, $selectedLayout)
+            if ($before.version -ne $after.version) { throw 'capture-geometry-changed' }
+            [Console]::WriteLine((ConvertTo-Json -InputObject @{ id = $command.id; ok = $true; result = @{
+                tickMs = $tick; geometry = $after; rgb = [Convert]::ToBase64String($pixels); overlayVisible = $false
+            } } -Compress -Depth 5))
+            continue
+        }
         [long]$excludedOverlay = 0
         if ($overlayWindow) {
             if ($command.op -in @('capture', 'overlay-show') -and $overlayState.keepVisible) {

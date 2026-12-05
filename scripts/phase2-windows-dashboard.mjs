@@ -23,7 +23,8 @@ const cliOptions = {
   handle: { type: 'string' }, region: { type: 'string' }, 'process-id': { type: 'string' },
   title: { type: 'string' }, 'whole-client': { type: 'boolean' }, 'list-windows': { type: 'boolean' },
   'profile-source': { type: 'string' }, profile: { type: 'string' }, calibration: { type: 'string' }, events: { type: 'string' },
-  port: { type: 'string' }, 'gate-report': { type: 'string' }, open: { type: 'boolean' }, help: { type: 'boolean' },
+  port: { type: 'string' }, 'gate-report': { type: 'string' }, 'practice-output': { type: 'string' },
+  open: { type: 'boolean' }, help: { type: 'boolean' },
 };
 
 const practiceGate = new URL('../output/phase3-native-proof/acceptance-summary.json', import.meta.url);
@@ -118,7 +119,8 @@ async function runSelectedPractice(target, values, port, log, resolveTarget) {
     await recordSession(log, 'practice-auto-unavailable', { reason: error.code ?? error.message });
   }
   const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
-  const output = fileURLToPath(new URL(`../output/phase3-windows-practice/${stamp}-${randomUUID()}/`, import.meta.url));
+  const outputRoot = values['practice-output'] ?? fileURLToPath(new URL('../output/phase3-windows-practice/', import.meta.url));
+  const output = resolve(outputRoot, `${stamp}-${randomUUID()}`);
   const monitorLog = await openPracticeMonitorLog(output);
   await recordSession(log, 'session-practice', { monitorLog: monitorLog.path, allowAuto });
   const stop = new AbortController();
@@ -133,14 +135,18 @@ async function runSelectedPractice(target, values, port, log, resolveTarget) {
         const next = await chooseWindowsTarget(options);
         return next && isSelfDevelopedTable(next.title) ? widenPracticeCrop(next) : next;
       },
-      async recoverTarget(previous, { signal }) {
+      async recoverTarget(previous, { signal, captureMode }) {
         const current = await resolveTarget({ handle: previous.handle, processId: previous.processId,
           region: { x: 0, y: 0, width: 32, height: 32 } });
         if (signal.aborted || !isSelfDevelopedTable(current.title)) return null;
+        if (captureMode === 'window') {
+          const located = await findPracticeBoardInWindow(current, undefined, { captureMode });
+          return located && widenPracticeCrop({ ...located, title: current.title });
+        }
         const { x, y, width, height } = previous.region;
         const priorArea = { x, y, width: Math.min(width, current.clientWidth - x), height: Math.min(height, current.clientHeight - y) };
-        const located = await findPracticeBoardInWindow(current, priorArea) ??
-          (signal.aborted ? null : await findPracticeBoardInWindow(current));
+        const located = await findPracticeBoardInWindow(current, priorArea, { captureMode }) ??
+          (signal.aborted ? null : await findPracticeBoardInWindow(current, undefined, { captureMode }));
         return located && widenPracticeCrop({ ...located, title: current.title });
       },
       openTarget: (next, options) => createPracticeWindowLive({ ...next, ...options,

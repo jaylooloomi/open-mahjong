@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-async function browserPath(requested = process.env.OPEN_MAHJONG_BROWSER) {
+export async function browserPath(requested = process.env.OPEN_MAHJONG_BROWSER) {
   const installed = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
     .filter(Boolean).flatMap(root => [join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'),
       join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe')]);
@@ -29,7 +29,7 @@ async function browserPath(requested = process.env.OPEN_MAHJONG_BROWSER) {
   throw new Error('Chrome or Edge could not be located. Supply its executable with --browser.');
 }
 
-async function until(check, timeoutMs, message) {
+export async function until(check, timeoutMs, message) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const result = await check();
@@ -39,7 +39,7 @@ async function until(check, timeoutMs, message) {
   throw new Error(message);
 }
 
-async function connect(url, observe) {
+export async function connect(url, observe) {
   const socket = new WebSocket(url);
   let next = 0;
   const pending = new Map();

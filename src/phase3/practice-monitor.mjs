@@ -1,7 +1,13 @@
 import { setTimeout } from 'node:timers/promises';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { createPracticeDisplayModel } from './practice-display-model.mjs';
 import { createPracticeDisplayOverlay } from './practice-display-overlay.mjs';
 import { servePracticeDisplay } from './practice-display-server.mjs';
+import { createPracticeResume } from './practice-resume.mjs';
+import { readPracticeReplayEvent } from './practice-event-replay.mjs';
+import { createPracticeRoundFrames } from './practice-round-frames.mjs';
+import { createPracticeDiscardDiagnostics } from './practice-discard-diagnostics.mjs';
 
 const resizeRequired = 'capture-region-reselection-required';
 const needsNewTarget = new Set([resizeRequired, 'window-identity-changed', 'capture-region-outside-client']);
@@ -11,11 +17,31 @@ const temporaryRecoveryFailure = new Set([...temporaryBackground, resizeRequired
 const incompleteBoardHint = '已取得畫面，未辨識到完整桌框。請重新框選整個牌桌。';
 const recoveryLimit = 6;
 const recoveryDelayMs = 250;
-const recoveryWindowMs = 4500;
+const recoveryWindowMs = 12000;
 
 export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget, onReady, displayPort, displayMode,
   initialTarget = null, allowAuto = false, validateTarget = async () => true, recoverTarget,
   serveDisplay = servePracticeDisplay, overlay = createPracticeDisplayOverlay(), captureIntervalMs = 100 }) {
+  const resume = createPracticeResume(log.path);
+  const roundFrames = createPracticeRoundFrames(log.path);
+  const discardDiagnostics = process.env.OPEN_MAHJONG_AUDIT_DISCARD_GAPS === '1'
+    ? createPracticeDiscardDiagnostics(log) : null;
+  let frameArchiveError;
+  let previousDiscards = {};
+  const previousLog = process.env.OPEN_MAHJONG_PREVIOUS_DISCARD_LOG;
+  if (previousLog) {
+    const seats = { 我: 'bottom', 上家: 'left', 對家: 'top', 下家: 'right' };
+    const honors = { 東: 'E', 南: 'S', 西: 'W', 北: 'N', 中: 'C', 發: 'F', 白板: 'P' };
+    const suits = { 萬: 'm', 筒: 'p', 條: 's' };
+    for (const line of (await readFile(previousLog, 'utf8')).trim().split(/\r?\n/u)) {
+      const event = JSON.parse(line).event;
+      const match = event?.type === 'discard' && /^(我|上家|對家|下家)捨牌 (東|南|西|北|中|發|白板|[1-9][萬筒條])$/u.exec(event.label);
+      if (!match) continue;
+      const [, seat, face] = match;
+      const tile = honors[face] ?? face[0] + suits[face[1]];
+      (previousDiscards[seats[seat]] ??= []).push({ id: 'previous/' + event.id, kind: 'discard', tiles: [tile], timeMs: event.timeMs });
+    }
+  }
   let display = createPracticeDisplayModel();
   let live = null;
   let activeTarget = null;
@@ -29,6 +55,9 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
   let targetSelectionStatus = 'required';
   let targetBlockedReason = null;
   let autoEnabled = false;
+  let strategyPreference = 'balanced';
+  let overlayEnabled = true;
+  let captureMode = 'screen';
   let nativeArmed = false;
   let settlementVisible = false;
   let inputNeedsReselect = false;
@@ -87,14 +116,18 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       : null);
     return { ...model, events: model.events.slice(0, 250), overlay: visual, autoAllowed: !selecting && autoAllowed(),
       autoHint: autoHint || null,
+      practiceControls: { strategyPreference, overlayEnabled, captureMode }, previousDiscards,
       captureControls: { paused, selecting, hasTarget: live !== null && !recovery,
         targetSelectionStatus: selecting ? 'selecting' : recovery ? 'recovering' : targetSelectionStatus } };
   }
 
-  async function publish(model = display.snapshot(), frame = null, visual = null) {
+  async function publish(model = display.snapshot(), frame = null, visual = null, observation) {
     const current = projection(model, visual);
-    panel.publish(current, frame);
-    await log.observe(current);
+    const restored = resume.project(current);
+    const eventState = await log.observe(current, { projected: restored, observation });
+    panel.publish({ ...restored, ...(restored.roundId && eventState) }, frame);
+    await resume.save(current, restored).catch(error =>
+      log.record('resume-save-error', { reason: error.message }).catch(() => {}));
   }
 
   async function observe(observation, source) {
@@ -105,35 +138,54 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
       observation.events.some(event => event.type === 'settlement');
     // Check safety even while a display command is draining the current tick.
     if (settlementVisible) await disarm('settlement-observed');
-    else if (nativeArmed && (!foreground || family === 'obscured')) await disarm('window-not-foreground');
+    else if (nativeArmed && family === 'obscured') await disarm('window-not-foreground');
+    else if (nativeArmed && !foreground) {
+      if (captureMode === 'window') setNativeAuto(false);
+      else await disarm('window-not-foreground');
+    }
     if ((change && change.kind !== 'autoEnabled') || paused || signal.aborted) return;
 
     displaySource = source;
     waitingForFrame = false;
     const foregroundBoard = foreground && Boolean(board) && !['unknown', 'obscured', 'settlement'].includes(family);
-    if (foreground && board) recoveredWithoutFrame = false;
+    if (board && (foreground || captureMode === 'window') && !['unknown', 'obscured'].includes(family)) {
+      recoveredWithoutFrame = false;
+    }
     unrecognizedBoardFrames = foreground && !board && family === 'unknown' ? unrecognizedBoardFrames + 1 : 0;
     if (autoEnabled && !nativeArmed && foregroundBoard && !change) {
       await log.record('auto-started', { frameIndex: observation.frame.frameIndex });
       if (autoEnabled && !change && !paused && !signal.aborted) setNativeAuto(true);
     }
+    discardDiagnostics?.observe(observation);
     const model = display.observe(observation);
-    const visual = await overlay.update(source, observation, model);
-    if (!change && !paused && !signal.aborted) await publish(display.snapshot(), observation.frame, visual);
+    const visual = overlayEnabled && captureMode === 'screen' ? await overlay.update(source, observation, model) : null;
+    if (!change && !paused && !signal.aborted) await publish(display.snapshot(), observation.frame, visual, observation);
+    try {
+      await roundFrames.observe(observation);
+      frameArchiveError = undefined;
+    } catch (error) {
+      if (frameArchiveError !== error.message) {
+        frameArchiveError = error.message;
+        await log.record('round-frame-archive-error', { reason: error.message }).catch(() => {});
+      }
+    }
   }
 
   async function drain(reason) {
     await activeTick?.catch(() => {});
+    await live?.discardBufferedCapture?.();
     if (displaySource) await overlay.hide(displaySource, reason);
   }
 
-  async function installTarget(target, { installSignal = signal, canInstall = () => true, recovered = false } = {}) {
-    const valid = await validateTarget(target, { signal: installSignal });
+  async function installTarget(target, { installSignal = signal, canInstall = () => true, recovered = false, alreadySelected = false, reset = false } = {}) {
+    const valid = alreadySelected || await validateTarget(target, { signal: installSignal });
     if (installSignal.aborted || !canInstall()) return false;
     if (!valid) throw new Error('選取的畫面不是可用的練習桌。');
-    const replacement = openTarget(target, { initialFrameIndex: nextFrameIndex, onObservation: observe,
+    await resume.select(target, reset);
+    const replacement = openTarget(target, { initialFrameIndex: nextFrameIndex, onObservation: observe, captureMode,
       ...(allowAuto && { recordActionIntent: intent => log.record('action-intent', { intent }) }) });
     replacement.setAutoEnabled(false);
+    replacement.setStrategyPreference?.(strategyPreference);
     live?.close();
     live = replacement;
     activeTarget = target;
@@ -177,7 +229,7 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
         for (let attempt = 1; attempt <= recoveryLimit && current(); attempt++) {
           let target;
           try {
-            target = await Promise.race([recoverTarget(previous, { signal: probeSignal }), aborted.promise]);
+            target = await Promise.race([recoverTarget(previous, { signal: probeSignal, captureMode }), aborted.promise]);
           } catch (error) {
             reason = error.message;
             if (!temporaryRecoveryFailure.has(reason)) break;
@@ -263,14 +315,33 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     if (change) throw new Error('請等目前的擷取設定完成。');
     const [kind] = Object.keys(update);
     if (!((kind === 'selectTarget' && update.selectTarget === true) ||
+        (kind === 'restartMonitoring' && update.restartMonitoring === true && activeTarget && live && !recovery) ||
+        (kind === 'captureMode' && ['screen', 'window'].includes(update.captureMode) && typeof live?.setCaptureMode === 'function' && !recovery) ||
         (kind === 'capturePaused' && typeof update.capturePaused === 'boolean' && live) ||
         (kind === 'autoEnabled' && allowAuto && typeof update.autoEnabled === 'boolean' && live) ||
+        (kind === 'strategyPreference' && typeof live?.setStrategyPreference === 'function' &&
+          ['offense', 'balanced', 'defense'].includes(update.strategyPreference)) ||
+        (kind === 'overlayEnabled' && typeof update.overlayEnabled === 'boolean') ||
         (kind === 'mode' && ['attached', 'side'].includes(update.mode)))) throw new Error('這個控制在本次擷取中無法使用。');
     const request = { kind };
     change = request;
     request.task = (async () => {
       if (kind === 'selectTarget') {
         await selectTarget();
+      } else if (kind === 'restartMonitoring') {
+        await disarm('monitor-restarted');
+        await drain('capture-paused');
+        await installTarget(activeTarget, { alreadySelected: true, reset: true });
+        previousDiscards = {};
+        await log.record('monitor-restarted');
+      } else if (kind === 'captureMode' && update.captureMode !== captureMode) {
+        await disarm('capture-mode-changed');
+        await drain('capture-paused');
+        captureMode = update.captureMode;
+        live.setCaptureMode(captureMode);
+        await log.record('capture-mode-changed', { captureMode });
+      } else if (kind === 'captureMode') {
+        return;
       } else if (kind === 'capturePaused') {
         paused = update.capturePaused;
         waitingForFrame = true;
@@ -290,6 +361,17 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
             if (!signal.aborted && epoch === viewerEpoch) setAutoEnabled(true);
           }
         }
+      } else if (kind === 'strategyPreference') {
+        await disarm('strategy-changed');
+        await activeTick?.catch(() => {});
+        live.setStrategyPreference(update.strategyPreference);
+        strategyPreference = update.strategyPreference;
+        display.resetAdvice();
+        await log.record('strategy-preference', { strategyPreference });
+      } else if (kind === 'overlayEnabled') {
+        await activeTick?.catch(() => {});
+        overlayEnabled = update.overlayEnabled;
+        if (!overlayEnabled && displaySource) await overlay.hide(displaySource);
       } else {
         await activeTick?.catch(() => {});
         display.setMode(update.mode);
@@ -310,7 +392,12 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     await log.record('session-start', { mode: displayMode, source: allowAuto ? 'windows-practice-monitor' : 'windows-manual-monitor' });
     if (initialTarget) await installTarget(initialTarget);
     const initial = projection(display.snapshot());
-    panel = await serveDisplay({ port: displayPort, initial, command, onNoViewers() {
+    const logDirectory = log.path ? dirname(log.path) : null;
+    panel = await serveDisplay({ port: displayPort, initial, command,
+      replayEvent: (sessionId, eventId) => readPracticeReplayEvent(log.path, sessionId, eventId),
+      recordingDirectory: logDirectory && join(logDirectory, 'recordings'),
+      recordingPreference: logDirectory && join(dirname(logDirectory), 'debug-recording.enabled'),
+      onNoViewers() {
       viewerEpoch++;
       void disarm('panel-disconnected').catch(() => {});
     } });
@@ -368,11 +455,14 @@ export async function runPracticeMonitor({ log, signal, chooseTarget, openTarget
     await stoppingAuto;
     await change?.task.catch(() => {});
     await drain('capture-stopped').catch(() => {});
+    await discardDiagnostics?.flush();
     try {
       live?.close();
       await panel?.close();
     } finally {
-      try { await log.record('session-end', { failure: failure?.message ?? null }); }
+      try {
+        await log.record('session-end', { failure: failure?.message ?? null });
+      }
       finally { await log.close(); }
     }
   }

@@ -98,6 +98,7 @@ public static class MahjongTargetPicker
             ClientSize = new Size(550, 360);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
+            TopMost = true;
             MaximizeBox = false;
             MinimizeBox = false;
             var instruction = new Label {

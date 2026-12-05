@@ -78,7 +78,7 @@ function corroboratesPendingLanding(painted, river, pending, provisional) {
   return samePrefix(river.slice(0, pending.count - 1), painted);
 }
 
-export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDirection) {
+export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDirection, confirmationFrames = 1) {
   let river = null;
   let pending = null;
   let provisional = false;
@@ -86,14 +86,30 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
   let consumedRackDiscard = null;
   let history = [];
   let historyComplete = false;
+  let unconfirmed = [];
+  let observedCount = 0;
+  let recenter;
+  let recentClaim;
+  let repeatedFlight;
+  let unownedTail;
 
-  function record(entry) {
-    if (entry.position) history.push({ ...entry });
-    else historyComplete = false;
+  function record(entry, time, flight = false, landed = !flight) {
+    if (entry.position) observedCount++;
+    if (!entry.position) historyComplete = false;
+    else if (confirmationFrames === 1) history.push({ ...entry });
+    else unconfirmed.push({ entry, first: time, last: time, count: 1, flight, landed });
   }
 
   function confirmPendingFlight() {
-    if (provisional && !pending.recorded) record({ tile: pending.tile, position: pending.position });
+    if (provisional && !pending.recorded) record(river.at(-1), pending.time, true);
+  }
+
+  function flushConfirmed() {
+    while (unconfirmed[0]?.expired || unconfirmed[0]?.confirmed) {
+      const candidate = unconfirmed.shift();
+      if (candidate.expired) historyComplete = false;
+      else history.push({ ...candidate.entry });
+    }
   }
 
   return {
@@ -104,28 +120,88 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       priorFrame = null;
       consumedRackDiscard = null;
       history = [];
+      unconfirmed = [];
+      observedCount = 0;
+      recenter = null;
+      recentClaim = null;
+      repeatedFlight = null;
+      unownedTail = null;
       historyComplete = true;
+    },
+    finishWin(time, winner) {
+      const candidate = unconfirmed.at(-1);
+      if (candidate?.landed && winner && winner !== candidate.entry.position &&
+          candidate.entry === river?.at(-1) && time - candidate.last <= 1250) {
+        candidate.confirmed = true;
+        flushConfirmed();
+      }
+      return { history: history.map(entry => ({ ...entry })), historyComplete: historyComplete && !unconfirmed.length };
     },
     observe(frame, board, activeSeat, {
       drawOverlay = false, observedWall = null, ownRackChange = null, sameVisiblePublicGroups = false, ownDiscardPrompt = false,
+      newClaims = [], addedFlowers = 0, samePublicShapes = false,
     } = {}) {
       const { tiles, settled: rawPainted, aligned, findFlight } = readRiver(drawOverlay ? restorePracticeDrawRiver(frame, board) : frame, board);
       const historyBefore = history.length;
+      const observedBefore = observedCount;
       const time = frame.observedAtMs;
       const geometry = [board.x, board.y, board.width, board.height].join(',');
+      if (recentClaim && (recentClaim.geometry !== geometry || time - recentClaim.time > 2200 ||
+          activeSeat && activeSeat !== recentClaim.position)) recentClaim = null;
+      const claimed = river?.at(-1);
+      if (unownedTail && (claimed !== unownedTail.entry || unownedTail.geometry !== geometry ||
+          time - unownedTail.time > 2500)) unownedTail = null;
+      if (unownedTail && rawPainted && samePrefix(river, rawPainted) && rawPainted.length === river.length &&
+          activeSeat === unownedTail.position && time > unownedTail.time) unownedTail.repeated = true;
+      if (unownedTail?.repeated && newClaims.length === 1 && activeSeat === newClaims[0].position &&
+          newClaims[0].position !== unownedTail.position && newClaims[0].tiles.includes(claimed.tile)) {
+        unownedTail.claimant = activeSeat;
+      }
+      if (unownedTail?.claimant && activeSeat === unownedTail.claimant &&
+          rawPainted && (rawPainted.length === river.length || rawPainted.length === river.length - 1) &&
+          samePrefix(river.slice(0, -1), rawPainted) && rawPainted[river.length - 1] !== claimed.tile) {
+        claimed.position = unownedTail.position;
+        record(claimed, unownedTail.time);
+        if (confirmationFrames > 1) unconfirmed.at(-1).confirmed = true;
+        unownedTail = null;
+      }
+      if (repeatedFlight && (repeatedFlight.geometry !== geometry ||
+          time - repeatedFlight.time > 2500 || observedCount !== repeatedFlight.observedCount ||
+          history.length !== repeatedFlight.historyLength)) repeatedFlight = null;
+      // The next meld can consume a distinct flying tile before a crowded
+      // river shows its extra slot, even when the old tail is the same face.
+      if (repeatedFlight && newClaims.length === 1 && activeSeat === newClaims[0].position &&
+          activeSeat !== repeatedFlight.position && newClaims[0].tiles.includes(repeatedFlight.tile)) {
+        const existing = unconfirmed.find(candidate => candidate.first === repeatedFlight.time &&
+          candidate.entry.position === repeatedFlight.position && candidate.entry.tile === repeatedFlight.tile);
+        if (existing) existing.confirmed = true;
+        else {
+          record({ tile: repeatedFlight.tile, position: repeatedFlight.position }, repeatedFlight.time, true);
+          if (confirmationFrames > 1) unconfirmed.at(-1).confirmed = true;
+        }
+        repeatedFlight = null;
+      } else if (repeatedFlight && activeSeat && activeSeat !== repeatedFlight.position) repeatedFlight = null;
+      if (claimed?.position && newClaims.length === 1 && newClaims[0].position !== claimed.position &&
+          newClaims[0].tiles.includes(claimed.tile)) {
+        recentClaim = { position: newClaims[0].position, geometry, time, length: river.length };
+      }
       const interval = time - priorFrame?.time;
       const sameCapture = Number.isFinite(interval) && interval >= 0 && priorFrame.geometry === geometry;
       const adjacent = sameCapture && interval <= 650;
       const recent = adjacent && interval <= 550;
-      const heldSeat = activeSeat && adjacent && activeSeat === priorFrame.activeSeat && priorFrame.riverWasVisible ? activeSeat : null;
+      const heldSeat = activeSeat && adjacent && activeSeat === priorFrame.activeSeat &&
+        (priorFrame.riverWasVisible || time - priorFrame.lastVisibleAt <= 650) ? activeSeat : null;
       const rackAge = time - ownRackChange?.observedAtMs;
       const rackDiscard = ownRackChange?.kind === 'discard' && Number.isFinite(rackAge) && rackAge >= 0 && rackAge <= 1000 &&
         consumedRackDiscard !== ownRackChange.observedAtMs && (!activeSeat || activeSeat === 'bottom') ? ownRackChange : null;
       if (pending) {
         const age = time - pending.time;
         const invalid = pending.geometry !== geometry || age < 0;
-        const corroborated = age > 800 && age <= 1250 && corroboratesPendingLanding(rawPainted, river, pending, provisional);
-        if (invalid || age > 800 && !corroborated) {
+        const landingLimit = activeSeat === pending.position ? 2200 : 1250;
+        const corroborated = age > 800 && age <= landingLimit &&
+          corroboratesPendingLanding(rawPainted, river, pending, provisional);
+        const sameActorFlight = pending.recorded && activeSeat === pending.position && age <= 1250;
+        if (invalid || age > 800 && !corroborated && !sameActorFlight) {
           // A separated contour was already confirmed and cannot become
           // unknown because an intervening frame failed to show its landing.
           if (provisional && (invalid || !pending.recorded)) river.pop();
@@ -139,14 +215,25 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
       const painted = rawPainted ?? (!drawOverlay && aligned && river && recent && priorFrame.riverWasVisible ?
         restoreCoveredPrefix(tiles, river, heldSeat) : null);
       const forwardFromDiscard = recent && priorFrame.fullySettled && priorFrame.turnDiscard &&
-        priorFrame.turnDiscard === river?.at(-1) && activeSeat && activeSeat === nextSeatOf(priorFrame.turnDiscard.position, turnDirection);
+        priorFrame.turnDiscard === river?.at(-1) && activeSeat &&
+        activeSeat === nextSeatOf(priorFrame.turnDiscard.position, turnDirection);
+      const stablePublicGroups = sameVisiblePublicGroups || samePublicShapes;
+      const recordedTail = history.at(-1);
+      const confirmedPredecessor = recent && priorFrame.fullySettled && claimed?.position &&
+        claimed.position === priorFrame.activeSeat && recordedTail?.position === claimed.position &&
+        recordedTail.tile === claimed.tile && activeSeat === nextSeatOf(claimed.position, turnDirection);
+      const openingRiverBridge = recent && stablePublicGroups && activeSeat === priorFrame.activeSeat &&
+        priorFrame.openingRiverBridge === river?.at(-1);
       const countedWall = Number.isInteger(observedWall) && Number.isInteger(priorFrame?.observedWall);
       const visibleDraw = countedWall && observedWall + 1 === priorFrame.observedWall;
       // A first tile moves half a pitch as the second flies in. Its old
       // geometry can appear empty; a normal draw without a visible group
       // change excludes a claimed tail here.
-      const recenteredFirstTile = rawPainted?.length === 0 && river?.length === 1 && interval <= 150 &&
-        forwardFromDiscard && visibleDraw && sameVisiblePublicGroups;
+      const firstShift = rawPainted?.length === 0 && river?.length === 1 &&
+        (interval <= 150 || confirmationFrames > 1) && forwardFromDiscard && visibleDraw && sameVisiblePublicGroups;
+      if (firstShift) recenter = { seat: activeSeat, time };
+      if (recenter && (!recent || time - recenter.time > 650 || activeSeat !== recenter.seat)) recenter = null;
+      const recenteredFirstTile = rawPainted?.length === 0 && river?.length === 1 && recenter !== null;
       const overlappingFlight = recenteredFirstTile || Boolean(painted && recent && river && (painted.length < river.length - 1 ||
         painted.length === river.length - 1 && !samePrefix(river.slice(0, -1), painted) ||
         pending && activeSeat === pending.position && painted.length < pending.count - 1));
@@ -171,7 +258,7 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
         confirmPendingFlight();
         const entry = { tile: tiles.at(-1).tile, position: activeSeat };
         river.push(entry);
-        record(entry);
+        record(entry, time);
         pending = null;
         provisional = false;
       } else if (river !== null && settled === null && !overlappingFlight && !inconsistentLanding && !coveredDrawGrid) {
@@ -191,11 +278,15 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
             // A crossing can expose an older card at the new ray. Only a
             // physically separate tile can enter history before landing.
             const recorded = hasIndependentFlight(flight, board, count);
-            if (recorded) record(entry);
+            if (recorded) record(entry, time, true);
             pending = { ...flight, geometry, time, recorded };
             provisional = true;
           } else if (!provisional && !(flight.count === count && river.at(-1)?.tile === flight.tile)) {
             pending = { ...flight, geometry, time };
+          }
+          if (flight.tile === claimed?.tile && flight.position !== claimed.position &&
+              hasIndependentFlight(flight, board, count)) {
+            repeatedFlight = { ...flight, geometry, time, observedCount, historyLength: history.length };
           }
           animation = { tile: flight.tile, position: flight.position };
         }
@@ -221,23 +312,57 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
           // actor's independently observed discard during this activation,
           // a fully visible append and a wall draw or unchanged public groups
           // that independently rule out an intervening claim.
-          const expectedNextTurn = countedWall ? visibleDraw &&
+          const flowerDraw = interval <= 475 && addedFlowers > 0 &&
+            (!countedWall || observedWall + addedFlowers + 1 === priorFrame.observedWall);
+          const expectedNextTurn = flowerDraw || (countedWall ? visibleDraw &&
             (interval <= 125 || interval <= 475 && sameVisiblePublicGroups) :
-            interval <= 475 && sameVisiblePublicGroups;
-          const nextDrawSeat = append && rawPainted && forwardFromDiscard && expectedNextTurn ? activeSeat : null;
+            interval <= 475 && (sameVisiblePublicGroups || samePublicShapes));
+          const restoredFirstPair = append && rawPainted && river.length === 1 && recenter?.seat === activeSeat;
+          const nextDrawSeat = restoredFirstPair || append && rawPainted &&
+            (openingRiverBridge || forwardFromDiscard && expectedNextTurn) ? activeSeat : null;
           // A verified local rack change can identify either the local
           // discard or the previous seat's tail immediately before a draw.
           const previousBeforeDraw = append && rawPainted && sameCapture && interval <= 1250 && priorFrame.riverWasVisible &&
             ownRackChange?.kind === 'draw' && activeSeat === 'bottom' && priorFrame.activeSeat !== 'bottom' &&
             !priorFrame.turnDiscard && nextSeatOf(priorFrame.activeSeat, turnDirection) === 'bottom' ? priorFrame.activeSeat : null;
           const localDiscardSeat = rawPainted && adjacent && priorFrame.riverWasVisible && rackDiscard?.tile === tile ? 'bottom' : null;
+          const claimingSeat = rawPainted && recentClaim && activeSeat === recentClaim.position &&
+            settled.length === recentClaim.length ? recentClaim.position : null;
+          // A slow window read can straddle the animation. An unchanged
+          // public board and one strictly appended tile exclude a hidden call
+          // or a cycle back to the same nameplate.
+          const delayedSeat = append && rawPainted && sameCapture && interval <= 2200 &&
+            sameVisiblePublicGroups && activeSeat && activeSeat === priorFrame.activeSeat &&
+            priorFrame.riverWasVisible && !priorFrame.turnDiscard && river.at(-1)?.position !== activeSeat &&
+            (!countedWall || observedWall === priorFrame.observedWall) ? activeSeat : null;
           // The current own discard prompt can survive a missed opponent cycle.
           // A repeated highlighted own seat alone is not evidence of our discard.
-          const continuousSeat = heldSeat === 'bottom' && ownDiscardPrompt ? null : heldSeat;
-          const entry = { tile, position: flightSeat ?? previousBeforeDraw ?? localDiscardSeat ?? continuousSeat ?? nextDrawSeat };
+          // A slow capture can miss the landing frame without losing the known
+          // successor. Keep the normal repeat-to-confirm requirement.
+          const delayedSuccessor = confirmationFrames > 1 && append && rawPainted &&
+            sameCapture && !adjacent && interval <= 1250 && !priorFrame.fullySettled &&
+            activeSeat && activeSeat === priorFrame.activeSeat && stablePublicGroups &&
+            newClaims.length === 0 && !pending && claimed?.position &&
+            recordedTail?.position === claimed.position && recordedTail.tile === claimed.tile &&
+            activeSeat === nextSeatOf(claimed.position, turnDirection) ? activeSeat : null;
+          const continuousSeat = (heldSeat === 'bottom' || delayedSuccessor === 'bottom') && ownDiscardPrompt
+            ? null : heldSeat ?? delayedSuccessor;
+          const entry = { tile, position: flightSeat ?? previousBeforeDraw ?? localDiscardSeat ??
+            claimingSeat ?? continuousSeat ?? (ownDiscardPrompt ? null : delayedSeat) ?? nextDrawSeat };
           if (replacement) river[river.length - 1] = entry;
           else river.push(entry);
-          record(entry);
+          if (append && rawPainted && !entry.position && adjacent && claimed?.position &&
+              priorFrame.activeSeat === claimed.position && activeSeat === nextSeatOf(claimed.position, turnDirection)) {
+            unownedTail = { entry, position: activeSeat, geometry, time, repeated: false };
+          }
+          record(entry, time);
+          if (claimingSeat) recentClaim = null;
+          if (restoredFirstPair) {
+            for (const candidate of unconfirmed) {
+              if (candidate.entry === river[0] || candidate.entry === entry) candidate.confirmed = true;
+            }
+            recenter = null;
+          }
           pending = null;
           provisional = false;
         } else if (unchangedPrefix && settled.length === river.length - 1) {
@@ -259,22 +384,50 @@ export function createPracticeRiverTracker(readRiver = readPracticeRiver, turnDi
         }
       }
       const tail = river?.at(-1);
+      for (const candidate of unconfirmed) {
+        const index = river?.indexOf(candidate.entry) ?? -1;
+        const alignedFace = index >= 0 && rawPainted?.[index] === candidate.entry.tile &&
+          samePrefix(river.slice(0, index), rawPainted);
+        const movingFace = index === river?.length - 1 && animation?.tile === candidate.entry.tile &&
+          animation?.position === candidate.entry.position;
+        if (candidate.count < confirmationFrames && time > candidate.last && (alignedFace || movingFace)) {
+          candidate.count++;
+          candidate.last = time;
+        }
+        const stationaryRepeat = candidate.landed && alignedFace && candidate.count >= 2 &&
+          candidate.entry.position === activeSeat && activeSeat === priorFrame?.activeSeat;
+        candidate.landed ||= alignedFace;
+        // A separate moving contour and its correctly aligned landing are
+        // independent readings. Keep them if a call immediately takes the tile.
+        candidate.confirmed = candidate.count >= confirmationFrames ||
+          candidate.confirmed || stationaryRepeat || candidate.flight && alignedFace && candidate.count >= 2 ||
+          time - candidate.first <= 1250 && newClaims.some(claim => claim.position !== candidate.entry.position &&
+            claim.tiles.includes(candidate.entry.tile));
+        candidate.expired = !candidate.confirmed && (index < 0 || time - candidate.first > 1250);
+      }
+      flushConfirmed();
       if (settled && tail?.position === 'bottom' && tail.tile === rackDiscard?.tile) consumedRackDiscard = rackDiscard.observedAtMs;
       const sameActivation = recent && priorFrame.activeSeat === activeSeat && priorFrame.observedWall === observedWall;
       const seatTransition = !activeSeat && recent && priorFrame.activeSeat && settled !== null &&
         sameVisiblePublicGroups && priorFrame.turnDiscard === tail;
       const turnDiscard = seatTransition || activeSeat && tail?.position === activeSeat &&
-        (history.length > historyBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
+        (observedCount > observedBefore || sameActivation && priorFrame.turnDiscard === tail) ? tail : null;
       const fullyObserved = rawPainted !== null && settled !== null && !provisional;
+      const riverWasVisible = recenteredFirstTile || settled !== null || tiles.length > 0 || animation !== null;
+      const lastVisibleAt = riverWasVisible ? time : adjacent && activeSeat === priorFrame.activeSeat
+        ? priorFrame.lastVisibleAt : undefined;
       priorFrame = { time, geometry, activeSeat, observedWall, turnDiscard,
-        fullySettled: fullyObserved,
-        riverWasVisible: recenteredFirstTile || settled !== null || tiles.length > 0 };
+        fullySettled: fullyObserved, riverWasVisible, lastVisibleAt,
+        // The incoming turn can hide the river for one frame before the tile lands.
+        openingRiverBridge: (forwardFromDiscard || confirmedPredecessor) && stablePublicGroups && settled === null &&
+          !provisional && newClaims.length === 0 ? tail : null };
       const partialOrdered = settled !== null && river?.length === settled.length ? river.map(entry => ({ ...entry })) : null;
       const ordered = partialOrdered?.every(entry => entry.position !== null) ? partialOrdered : null;
       if (drawOverlay && settled === null && historyBefore === history.length && !provisional &&
           !(coveredDrawGrid && tiles.length === river.length)) historyComplete = false;
       return { faces: settled, fullyObserved, ordered, partialOrdered, animation,
-        history: history.map(entry => ({ ...entry })), historyComplete: historyComplete && (!provisional || pending.recorded) };
+        history: history.map(entry => ({ ...entry })), historyComplete: historyComplete && unconfirmed.length === 0 &&
+          (!provisional || pending.recorded) };
     },
   };
 }

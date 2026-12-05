@@ -34,6 +34,7 @@ public static class MahjongWindowsCapture
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int capacity);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect coordinates);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -287,12 +288,51 @@ public static class MahjongWindowsCapture
         catch (InvalidOperationException) { return false; }
     }
 
+    public static Region InspectWindowContent(long handle, uint processId, int x, int y, int width, int height, CropLayout layout)
+    {
+        return Inspect(handle, processId, x, y, width, height, layout, false);
+    }
+
+    public static byte[] WindowPixels(long handle, Region region, int x, int y)
+    {
+        if ((long)region.clientWidth * region.clientHeight > 16000000)
+            throw new InvalidOperationException("window-capture-size-limit");
+        using (var client = new Bitmap(region.clientWidth, region.clientHeight, PixelFormat.Format24bppRgb))
+        {
+            using (var graphics = Graphics.FromImage(client))
+            {
+                var dc = graphics.GetHdc();
+                try
+                {
+                    if (!PrintWindow(new IntPtr(handle), dc, 3))
+                        throw new InvalidOperationException("window-content-unavailable");
+                }
+                finally { graphics.ReleaseHdc(dc); }
+            }
+            using (var crop = client.Clone(new Rectangle(x, y, region.width, region.height), PixelFormat.Format24bppRgb))
+            {
+                var pixels = ReadPixels(crop);
+                if (!pixels.Any(value => value != pixels[0]))
+                    throw new InvalidOperationException("window-content-empty");
+                return pixels;
+            }
+        }
+    }
+
     public static byte[] Pixels(int x, int y, int width, int height)
     {
         using (var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb))
         {
             using (var graphics = Graphics.FromImage(bitmap))
                 graphics.CopyFromScreen(x, y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+            return ReadPixels(bitmap);
+        }
+    }
+
+    private static byte[] ReadPixels(Bitmap bitmap)
+    {
+            var width = bitmap.Width;
+            var height = bitmap.Height;
             var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try
             {
@@ -312,7 +352,6 @@ public static class MahjongWindowsCapture
                 return rgb;
             }
             finally { bitmap.UnlockBits(data); }
-        }
     }
 
     public static void Click(long handle, Region region, int cropX, int cropY, int x, int y, ulong expectedUntil, CropLayout layout, bool keepCursor)

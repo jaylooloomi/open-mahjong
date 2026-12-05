@@ -181,6 +181,7 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
   let signature;
   let lastState;
   let lastSavedAtMs = -Infinity;
+  let landingSamples = 0;
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const pngFolder = join(output, folder, 'frames');
@@ -215,6 +216,7 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
     for (let elapsed = 0; elapsed <= 120_000; elapsed += 50) {
       await page.clock.runFor(50);
       const state = await page.evaluate(inspectPracticePage);
+      if (lastState?.riverAnimating && !state.riverAnimating) landingSamples = 2;
       lastState = state;
       assert.equal(state.markerCount, 0, 'The capture is expected to show a normal, unmarked practice table.');
       assert.deepEqual(errors, [], 'The practice table reported a browser error.');
@@ -227,11 +229,13 @@ async function captureCase(browser, reference, settings, viewport, dpr, output) 
       const settlementTail = ending && state.atMs - settlementAtMs >= settlementTailMs;
       const current = frameSignature(state);
       const motionSample = state.riverAnimating && state.atMs - lastSavedAtMs >= riverMotionSampleMs;
-      if (opening || target || firstSettlement || settlementTail || current !== signature || motionSample) {
+      const landingSample = !state.riverAnimating && landingSamples > 0 && state.atMs - lastSavedAtMs >= riverMotionSampleMs;
+      if (opening || target || firstSettlement || settlementTail || current !== signature || motionSample || landingSample) {
         const stepId = opening ? 'open-table' : target ? step.id : firstSettlement ? 'settlement' : null;
         const frameId = await saveFrame(state, stepId);
         signature = current;
         lastSavedAtMs = state.atMs;
+        if (landingSample) landingSamples--;
         if (opening || target) {
           if (target && !followup) verifyOpeningRack(state, step);
           await clickTarget(page, opening || target);

@@ -41,13 +41,14 @@ function screenIdentity(view, table, river) {
   return JSON.stringify([view.family, table.roundId, table.turnId, table.state.activeSeat, rack, river, controls]);
 }
 
-export async function findPracticeBoardInWindow(target, region = { x: 0, y: 0, width: target.clientWidth, height: target.clientHeight }) {
+export async function findPracticeBoardInWindow(target, region = { x: 0, y: 0, width: target.clientWidth, height: target.clientHeight },
+  { captureMode = 'screen' } = {}) {
   if (region.width < 480 || region.height < 480 || !isWindowsCaptureRegion(region)) return null;
   const options = { handle: target.handle, processId: target.processId, layout: target };
-  const source = createWindowsWindowSource({ ...options, region });
+  const source = createWindowsWindowSource({ ...options, region, captureMode });
   try {
     const frame = await source.capture();
-    if (!frame.geometry.foreground) return null;
+    if (captureMode === 'screen' && !frame.geometry.foreground) return null;
     const board = locateSimulatorBoard(frame);
     return isWindowsCaptureRegion(board) ? { ...options, region: { ...board, x: region.x + board.x, y: region.y + board.y } } : null;
   } catch (error) {
@@ -70,9 +71,9 @@ export async function locateWindowsPracticeTarget() {
 
 export function createPracticeWindowLive({ handle, region, processId, layout, profile = DEFAULT_STRATEGY_PROFILE,
   observe = createPracticeObservationReader(), selectControl = defaultControl, exercise,
-  now = () => performance.now(), worker, recordActionIntent, onObservation, initialFrameIndex } = {}) {
+  now = () => performance.now(), worker, recordActionIntent, onObservation, initialFrameIndex, captureMode } = {}) {
   const source = createWindowsWindowSource({ handle, region, processId, layout, now, worker,
-    recordActionIntent, practiceControls: true, initialFrameIndex });
+    recordActionIntent, practiceControls: true, initialFrameIndex, captureMode });
   const runId = randomUUID();
   const matchId = `practice:${runId}`;
   const vision = createPhaseTwoVision({ runId, mediaId: matchId, matchId });
@@ -82,25 +83,73 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
   let lastTimeMs = -1;
   let screenState = { id: null, seenAtMs: null };
   let busy = false;
+  let previewKey;
+  let previewDecision;
+  let bufferedWindowCapture;
+  let scopeRound;
+  let roundStartObserved = false;
+  let awaitingObservedOpening = false;
+  let observedOwnTurns = 0;
 
   return {
     setAutoEnabled: input.setEnabled,
+    setCaptureMode(value) {
+      bufferedWindowCapture = undefined;
+      captureMode = value;
+      source.setCaptureMode(value);
+    },
+    async discardBufferedCapture() {
+      const pending = bufferedWindowCapture;
+      bufferedWindowCapture = undefined;
+      await pending;
+    },
+    setStrategyPreference(value) {
+      strategy.setPreference(value);
+      previewKey = undefined;
+    },
     prepareOverlay: () => source.prepareOverlay(),
     async tick() {
       if (busy) throw new Error('A practice frame is already being processed.');
       busy = true;
       try {
-        const frame = await source.capture();
+        const pending = bufferedWindowCapture;
+        bufferedWindowCapture = undefined;
+        const result = pending ? await pending : { frame: await source.capture() };
+        if (result.error) throw result.error;
+        const { frame } = result;
+        // Prefetch in the background, where this frame cannot authorize input.
+        if (captureMode === 'window' && !frame.geometry.foreground) {
+          bufferedWindowCapture = source.capture().then(frame => ({ frame }), error => ({ error }));
+        }
         openedAtMs ??= frame.observedAtMs;
         lastTimeMs = Math.max(frame.observedAtMs - openedAtMs, lastTimeMs + 0.001);
-        const { view, river, observation } = observe(frame);
+        const { view, river, observation, ownDraw, confirmedOwnKong, concealedOpponentKongs, observedOpponentMelds,
+          winnerReveal } = observe(frame);
         const events = vision.push({ source: { timeMs: lastTimeMs, frameIndex: frame.frameIndex },
           observedAtMs: frame.observedAtMs, availableAtMs: now(), geometry: frame.geometry, observation });
         for (const event of events) strategy.observe(event);
         const table = events.at(-1);
+        if (observation.signals?.roundStartVisible === true) awaitingObservedOpening = true;
+        if (scopeRound !== table.roundId) {
+          scopeRound = table.roundId;
+          roundStartObserved = table.roundId !== null && awaitingObservedOpening;
+          if (table.roundId !== null) awaitingObservedOpening = false;
+          observedOwnTurns = 0;
+        }
+        const ownTurn = /\/turn-(\d+)$/u.exec(table.turnId ?? '');
+        if (ownTurn) observedOwnTurns = Math.max(observedOwnTurns, Number(ownTurn[1]));
         const deadline = phaseTwoAdviceDeadline(table);
         const time = now();
         const decision = deadline !== null && time < deadline ? strategy.recommend(table, time) : null;
+        const key = deadline !== null && view.family === 'table' && table.state.activeSeat === 'bottom' &&
+          (!frame.geometry.foreground || time >= deadline || !decision?.recommendedSlotId)
+          ? JSON.stringify([table.roundId, table.turnId, table.state.seats.map(({ hand, melds, discards }) => [hand, melds, discards]),
+            table.state.visibleRiverFaces, table.turn.candidateSlots, table.turn.precedingCall,
+            table.turn.precedingCallUnknownReason]) : null;
+        if (previewKey !== key) {
+          previewKey = key;
+          previewDecision = key ? strategy.preview(table, time) : null;
+        }
         const screen = screenIdentity(view, table, river);
         if (screen !== screenState.id) screenState = { id: screen, seenAtMs: frame.observedAtMs };
         const plan = exercise?.select(view, frame, selectControl);
@@ -117,7 +166,9 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
           deadlineAtMs: screenState.seenAtMs + 5000, guardRegions: controlGuard ?? undefined }
           : slot && now() < deadline ? { ...scope, action: 'discard', tile: slot.tile, bounds: slot.bounds,
             deadlineAtMs: deadline, guardRegions: practiceDiscardGuardRegions(view.board, slot.bounds) ?? undefined } : null;
-        await onObservation?.({ frame, view, river, events, table, decision, intent }, source);
+        await onObservation?.({ frame, view, river, ownDraw, confirmedOwnKong, concealedOpponentKongs, observedOpponentMelds, winnerReveal,
+          events, table, decision, previewDecision, intent,
+          roundStartObserved, observedOwnTurns, adviceComputedAt: time }, source);
         const action = await input.tick(frame, screen, intent);
         if (plan) exercise.recordDispatch({ plan, frame, intent, action });
         return { frame, view, river, events, table, decision, intent, action };
@@ -129,6 +180,7 @@ export function createPracticeWindowLive({ handle, region, processId, layout, pr
       }
     },
     close() {
+      bufferedWindowCapture = undefined;
       input.setEnabled(false);
       source.close();
     },

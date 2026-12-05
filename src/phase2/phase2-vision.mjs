@@ -76,7 +76,7 @@ function createRound(number, discardHistoryComplete) {
     id: `round-${number}`, turnNumber: 0, turn: null, nextDiscard: 1, timeline: [],
     discardHistoryComplete,
     rivers: positions.map(() => ({ last: null, candidate: null, pending: [], melds: null, visible: null })),
-    orderedRiver: { last: null, candidate: null },
+    orderedRiver: { last: null, candidate: null, confirmedHistory: false },
     lastAnimation: null, lastClaim: null, wallAfterPlay: null, resetSinceMs: null,
     ownMeldCount: null, ownCall: null,
     result: null, settled: false, sawRoundStart: false,
@@ -198,6 +198,7 @@ function noteOwnCall(round, observation, geometry, now) {
     }
   }
   if (state.discardAnimation?.position === 'bottom') call = null;
+  if (observation.signals?.confirmedOwnKong && state.activeSeat === 'bottom') call = null;
   if (call) {
     call.sawOwnActive ||= state.activeSeat === 'bottom';
     if (call.groupIndex !== null && call.result === null) {
@@ -336,6 +337,7 @@ function updateOrderedRiver(round, sequence, current, emit, confirmedHistory = f
     river.candidate = null;
     return;
   }
+  river.confirmedHistory = confirmedHistory;
   const key = sequence.map(({ position, tile }) => `${position}/${tile}`);
   if (river.last === null && key.length === 0) {
     river.last = [];
@@ -485,7 +487,7 @@ export function createPhaseTwoVision({ runId, matchId, mediaId, originalOffsetMs
         river.candidate = null;
         river.visible = null;
       }
-      round.orderedRiver.last = null;
+      if (!round.orderedRiver.confirmedHistory) round.orderedRiver.last = null;
       round.orderedRiver.candidate = null;
       round.ownMeldCount = null;
       round.ownCall = null;
