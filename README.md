@@ -2,6 +2,16 @@
 
 第一階段已完成附件版面的影像辨識、JSON 快照和回放驗收。第二階段的本機影片里程碑已通過自動驗收，可在播放中看完整出牌比較、拖曳浮窗、看牌旁標註及模擬點牌。 [啟動方式與驗收結果](docs/PHASE2.md#本機播放與驗收)
 
+## 遊戲模擬先建立沙盒
+
+以 [十六張麻將模擬器](simulator/majiang-taiwan/) 建立獨立的本機練習桌。沙盒要讓 AI 能自行開局、選擇合法動作、走到結算，並在固定牌序或相同案例下重跑。模擬使用獨立的牌局與輸出目錄，避免改動使用者正在玩的牌桌或覆蓋先前的測試結果。
+
+1. **先固定案例和驗收條件。** 記錄牌序種子、規則設定、程式版本，以及要檢查的動作或結算。基準案例涵蓋胡牌、流局和獨立保留案例。
+2. **記錄遊戲結果，再對照畫面。** 遊戲引擎記錄局次、動作和結算，供測試核對。監控仍由牌桌畫面獨立辨識，再用兩邊的事件找出漏記、誤判和延遲。
+3. **讓 AI 重現、修改、重跑。** 先用同一案例重現問題，改完重跑並比對原本的事件和結算，再跑未用於調整的案例。保留失敗原因及可重現的證據，下一輪可以接著驗證。
+
+現有的引擎基準可用 `npm run phase3:baseline -- --output output/sandbox-baseline` 在背景執行，會把牌局事件和摘要寫入指定目錄。需要核對介面、擷取或浮標時，再另外開瀏覽器練習桌。
+
 ## 專案導覽
 
 從工作目的找入口。分析、驗收和維護命令集中在 `scripts/`，詳細參數與資料格式見後面的說明。
@@ -12,6 +22,7 @@
 | 查看即時牌局事件 | 桌面預設在最右欄，最新事件在上。按「自訂布局」可調整位置 |
 | 查看 Windows 擷取或代點原因 | 啟動器在 `output/windows-sessions/` 建立新的本機日誌 |
 | 開啟十六張網頁練習桌 | `npm run simulator`，在 Codex 內建瀏覽器開啟 [本機牌桌](http://127.0.0.1:8766/) |
+| 查看現有及預留的模擬器 | [模擬器目錄](simulator/README.md) |
 | 將截圖或影片轉成狀態快照 | [`cli.mjs`](cli.mjs) |
 | 剪單局、匯出事件與重建回放 | [`deliver-round-clip.mjs`](scripts/deliver-round-clip.mjs)、[`export-round-events.mjs`](scripts/export-round-events.mjs)、[`render-round-flow.mjs`](scripts/render-round-flow.mjs) |
 | 管理教材、更正、備份及復盤 | [`catalog-cli.mjs`](scripts/catalog-cli.mjs)、[`teach.mjs`](scripts/teach.mjs)、[`deliver-study.mjs`](scripts/deliver-study.mjs) |

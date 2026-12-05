@@ -17,8 +17,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const gameRoot = checkout ? await realpath(checkout) : await prepareMajiangTaiwan();
 const fixturePrefix = '/_open-mahjong';
 const cssPath = `${fixturePrefix}/visual.css`;
-const css = new URL('../simulator/majiang-taiwan-visual.css', import.meta.url);
-const accessibleClient = new URL('../simulator/majiang-taiwan-accessibility.mjs', import.meta.url);
+const css = new URL('../simulator/majiang-taiwan/integration/majiang-taiwan-visual.css', import.meta.url);
+const accessibleClient = new URL('../simulator/majiang-taiwan/integration/majiang-taiwan-accessibility.mjs', import.meta.url);
 const journalDirectory = optical ? '../output/phase3-table-logs/' : '../output/local-table-logs/';
 const journal = createTableJournal(fileURLToPath(new URL(journalDirectory, import.meta.url)));
 function opticalSessionSeed(referer, origin) {

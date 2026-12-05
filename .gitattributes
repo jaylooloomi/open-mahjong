@@ -1,2 +1,2 @@
 # Keep the upstream patch byte-stable on Windows, including unified-diff context lines.
-simulator/majiang-taiwan.patch -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+simulator/majiang-taiwan/patches/majiang-taiwan.patch -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

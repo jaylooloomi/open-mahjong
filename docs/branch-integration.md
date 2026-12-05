@@ -20,7 +20,7 @@
 | 用途 | 路徑 |
 | --- | --- |
 | 開發網頁牌桌 | [模擬器來源](../simulator/majiang-taiwan/) |
-| 查找提交前的修改紀錄 | [原改版補丁](../simulator/majiang-taiwan.patch) |
+| 查找提交前的修改紀錄 | [原改版補丁](../simulator/majiang-taiwan/patches/majiang-taiwan.patch) |
 | 定位牌桌程式 | [準備程式](../scripts/prepare-majiang-taiwan.mjs) |
 | 啟動牌桌與 Open Mahjong 整合 | [本機服務](../scripts/serve-majiang-taiwan-fixture.mjs) |
 | 重建視覺辨識的牌面圖集 | [圖集建置](../scripts/build-majiang-taiwan-atlas.mjs) |
